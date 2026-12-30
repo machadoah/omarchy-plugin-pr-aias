@@ -108,6 +108,9 @@ Panel {
 
   readonly property var rawAuthored: data && data.authored ? data.authored : []
   readonly property var rawReviews: data && data.reviewRequests ? data.reviewRequests : []
+  readonly property var rawInbox: data && data.inbox
+    ? data.inbox
+    : { notifications: [], mentions: [], assigned: [], warning: "" }
   readonly property var filterOptions: Model.filterOptions(data)
   readonly property string filterLabel: {
     var options = root.filterOptions
@@ -130,13 +133,45 @@ Panel {
     focusMode: focusMode,
     focusOwners: focusRules
   })
+  readonly property var scopedNotifications: Model.filterVisible(
+    Model.filterByOwner(rawInbox.notifications || [], filterKey),
+    { hidden: hiddenRules, focusMode: focusMode, focusOwners: focusRules }
+  )
+  readonly property var scopedMentions: Model.filterVisible(
+    Model.filterByOwner(rawInbox.mentions || [], filterKey),
+    { hidden: hiddenRules, focusMode: focusMode, focusOwners: focusRules }
+  )
+  readonly property var scopedAssigned: Model.filterVisible(
+    Model.filterByOwner(rawInbox.assigned || [], filterKey),
+    { hidden: hiddenRules, focusMode: focusMode, focusOwners: focusRules }
+  )
+  readonly property var scopedInbox: {
+    return {
+      notifications: scopedNotifications,
+      mentions: scopedMentions,
+      assigned: scopedAssigned
+    }
+  }
   readonly property var filteredAuthored: Model.filterByQuery(scopedAuthored, searchQuery)
   readonly property var filteredReviews: Model.filterByQuery(scopedReviews, searchQuery)
+  readonly property var filteredNotifications: Model.filterByQuery(scopedNotifications, searchQuery)
+  readonly property var filteredMentions: Model.filterByQuery(scopedMentions, searchQuery)
+  readonly property var filteredAssigned: Model.filterByQuery(scopedAssigned, searchQuery)
   readonly property var authoredSorted: Model.sortPrs(filteredAuthored, sortMode)
   readonly property var reviewsSorted: Model.sortPrs(filteredReviews, sortMode)
-  readonly property var rowsData: Model.buildRows(authoredSorted, reviewsSorted, { groupBy: groupBy })
+  readonly property var notificationsSorted: Model.sortPrs(filteredNotifications, sortMode)
+  readonly property var mentionsSorted: Model.sortPrs(filteredMentions, sortMode)
+  readonly property var assignedSorted: Model.sortPrs(filteredAssigned, sortMode)
+  readonly property var rowsData: Model.buildRows(authoredSorted, reviewsSorted, {
+    groupBy: groupBy,
+    inbox: {
+      notifications: notificationsSorted,
+      mentions: mentionsSorted,
+      assigned: assignedSorted
+    }
+  })
   readonly property var summary: Model.summary(
-    { authored: scopedAuthored, reviewRequests: scopedReviews },
+    { authored: scopedAuthored, reviewRequests: scopedReviews, inbox: scopedInbox },
     { badge: badgeMode, countDrafts: countDrafts }
   )
   readonly property bool scopeRestricted: filterKey !== "all"
@@ -211,6 +246,9 @@ Panel {
         .arg(Commons.I18n.formatNumber(root.hiddenRules.length)))
     }
     if (root.data && root.data.queryWarning === "invalid_query") parts.push(strings.t("query.invalid"))
+    if (root.rawInbox && root.rawInbox.warning) {
+      parts.push(strings.t("inbox.warning").arg(strings.t("error." + root.rawInbox.warning)))
+    }
     if (root.queryFooterText !== "") parts.push(root.queryFooterText)
     return parts.join(" · ")
   }
@@ -247,7 +285,7 @@ Panel {
     var index = Math.max(0, Math.min(threadCursor, detail.threads.length - 1))
     return detail.threads[index]
   }
-  readonly property string mergeReason: detail ? Model.mergeBlockReason(detail) : """"
+  readonly property string mergeReason: detail ? Model.mergeBlockReason(detail) : ""
   readonly property var mergeMethods: detail && detail.mergeMethods && detail.mergeMethods.length > 0
     ? detail.mergeMethods
     : ["merge"]
@@ -446,6 +484,7 @@ Panel {
 
   function statusText(pr) {
     if (!pr) return ""
+    if (pr.inbox === true) return strings.t("inbox.type." + (pr.type || "other"))
     if (pr.status === "failing") {
       var count = pr.checks && pr.checks.failed > 0 ? " " + Commons.I18n.formatNumber(pr.checks.failed) : ""
       return strings.t("pr.status.failing") + count
@@ -460,6 +499,7 @@ Panel {
   }
 
   function statusColor(status) {
+    if (status === "inbox") return root.accentColor
     if (status === "failing") return root.urgentColor
     if (status === "running") return root.contentForeground
     if (status === "passing") return root.accentColor
@@ -467,6 +507,7 @@ Panel {
   }
 
   function statusTextColor(status) {
+    if (status === "inbox") return root.accentColor
     if (status === "failing") return root.urgentColor
     if (status === "running") return root.contentForeground
     return root.dimForeground
@@ -474,6 +515,13 @@ Panel {
 
   function prMeta(pr) {
     if (!pr) return ""
+    if (pr.inbox === true) {
+      var inboxParts = [pr.repo + "#" + Commons.I18n.formatNumber(pr.number)]
+      inboxParts.push(strings.t("inbox.kind." + pr.kind))
+      if (pr.reason !== "" && pr.reason !== pr.kind) inboxParts.push(pr.reason)
+      inboxParts.push(strings.t("pr.updated").arg(root.ageText(pr.updatedAt)))
+      return inboxParts.join(" · ")
+    }
     var parts = [pr.repo + "#" + Commons.I18n.formatNumber(pr.number)]
     if (pr.isDraft) parts.push(strings.t("pr.draft"))
     var rk = Model.reviewKey(pr.reviewDecision)
@@ -1026,6 +1074,10 @@ Panel {
 
   function openDetailFor(pr) {
     if (!pr) return
+    if (pr.inbox === true) {
+      root.actionOpenFor(pr)
+      return
+    }
     root.searchEditing = false
     root.selectedId = pr.id
     root.detailOpen = true
@@ -1151,9 +1203,13 @@ Panel {
     return root.selectedPr
   }
 
+  function actionOpenFor(pr) {
+    if (pr) root.runAction("open", ["open", "--url", pr.url, "--mode", root.openMode])
+  }
+
   function actionOpen() {
     var pr = root.actionPr()
-    if (pr) root.runAction("open", ["open", "--url", pr.url, "--mode", root.openMode])
+    if (pr) root.actionOpenFor(pr)
   }
 
   function actionCopy() {
@@ -1948,7 +2004,10 @@ Panel {
                     Text {
                       textFormat: Text.PlainText
                       text: modelData.type === "section" ? strings.t(modelData.titleKey).toUpperCase() : ""
-                      color: modelData.key === "review" ? Style.selectedStateColor(root.contentForeground, root.accentColor) : root.dimForeground
+                      color: (modelData.key === "review" || modelData.key === "notifications"
+                        || modelData.key === "mentions" || modelData.key === "assigned")
+                        ? Style.selectedStateColor(root.contentForeground, root.accentColor)
+                        : root.dimForeground
                       font.family: root.contentFontFamily
                       font.pixelSize: Style.font.caption
                       font.bold: true

@@ -330,6 +330,130 @@ test("normalizeDetail caps labels, assignees and reviewer refs", () => {
   assert.deepEqual(empty.reviewRequestRefs, [])
 })
 
+test("parseList normalizes inbox notifications, mentions and assigned issues", () => {
+  const parsed = M.parseList(JSON.stringify({
+    ok: true,
+    viewer: "alice",
+    inbox: {
+      notifications: [
+        {
+          id: "9001", repo: "acme/app", number: 3, title: "Ping",
+          url: "https://github.com/acme/app/pull/3", kind: "notification",
+          type: "pr", reason: "mention", isPrivate: false, unread: true,
+          updatedAt: "2026-12-29T12:00:00Z"
+        },
+        {
+          id: "9002", repo: "acme/priv", number: 4, title: "Secret",
+          url: "https://github.com/acme/priv/issues/4", kind: "notification",
+          type: "issue", reason: "assign", isPrivate: true, unread: true,
+          updatedAt: "2026-12-29T11:00:00Z"
+        },
+        {
+          id: "bad", repo: "acme/app", number: 5, title: "Bad id",
+          url: "https://github.com/acme/app/issues/5", kind: "notification", unread: true
+        },
+        {
+          id: "9004", repo: "acme/app", number: 6, title: "Read",
+          url: "https://github.com/acme/app/issues/6", kind: "notification", unread: false
+        },
+        {
+          id: "9005", repo: "acme/../app", number: 7, title: "Bad repo",
+          url: "https://github.com/acme/app/issues/7", kind: "notification", unread: true
+        }
+      ],
+      mentions: [
+        {
+          repo: "beta/app", number: 7, title: "Mention", url: "https://github.com/beta/app/issues/7",
+          kind: "mention", type: "issue", reason: "mention", author: "bob",
+          updatedAt: "2026-12-29T10:00:00Z"
+        },
+        {
+          repo: "beta/app", number: 7, title: "Duplicate", url: "https://github.com/beta/app/issues/7",
+          kind: "mention", type: "issue", reason: "mention"
+        },
+        {
+          repo: "beta/app", number: 8, title: "Bad url", url: "https://github.com/beta/app/pull/8/extra",
+          kind: "mention", type: "issue"
+        }
+      ],
+      assigned: [
+        {
+          repo: "acme/app", number: 8, title: "Assigned", url: "https://github.com/acme/app/issues/8",
+          kind: "assigned", type: "issue", reason: "assigned", author: "carol"
+        }
+      ],
+      totalNotifications: 6, totalMentions: 3, totalAssigned: 1,
+      notificationsTruncated: true, mentionsTruncated: true, assignedTruncated: false,
+      warning: "rate_limited"
+    }
+  }))
+  assert.equal(parsed.ok, true)
+  const inbox = parsed.data.inbox
+  assert.equal(inbox.notifications.length, 2)
+  assert.equal(inbox.notifications[0].id, "inbox:notification:9001")
+  assert.equal(inbox.notifications[0].kind, "notification")
+  assert.equal(inbox.notifications[0].type, "pr")
+  assert.equal(inbox.notifications[0].unread, true)
+  assert.equal(inbox.notifications[1].id, "inbox:notification:9002")
+  assert.equal(inbox.notifications[1].isPrivate, true)
+  assert.equal(inbox.notifications[1].url, "https://github.com/acme/priv/issues/4")
+  assert.equal(inbox.mentions.length, 1)
+  assert.equal(inbox.mentions[0].id, "inbox:mention:beta/app#7")
+  assert.equal(inbox.mentions[0].author, "bob")
+  assert.equal(inbox.assigned.length, 1)
+  assert.equal(inbox.assigned[0].id, "inbox:assigned:acme/app#8")
+  assert.equal(inbox.totalNotifications, 6)
+  assert.equal(inbox.totalMentions, 3)
+  assert.equal(inbox.notificationsTruncated, true)
+  assert.equal(inbox.mentionsTruncated, true)
+  assert.equal(inbox.assignedTruncated, false)
+  assert.equal(inbox.warning, "rate_limited")
+  assert.equal(M.validItemUrl("https://github.com/acme/app/issues/1"), "https://github.com/acme/app/issues/1")
+  assert.equal(M.validItemUrl("https://github.com/acme/app/pull/1"), "https://github.com/acme/app/pull/1")
+  assert.equal(M.validItemUrl("https://github.com/acme/app/issues/1/extra"), "")
+  const owners = M.filterOptions(parsed.data).map(option => option.key)
+  assert.ok(owners.includes("beta"))
+  const decorated = M.decoratePr(inbox.notifications[0])
+  assert.equal(decorated.id, "inbox:notification:9001")
+  assert.equal(decorated.status, "inbox")
+  assert.equal(M.prMatchesQuery(inbox.mentions[0], "mention"), true)
+  const defaultInbox = M.parseList('{"ok":true}').data.inbox
+  assert.deepEqual(defaultInbox.notifications, [])
+  assert.deepEqual(defaultInbox.mentions, [])
+  assert.deepEqual(defaultInbox.assigned, [])
+  assert.equal(defaultInbox.warning, "")
+})
+
+test("buildRows appends non-empty inbox sections and filters inbox items", () => {
+  const inbox = M.normalizeInbox({
+    notifications: [
+      { id: "9001", repo: "acme/app", number: 3, title: "Ping", url: "https://github.com/acme/app/pull/3",
+        kind: "notification", type: "pr", reason: "mention", updatedAt: "2026-12-29T12:00:00Z" }
+    ],
+    mentions: [
+      { repo: "beta/app", number: 7, title: "Mention", url: "https://github.com/beta/app/issues/7",
+        kind: "mention", type: "issue", reason: "mention", author: "bob", updatedAt: "2026-12-29T10:00:00Z" }
+    ]
+  })
+  const rows = M.buildRows([], [], { groupBy: "none", inbox })
+  assert.deepEqual(rows.map(row => row.type), ["section", "pr", "section", "pr"])
+  assert.deepEqual(rows.map(row => row.key || row.titleKey), [
+    "notifications", "inbox:notification:9001", "mentions", "inbox:mention:beta/app#7"
+  ])
+  assert.deepEqual(M.navIds(rows), ["inbox:notification:9001", "inbox:mention:beta/app#7"])
+  const grouped = M.buildRows([], [], { groupBy: "owner", inbox })
+  assert.ok(grouped.some(row => row.type === "group" && row.label === "beta"))
+  assert.equal(M.filterVisible(inbox.mentions, { hidden: ["beta"] }).length, 0)
+  assert.equal(M.filterVisible(inbox.mentions, { focusMode: true, focusOwners: ["beta"] }).length, 1)
+  assert.equal(M.filterByQuery(inbox.mentions, "mention").length, 1)
+  assert.equal(M.filterByQuery(inbox.notifications, "#3").length, 1)
+  const summary = M.summary({ inbox }, { badge: "attention" })
+  assert.equal(summary.notificationsCount, 1)
+  assert.equal(summary.mentionsCount, 1)
+  assert.equal(summary.assignedCount, 0)
+  assert.equal(summary.inboxCount, 2)
+})
+
 test("normalizeDetail caps and orders review threads", () => {
   const threads = Array.from({ length: 60 }, (_, i) => ({
     id: `PRRT_thread_${i}`,

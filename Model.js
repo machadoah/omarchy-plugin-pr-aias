@@ -4,6 +4,7 @@
 var REPO_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/
 var URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/[0-9]+$/
 var CHECK_URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9._/-]{1,400}$/
+var ITEM_URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/(?:pull|issues)\/[0-9]+$/
 var SHA_RE = /^[0-9a-f]{40}$/
 var EVENT_KINDS = { review_request: true, ci_failed: true, ready: true }
 var ERROR_CODES = {
@@ -71,6 +72,11 @@ function validUrl(value) {
 function validCheckUrl(value) {
   var url = String(value || "").trim()
   return CHECK_URL_RE.test(url) ? url : ""
+}
+
+function validItemUrl(value) {
+  var url = String(value || "").trim()
+  return ITEM_URL_RE.test(url) ? url : ""
 }
 
 function normalChecks(raw) {
@@ -162,6 +168,76 @@ function normalizedError(raw) {
   return code
 }
 
+function normalizeInboxItem(raw, defaultKind) {
+  if (!raw || typeof raw !== "object") return null
+  var kind = String(raw.kind || defaultKind || "")
+  if (["notification", "mention", "assigned"].indexOf(kind) < 0) return null
+  var repo = validRepo(raw.repo)
+  var number = toInt(raw.number, 0)
+  var url = validItemUrl(raw.url)
+  if (!repo || number <= 0 || !url) return null
+  var type = String(raw.type || "")
+  if (["issue", "pr", "other"].indexOf(type) < 0) type = "other"
+  var rawId = clip(raw.id, 100)
+  if (kind === "notification") {
+    if (!/^[0-9]{1,100}$/.test(rawId)) return null
+    if (raw.unread === false) return null
+  }
+  var id = kind === "notification"
+    ? "inbox:notification:" + rawId
+    : "inbox:" + kind + ":" + repo + "#" + number
+  return {
+    id: id,
+    repo: repo,
+    number: number,
+    title: clip(raw.title, 300) || repo,
+    url: url,
+    kind: kind,
+    type: type,
+    reason: clip(raw.reason, 40),
+    isPrivate: raw.isPrivate === true,
+    unread: raw.unread === true,
+    author: clip(raw.author, 100),
+    state: clip(raw.state, 32),
+    createdAt: clip(raw.createdAt, 40),
+    updatedAt: clip(raw.updatedAt, 40),
+    inbox: true
+  }
+}
+
+function normalizeInboxList(raw, kind) {
+  var out = []
+  var list = toArray(raw)
+  var seen = {}
+  for (var i = 0; i < list.length; i++) {
+    var item = normalizeInboxItem(list[i], kind)
+    if (!item || seen[item.id]) continue
+    seen[item.id] = true
+    out.push(item)
+    if (out.length >= 30) break
+  }
+  return out
+}
+
+function normalizeInbox(raw) {
+  var src = raw && typeof raw === "object" ? raw : {}
+  var notifications = normalizeInboxList(src.notifications, "notification")
+  var mentions = normalizeInboxList(src.mentions, "mention")
+  var assigned = normalizeInboxList(src.assigned, "assigned")
+  return {
+    notifications: notifications,
+    mentions: mentions,
+    assigned: assigned,
+    totalNotifications: Math.max(toInt(src.totalNotifications, notifications.length), notifications.length),
+    totalMentions: Math.max(toInt(src.totalMentions, mentions.length), mentions.length),
+    totalAssigned: Math.max(toInt(src.totalAssigned, assigned.length), assigned.length),
+    notificationsTruncated: src.notificationsTruncated === true,
+    mentionsTruncated: src.mentionsTruncated === true,
+    assignedTruncated: src.assignedTruncated === true,
+    warning: src.warning ? normalizedError(src.warning) : ""
+  }
+}
+
 function parseList(raw) {
   var doc
   try {
@@ -200,7 +276,8 @@ function parseList(raw) {
       retryAt: clip(doc.retryAt, 40),
       retrySeconds: toIntClamped(doc.retrySeconds, 0, 86400, 0),
       rateLimit: normalizeRateLimit(doc.rateLimit),
-      queryWarning: doc.queryWarning === "invalid_query" ? "invalid_query" : ""
+      queryWarning: doc.queryWarning === "invalid_query" ? "invalid_query" : "",
+      inbox: normalizeInbox(doc.inbox)
     }
   }
 }
@@ -455,9 +532,9 @@ function decoratePr(pr) {
   if (!pr) return null
   var copy = {}
   for (var key in pr) copy[key] = pr[key]
-  copy.id = pr.repo + "#" + pr.number
-  copy.status = statusOf(pr)
-  copy.mergeReady = isMergeReady(pr)
+  copy.id = pr.inbox === true && pr.id ? String(pr.id) : pr.repo + "#" + pr.number
+  copy.status = pr.inbox === true ? "inbox" : statusOf(pr)
+  copy.mergeReady = pr.inbox === true ? false : isMergeReady(pr)
   return copy
 }
 
@@ -481,9 +558,13 @@ function filterOptions(data) {
   var viewer = data && data.viewer ? String(data.viewer) : ""
   var seen = {}
   var owners = []
+  var inbox = data && data.inbox && typeof data.inbox === "object" ? data.inbox : {}
   var lists = [
     data && data.authored ? data.authored : [],
-    data && data.reviewRequests ? data.reviewRequests : []
+    data && data.reviewRequests ? data.reviewRequests : [],
+    inbox.notifications ? inbox.notifications : [],
+    inbox.mentions ? inbox.mentions : [],
+    inbox.assigned ? inbox.assigned : []
   ]
   for (var i = 0; i < lists.length; i++) {
     var items = toArray(lists[i])
@@ -518,7 +599,10 @@ function prMatchesQuery(pr, query) {
     String(pr.repo || ""),
     String(pr.number || ""),
     "#" + String(pr.number || ""),
-    String(pr.author || "")
+    String(pr.author || ""),
+    String(pr.reason || ""),
+    String(pr.type || ""),
+    String(pr.kind || "")
   ].join(" ").toLowerCase()
   var tokens = wanted.split(/\s+/)
   for (var i = 0; i < tokens.length; i++) {
@@ -707,6 +791,10 @@ function summary(data, opts) {
   }
   var authoredCount = authored.length
   var reviewCount = reviews.length
+  var inbox = data && data.inbox && typeof data.inbox === "object" ? data.inbox : {}
+  var notificationsCount = toArray(inbox.notifications).length
+  var mentionsCount = toArray(inbox.mentions).length
+  var assignedCount = toArray(inbox.assigned).length
   var badge = String(options.badge || "attention")
   var count = 0
   var active = failing > 0 || reviewCount > 0
@@ -725,6 +813,10 @@ function summary(data, opts) {
     ready: ready,
     authoredCount: authoredCount,
     reviewCount: reviewCount,
+    notificationsCount: notificationsCount,
+    mentionsCount: mentionsCount,
+    assignedCount: assignedCount,
+    inboxCount: notificationsCount + mentionsCount + assignedCount,
     total: authoredCount + reviewCount
   }
 }
@@ -797,9 +889,13 @@ function appendSectionRows(rows, sectionKey, titleKey, list, groupBy) {
 function buildRows(authored, reviews, options) {
   var opts = options && typeof options === "object" ? options : {}
   var groupBy = String(opts.groupBy || "none")
+  var inbox = opts.inbox && typeof opts.inbox === "object" ? opts.inbox : {}
   var rows = []
   appendSectionRows(rows, "review", "section.review", reviews, groupBy)
   appendSectionRows(rows, "mine", "section.mine", authored, groupBy)
+  appendSectionRows(rows, "notifications", "section.notifications", inbox.notifications, groupBy)
+  appendSectionRows(rows, "mentions", "section.mentions", inbox.mentions, groupBy)
+  appendSectionRows(rows, "assigned", "section.assigned", inbox.assigned, groupBy)
   return rows
 }
 
@@ -959,6 +1055,8 @@ if (typeof module !== "undefined" && module.exports) {
     eventCounts: eventCounts,
     detailReviewGroups: detailReviewGroups,
     validRepo: validRepo,
-    validUrl: validUrl
+    validUrl: validUrl,
+    validItemUrl: validItemUrl,
+    normalizeInbox: normalizeInbox
   }
 }

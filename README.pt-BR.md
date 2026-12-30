@@ -70,6 +70,14 @@ configurado, lido, guardado ou passado em argumentos.
   `org/team` validados, até 20 itens por request, usando `gh pr edit
   --add/remove-label/--add/remove-assignee/--add/remove-reviewer`, com refresh
   do detalhe após cada mudança.
+- **Inbox**: **notificações** não lidas do GitHub (request REST condicional com
+  ETag/`If-None-Match` persistido; 304 reutiliza o cache, erros/rate limit
+  degradam sem quebrar a lista), **menções** (`mentions:@me`) e **issues
+  atribuídas** (`is:issue assignee:@me`) em seções separadas com contadores.
+  Seções ficam ocultas quando vazias, limitadas a 30 itens armazenados,
+  respeitam filtro por dono, foco/ocultos, busca, ordenação e agrupamento, e
+  renderizam texto do GitHub como `PlainText`; itens abrem/copiam URLs válidas
+  de issue ou PR do GitHub. O modo demo inclui uma inbox fictícia.
 - **Notificações em transições**: novo pedido de revisão, CI começando a falhar
   e PR pronto para merge. Nunca repete no restart; PR privado não expõe repo,
   número ou título.
@@ -204,11 +212,16 @@ bin/prs-helper --demo list --limit 50
 Tudo passa por `bin/prs-helper` (Python 3, stdlib), que chama `gh` por argv sem
 shell:
 
-- `list`: uma consulta GraphQL em lote busca PRs autorais e pedidos de revisão
-  com o rollup de checks do último commit; pagina em lotes de 100 até o limite
-  configurado, deduplicando por `repo#number`. Erro de página seguinte retorna
-  resultado parcial sem atualizar cache, estado de eventos ou notificações.
-  Flags de query customizada são validadas e entram na chave do cache.
+- `list`: uma consulta GraphQL em lote busca PRs autorais, pedidos de revisão,
+  menções e issues atribuídas (com rollup de checks do último commit nos PRs);
+  pagina em lotes de 100 até o limite configurado, deduplicando por
+  `repo#number`. Erro de página seguinte retorna resultado parcial sem atualizar
+  cache, estado de eventos ou notificações. Flags de query customizada são
+  validadas e entram na chave do cache. Notificações não lidas são buscadas com
+  `gh api --include notifications?all=false&per_page=50` usando ETag
+  `If-None-Match` armazenado (304 reutiliza o cache; payloads são validados, só
+  assuntos issue/PR são mantidos e flags de privado preservadas), limitadas a
+  30 itens por seção.
 - `detail`: descrição, revisores, checks individuais, labels, responsáveis,
   resumo de arquivos (limitado a 50 entradas das primeiras 100), contagens de
   comentários de discussão/inline, threads de review (até 50 de 100 com
@@ -246,7 +259,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 52 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
+A suíte tem 56 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
 em Node e checagens estáticas de fontes/i18n/manifest. O CI roda o mesmo script
 no GitHub Actions.
 

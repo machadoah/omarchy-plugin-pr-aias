@@ -38,6 +38,8 @@ MAX_INLINE_THREADS = 100
 MAX_DETAIL_THREADS = 50
 MAX_THREAD_COMMENTS = 3
 MAX_THREAD_BODY = 300
+MAX_INBOX_ITEMS = 30
+NOTIFICATIONS_API = "notifications?all=false&per_page=50"
 BACKOFF_BASE = 60
 BACKOFF_CAP = 900
 RATE_LIMIT_MIN_PAUSE = 60
@@ -48,6 +50,8 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$")
 THREAD_ID_RE = re.compile(r"^[A-Za-z0-9_=+/-]{3,200}$")
 CHECK_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9._/-]{1,400}$")
+ITEM_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/(?:pull|issues)/[0-9]+$")
+API_SUBJECT_RE = re.compile(r"^https://api\.github\.com/repos/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/(issues|pulls)/([0-9]+)$")
 LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,100}$")
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+")
 BIDI_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
@@ -93,7 +97,7 @@ fragment Pr on PullRequest {
 """
 
 LIST_PAGE_QUERY = """
-query($authored: String!, $reviews: String!, $pageSize: Int!, $afterAuthored: String, $afterReviews: String) {
+query($authored: String!, $reviews: String!, $mentions: String!, $assigned: String!, $pageSize: Int!, $afterAuthored: String, $afterReviews: String) {
   viewer { login }
   rateLimit { limit cost remaining resetAt }
   authored: search(query: $authored, type: ISSUE, first: $pageSize, after: $afterAuthored) {
@@ -105,6 +109,24 @@ query($authored: String!, $reviews: String!, $pageSize: Int!, $afterAuthored: St
     issueCount
     pageInfo { hasNextPage endCursor }
     nodes { ...Pr }
+  }
+  mentions: search(query: $mentions, type: ISSUE, first: $pageSize) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ... on Issue { number title url state createdAt updatedAt repository { nameWithOwner isPrivate } author { login } }
+      ... on PullRequest { number title url state createdAt updatedAt repository { nameWithOwner isPrivate } author { login } }
+    }
+  }
+  assigned: search(query: $assigned, type: ISSUE, first: $pageSize) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ... on Issue { number title url state createdAt updatedAt repository { nameWithOwner isPrivate } author { login } }
+      ... on PullRequest { number title url state createdAt updatedAt repository { nameWithOwner isPrivate } author { login } }
+    }
   }
 }
 """ + PR_FRAGMENT
@@ -290,6 +312,16 @@ def valid_number(value):
 def valid_url(value):
     url = str(value or "").strip()
     return url if URL_RE.match(url) else ""
+
+
+def valid_item_url(value):
+    url = str(value or "").strip()
+    return url if ITEM_URL_RE.match(url) else ""
+
+
+def canonical_item_url(repo, number, item_type):
+    kind = "pull" if item_type == "pr" else "issues"
+    return "https://github.com/%s/%s/%d" % (repo, kind, number)
 
 
 def valid_check_url(value):
@@ -700,11 +732,164 @@ def sanitize_search_query(value, default_query):
     return text, False
 
 
-def fetch_list(limit, authored_query_override="", review_query_override=""):
+def parse_inbox_item(node, item_kind):
+    if not isinstance(node, dict):
+        return None
+    repo_obj = node.get("repository") if isinstance(node.get("repository"), dict) else {}
+    repo = valid_repo(repo_obj.get("nameWithOwner"))
+    number = valid_number(node.get("number"))
+    if not repo or not number:
+        return None
+    node_type = str(node.get("__typename") or "")
+    item_type = "pr" if node_type == "PullRequest" else ("issue" if node_type == "Issue" else "")
+    if not item_type:
+        return None
+    author_obj = node.get("author") if isinstance(node.get("author"), dict) else {}
+    return {
+        "id": "",
+        "repo": repo,
+        "number": number,
+        "title": clean_text(node.get("title"), MAX_TITLE) or "%s#%d" % (repo, number),
+        "url": canonical_item_url(repo, number, item_type),
+        "kind": item_kind,
+        "type": item_type,
+        "reason": "mention" if item_kind == "mention" else "assigned",
+        "isPrivate": bool(repo_obj.get("isPrivate")),
+        "unread": False,
+        "author": clip_identifier(author_obj.get("login"), 100),
+        "state": clip_identifier(node.get("state"), 32),
+        "createdAt": clean_text(node.get("createdAt"), 40),
+        "updatedAt": clean_text(node.get("updatedAt"), 40),
+    }
+
+
+def parse_inbox_section(container, item_kind, limit):
+    if not isinstance(container, dict):
+        return [], 0, False
+    nodes = container.get("nodes") if isinstance(container.get("nodes"), list) else []
+    cap = max(1, min(limit, MAX_INBOX_ITEMS))
+    items = []
+    seen = set()
+    for node in nodes:
+        item = parse_inbox_item(node, item_kind)
+        if not item:
+            continue
+        key = "%s#%d" % (item["repo"], item["number"])
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append(item)
+        if len(items) >= cap:
+            break
+    total = issue_count_of(container, len(items))
+    has_next, _cursor = page_info_of(container)
+    truncated = has_next or total > len(items) or len(nodes) > len(items)
+    return items, max(total, len(items)), truncated
+
+
+def parse_notification(thread):
+    if not isinstance(thread, dict):
+        return None
+    if thread.get("unread") is False:
+        return None
+    thread_id = clean_text(thread.get("id"), 100)
+    if not re.match(r"^[0-9]{1,100}$", thread_id):
+        return None
+    subject = thread.get("subject") if isinstance(thread.get("subject"), dict) else {}
+    repo_obj = thread.get("repository") if isinstance(thread.get("repository"), dict) else {}
+    match = API_SUBJECT_RE.match(str(subject.get("url") or "").strip())
+    repo = valid_repo(repo_obj.get("full_name"))
+    if not repo and match:
+        repo = valid_repo(match.group(1))
+    if not repo or not match:
+        return None
+    raw_type = str(subject.get("type") or "")
+    path_kind = match.group(2)
+    if raw_type == "PullRequest" or path_kind == "pulls":
+        item_type = "pr"
+    elif raw_type == "Issue" or path_kind == "issues":
+        item_type = "issue"
+    else:
+        return None
+    number = valid_number(match.group(3))
+    if not number:
+        return None
+    return {
+        "id": thread_id,
+        "repo": repo,
+        "number": number,
+        "title": clean_text(subject.get("title"), MAX_TITLE) or "%s#%d" % (repo, number),
+        "url": canonical_item_url(repo, number, item_type),
+        "kind": "notification",
+        "type": item_type,
+        "reason": clip_identifier(thread.get("reason"), 40),
+        "isPrivate": bool(repo_obj.get("private")),
+        "unread": True,
+        "author": "",
+        "state": "",
+        "createdAt": "",
+        "updatedAt": clean_text(thread.get("updated_at"), 40),
+    }
+
+
+def fetch_notifications(cache):
+    previous_items = []
+    previous_etag = ""
+    if isinstance(cache, dict):
+        previous_etag = clean_text(cache.get("notificationsEtag"), 200)
+        cached_data = cache.get("data") if isinstance(cache.get("data"), dict) else {}
+        cached_inbox = cached_data.get("inbox") if isinstance(cached_data.get("inbox"), dict) else {}
+        raw_previous = cached_inbox.get("notifications")
+        if isinstance(raw_previous, list):
+            previous_items = [item for item in raw_previous if isinstance(item, dict)][:MAX_INBOX_ITEMS]
+    args = ["api", "--include"]
+    if previous_etag:
+        args.extend(["-H", "If-None-Match: " + previous_etag])
+    args.append(NOTIFICATIONS_API)
+    try:
+        raw = run_gh(args, timeout=GH_TIMEOUT)
+    except HelperError as error:
+        return {"items": previous_items, "etag": previous_etag, "warning": error.code, "truncated": False}
+    body, headers = parse_http_response(raw)
+    first_line = raw.splitlines()[0] if raw else ""
+    status_match = re.match(r"^HTTP/\S+\s+(\d{3})", first_line)
+    status = int(status_match.group(1)) if status_match else 200
+    etag = clean_text(headers.get("etag"), 200) or previous_etag
+    if status == 304:
+        return {"items": previous_items, "etag": etag, "warning": "", "truncated": False}
+    try:
+        doc = json.loads(body)
+    except ValueError:
+        return {"items": previous_items, "etag": previous_etag, "warning": "api_error", "truncated": False}
+    if not isinstance(doc, list):
+        message = ""
+        if isinstance(doc, dict) and doc.get("message"):
+            message = str(doc.get("message"))
+        code = classify_message(message) if message else "api_error"
+        return {"items": previous_items, "etag": previous_etag, "warning": code, "truncated": False}
+    items = []
+    seen = set()
+    for thread in doc:
+        item = parse_notification(thread)
+        if not item:
+            continue
+        if item["id"] in seen:
+            continue
+        seen.add(item["id"])
+        items.append(item)
+        if len(items) >= MAX_INBOX_ITEMS:
+            break
+    truncated = len(items) >= MAX_INBOX_ITEMS or len(doc) >= 50
+    return {"items": items, "etag": etag, "warning": "", "truncated": truncated}
+
+
+def fetch_list(limit, authored_query_override="", review_query_override="", cache=None):
     default_authored = "is:pr is:open author:@me archived:false sort:updated-desc"
     default_reviews = "is:pr is:open review-requested:@me archived:false sort:updated-desc"
     authored_query, bad_authored = sanitize_search_query(authored_query_override, default_authored)
     reviews_query, bad_reviews = sanitize_search_query(review_query_override, default_reviews)
+    mentions_query = "is:open mentions:@me archived:false sort:updated-desc"
+    assigned_query = "is:issue is:open assignee:@me archived:false sort:updated-desc"
     query_warning = "invalid_query" if (bad_authored or bad_reviews) else ""
     page_size = max(1, min(PAGE_SIZE, limit))
     data, headers = graphql_with_meta(
@@ -712,6 +897,8 @@ def fetch_list(limit, authored_query_override="", review_query_override=""):
         {
             "authored": authored_query,
             "reviews": reviews_query,
+            "mentions": mentions_query,
+            "assigned": assigned_query,
             "pageSize": page_size,
             "afterAuthored": None,
             "afterReviews": None,
@@ -783,6 +970,13 @@ def fetch_list(limit, authored_query_override="", review_query_override=""):
 
     authored = sections[0]["items"][:limit]
     reviews = sections[1]["items"][:limit]
+    mentions, total_mentions, mentions_truncated = parse_inbox_section(
+        data.get("mentions"), "mention", limit
+    )
+    assigned, total_assigned, assigned_truncated = parse_inbox_section(
+        data.get("assigned"), "assigned", limit
+    )
+    notifications = fetch_notifications(cache)
     payload = {
         "ok": True,
         "viewer": clip_identifier(viewer.get("login"), 100),
@@ -791,12 +985,24 @@ def fetch_list(limit, authored_query_override="", review_query_override=""):
         "reviewRequests": reviews,
         "totalAuthored": max(sections[0]["total"], len(authored)),
         "totalReviewRequests": max(sections[1]["total"], len(reviews)),
+        "inbox": {
+            "notifications": notifications["items"],
+            "mentions": mentions,
+            "assigned": assigned,
+            "totalNotifications": len(notifications["items"]),
+            "totalMentions": total_mentions,
+            "totalAssigned": total_assigned,
+            "notificationsTruncated": notifications["truncated"] is True,
+            "mentionsTruncated": mentions_truncated,
+            "assignedTruncated": assigned_truncated,
+            "warning": notifications["warning"],
+        },
         "rateLimit": rate_limit,
         "partial": partial_error is not None,
         "partialError": partial_error.code if partial_error is not None else "",
         "queryWarning": query_warning,
     }
-    return payload, partial_error
+    return payload, partial_error, notifications["etag"]
 
 
 def make_event(kind, pr):
@@ -1093,6 +1299,85 @@ def demo_list_payload(limit):
             "cost": 2,
             "resource": "graphql",
         },
+        "inbox": {
+            "notifications": [
+                {
+                    "id": "9001",
+                    "repo": "acme/infra",
+                    "number": 202,
+                    "title": "Move deploys to merge queue",
+                    "url": "https://github.com/acme/infra/pull/202",
+                    "kind": "notification",
+                    "type": "pr",
+                    "reason": "mention",
+                    "isPrivate": False,
+                    "unread": True,
+                    "author": "",
+                    "state": "",
+                    "createdAt": "",
+                    "updatedAt": demo_time(1),
+                },
+                {
+                    "id": "9002",
+                    "repo": "gamma/private-tool",
+                    "number": 42,
+                    "title": "Private release checklist",
+                    "url": "https://github.com/gamma/private-tool/issues/42",
+                    "kind": "notification",
+                    "type": "issue",
+                    "reason": "assign",
+                    "isPrivate": True,
+                    "unread": True,
+                    "author": "",
+                    "state": "",
+                    "createdAt": "",
+                    "updatedAt": demo_time(3),
+                },
+            ],
+            "mentions": [
+                {
+                    "id": "",
+                    "repo": "acme/web",
+                    "number": 101,
+                    "title": "Fix checkout validation edge cases",
+                    "url": "https://github.com/acme/web/pull/101",
+                    "kind": "mention",
+                    "type": "pr",
+                    "reason": "mention",
+                    "isPrivate": False,
+                    "unread": False,
+                    "author": "lucas",
+                    "state": "OPEN",
+                    "createdAt": demo_time(80),
+                    "updatedAt": demo_time(2),
+                },
+            ],
+            "assigned": [
+                {
+                    "id": "",
+                    "repo": "machadoah/dotfiles",
+                    "number": 12,
+                    "title": "Clean up shell aliases",
+                    "url": "https://github.com/machadoah/dotfiles/issues/12",
+                    "kind": "assigned",
+                    "type": "issue",
+                    "reason": "assigned",
+                    "isPrivate": False,
+                    "unread": False,
+                    "author": "machadoah",
+                    "state": "OPEN",
+                    "createdAt": demo_time(200),
+                    "updatedAt": demo_time(52),
+                },
+            ],
+            "totalNotifications": 2,
+            "totalMentions": 1,
+            "totalAssigned": 1,
+            "notificationsTruncated": False,
+            "mentionsTruncated": False,
+            "assignedTruncated": False,
+            "warning": "",
+        },
         "partial": False,
         "partialError": "",
         "queryWarning": "",
@@ -1298,7 +1583,9 @@ def cmd_list(args):
                 return cached
 
         try:
-            payload, partial_error = fetch_list(limit, authored_query, review_query)
+            payload, partial_error, notifications_etag = fetch_list(
+                limit, authored_query, review_query, cache
+            )
         except HelperError as error:
             failures = min(10, policy["failures"] + 1)
             delay = compute_retry_delay(error, failures, now)
@@ -1350,6 +1637,7 @@ def cmd_list(args):
                 "login": login,
                 "authoredQuery": authored_query,
                 "reviewQuery": review_query,
+                "notificationsEtag": notifications_etag,
                 "data": cache_data,
             },
         )
@@ -1975,7 +2263,7 @@ def cmd_edit(args):
 
 def cmd_open(args):
     demo_block(args)
-    url = valid_url(args.url)
+    url = valid_url(args.url) or valid_item_url(args.url)
     if not url:
         raise HelperError("bad_request", "invalid URL")
     mode = args.mode if args.mode in ("browser", "webapp") else "browser"
@@ -1997,7 +2285,7 @@ def cmd_open(args):
 
 def cmd_copy(args):
     demo_block(args)
-    url = valid_url(args.url)
+    url = valid_url(args.url) or valid_item_url(args.url)
     if not url:
         raise HelperError("bad_request", "invalid URL")
     try:

@@ -55,6 +55,29 @@ if args[:2] == ["auth", "status"]:
     }]}}))
     sys.exit(0)
 
+if args and args[0] == "api" and any(a.startswith("notifications") for a in args):
+    status = int(scenario.get("notifications_status", 200))
+    headers = scenario.get("notifications_headers", {"ETag": '"notif-1"'})
+    if status == 304:
+        print("HTTP/2.0 304 Not Modified")
+        for key, value in headers.items():
+            print("%s: %s" % (key, value))
+        print()
+        sys.exit(0)
+    if status >= 400:
+        print("HTTP/2.0 %d Error" % status)
+        for key, value in headers.items():
+            print("%s: %s" % (key, value))
+        print()
+        print(json.dumps({"message": scenario.get("notifications_message", "API rate limit exceeded")}))
+        sys.exit(1)
+    print("HTTP/2.0 200 OK")
+    for key, value in headers.items():
+        print("%s: %s" % (key, value))
+    print()
+    print(json.dumps(scenario.get("notifications", [])))
+    sys.exit(0)
+
 if args[:2] == ["api", "graphql"]:
     include = "--include" in args
     if include and scenario.get("graphql_headers"):
@@ -188,6 +211,21 @@ def pr_node(number, title="A pull request", repo="acme/app", *, draft=False,
     }
 
 
+def inbox_node(number, title="Issue", repo="acme/app", *, kind="Issue", private=False,
+               author="bob", state="OPEN", updated="2026-12-29T10:00:00Z"):
+    return {
+        "__typename": kind,
+        "number": number,
+        "title": title,
+        "url": "https://example.invalid/ignored",
+        "state": state,
+        "createdAt": "2026-12-20T10:00:00Z",
+        "updatedAt": updated,
+        "repository": {"nameWithOwner": repo, "isPrivate": private},
+        "author": {"login": author},
+    }
+
+
 class HelperTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -231,7 +269,8 @@ class HelperTest(unittest.TestCase):
     def graphql_calls(self):
         return [call for call in self.gh_calls() if call["argv"][:2] == ["api", "graphql"]]
 
-    def list_response(self, authored=None, reviews=None, *, rate_limit=None, page_info=None):
+    def list_response(self, authored=None, reviews=None, *, mentions=None, assigned=None,
+                      rate_limit=None, page_info=None):
         authored_container = {"issueCount": len(authored or []), "nodes": authored or []}
         review_container = {"issueCount": len(reviews or []), "nodes": reviews or []}
         if page_info:
@@ -241,6 +280,8 @@ class HelperTest(unittest.TestCase):
             "viewer": {"login": "tester"},
             "authored": authored_container,
             "reviews": review_container,
+            "mentions": {"issueCount": len(mentions or []), "nodes": mentions or []},
+            "assigned": {"issueCount": len(assigned or []), "nodes": assigned or []},
         }
         if rate_limit is not None:
             data["rateLimit"] = rate_limit
@@ -573,6 +614,10 @@ class HelperTest(unittest.TestCase):
 
         copy = self.run_helper("copy", "--url", "https://github.com/acme/app/pull/3")
         self.assertTrue(copy["ok"])
+        issue_copy = self.run_helper("copy", "--url", "https://github.com/acme/app/issues/3")
+        self.assertTrue(issue_copy["ok"])
+        bad_issue = self.run_helper("copy", "--url", "https://github.com/acme/app/issues/3/../../x")
+        self.assertEqual(bad_issue["error"], "bad_request")
 
     def test_custom_queries_are_sanitized_cached_and_invalid_falls_back(self):
         self.set_scenario({"list": self.list_response([pr_node(1)], [])})
@@ -906,6 +951,195 @@ class HelperTest(unittest.TestCase):
             self.assertIn("Demo mode", blocked["message"])
         self.assertEqual(len(self.gh_calls()), calls_before)
 
+    def test_list_inbox_notifications_mentions_assigned_and_conditional(self):
+        mentions = [
+            inbox_node(21, "Mention in issue", "acme/api", kind="Issue", author="bob"),
+            inbox_node(22, "Mention in PR", "beta/web", kind="PullRequest", author="carol", private=True),
+        ]
+        assigned = [
+            inbox_node(31, "Assigned issue", "beta/app", kind="Issue", private=True, author="carol"),
+        ]
+        notifications = [
+            {
+                "id": "9001", "unread": True, "reason": "mention",
+                "updated_at": "2026-12-29T12:00:00Z",
+                "subject": {
+                    "title": "Review this PR",
+                    "url": "https://api.github.com/repos/acme/api/pulls/44",
+                    "type": "PullRequest",
+                },
+                "repository": {"full_name": "acme/api", "private": False},
+            },
+            {
+                "id": "9002", "unread": True, "reason": "assign",
+                "updated_at": "2026-12-29T11:00:00Z",
+                "subject": {
+                    "title": "Secret issue",
+                    "url": "https://api.github.com/repos/gamma/private-tool/issues/7",
+                    "type": "Issue",
+                },
+                "repository": {"full_name": "gamma/private-tool", "private": True},
+            },
+            {
+                "id": "9003", "unread": False, "reason": "mention",
+                "subject": {"title": "Read already", "url": "https://api.github.com/repos/acme/api/issues/8", "type": "Issue"},
+                "repository": {"full_name": "acme/api", "private": False},
+            },
+            {
+                "id": "9004", "unread": True, "reason": "release",
+                "subject": {"title": "Release", "url": "https://api.github.com/repos/acme/api/releases/1", "type": "Release"},
+                "repository": {"full_name": "acme/api", "private": False},
+            },
+            {
+                "id": "bad-id", "unread": True,
+                "subject": {"title": "Bad", "url": "https://api.github.com/repos/acme/api/issues/9", "type": "Issue"},
+                "repository": {"full_name": "acme/api", "private": False},
+            },
+        ]
+        scenario = {
+            "list": self.list_response([pr_node(1)], [], mentions=mentions, assigned=assigned),
+            "notifications": notifications,
+            "notifications_headers": {"ETag": '"notif-abc"'},
+        }
+        self.set_scenario(scenario)
+        result = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertTrue(result["ok"])
+        inbox = result["inbox"]
+        self.assertEqual(inbox["warning"], "")
+        self.assertEqual(len(inbox["notifications"]), 2)
+        first = inbox["notifications"][0]
+        self.assertEqual(first["id"], "9001")
+        self.assertEqual(first["repo"], "acme/api")
+        self.assertEqual(first["number"], 44)
+        self.assertEqual(first["title"], "Review this PR")
+        self.assertEqual(first["url"], "https://github.com/acme/api/pull/44")
+        self.assertEqual(first["kind"], "notification")
+        self.assertEqual(first["type"], "pr")
+        self.assertEqual(first["reason"], "mention")
+        self.assertFalse(first["isPrivate"])
+        self.assertTrue(first["unread"])
+        self.assertEqual(first["updatedAt"], "2026-12-29T12:00:00Z")
+        second = inbox["notifications"][1]
+        self.assertEqual(second["url"], "https://github.com/gamma/private-tool/issues/7")
+        self.assertEqual(second["type"], "issue")
+        self.assertTrue(second["isPrivate"])
+        self.assertEqual(len(inbox["mentions"]), 2)
+        self.assertEqual(inbox["mentions"][0]["repo"], "acme/api")
+        self.assertEqual(inbox["mentions"][0]["url"], "https://github.com/acme/api/issues/21")
+        self.assertEqual(inbox["mentions"][0]["kind"], "mention")
+        self.assertEqual(inbox["mentions"][0]["reason"], "mention")
+        self.assertEqual(inbox["mentions"][0]["author"], "bob")
+        self.assertTrue(inbox["mentions"][1]["isPrivate"])
+        self.assertEqual(inbox["mentions"][1]["type"], "pr")
+        self.assertEqual(len(inbox["assigned"]), 1)
+        self.assertEqual(inbox["assigned"][0]["url"], "https://github.com/beta/app/issues/31")
+        self.assertTrue(inbox["assigned"][0]["isPrivate"])
+        self.assertEqual(inbox["totalNotifications"], 2)
+        self.assertEqual(inbox["totalMentions"], 2)
+        self.assertEqual(inbox["totalAssigned"], 1)
+        self.assertFalse(inbox["notificationsTruncated"])
+        self.assertFalse(inbox["mentionsTruncated"])
+        self.assertFalse(inbox["assignedTruncated"])
+        notification_calls = [
+            call for call in self.gh_calls()
+            if call["argv"] and call["argv"][0] == "api"
+            and any(arg.startswith("notifications") for arg in call["argv"])
+        ]
+        self.assertEqual(len(notification_calls), 1)
+        self.assertIn("notifications?all=false&per_page=50", notification_calls[-1]["argv"])
+        self.assertNotIn("-H", notification_calls[-1]["argv"])
+
+        scenario["notifications_status"] = 304
+        scenario["notifications"] = []
+        self.set_scenario(scenario)
+        cached = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertTrue(cached["ok"])
+        self.assertEqual(cached["inbox"]["warning"], "")
+        self.assertEqual(len(cached["inbox"]["notifications"]), 2)
+        self.assertEqual(cached["inbox"]["notifications"][0]["id"], "9001")
+        notification_calls = [
+            call for call in self.gh_calls()
+            if call["argv"] and call["argv"][0] == "api"
+            and any(arg.startswith("notifications") for arg in call["argv"])
+        ]
+        latest = notification_calls[-1]["argv"]
+        self.assertIn("-H", latest)
+        header_index = latest.index("-H")
+        self.assertEqual(latest[header_index + 1], 'If-None-Match: "notif-abc"')
+
+        scenario["notifications_status"] = 403
+        scenario["notifications_headers"] = {"x-ratelimit-remaining": "0"}
+        scenario["notifications_message"] = "API rate limit exceeded"
+        self.set_scenario(scenario)
+        limited = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertTrue(limited["ok"])
+        self.assertEqual(limited["inbox"]["warning"], "rate_limited")
+        self.assertEqual(len(limited["inbox"]["notifications"]), 2)
+        self.assertEqual(len(limited["authored"]), 1)
+
+    def test_list_inbox_limits_empty_and_rate_limit_without_cache(self):
+        mentions = [inbox_node(i, "Mention %d" % i, "acme/api") for i in range(1, 41)]
+        mentions.insert(0, inbox_node(1, "Duplicate", "acme/api"))
+        mentions.append(inbox_node(999, "Bad repo", "acme/../bad"))
+        assigned = [inbox_node(100 + i, "Assigned %d" % i, "acme/api") for i in range(1, 6)]
+        notifications = [
+            {
+                "id": str(2000 + i), "unread": True, "reason": "mention",
+                "updated_at": "2026-12-29T12:00:00Z",
+                "subject": {
+                    "title": "Notification %d" % i,
+                    "url": "https://api.github.com/repos/acme/api/issues/%d" % i,
+                    "type": "Issue",
+                },
+                "repository": {"full_name": "acme/api", "private": False},
+            }
+            for i in range(1, 36)
+        ]
+        self.set_scenario({
+            "list": self.list_response([], [], mentions=mentions, assigned=assigned),
+            "notifications": notifications,
+        })
+        result = self.run_helper("list", "--limit", "50", "--cache-seconds", "0")
+        self.assertTrue(result["ok"])
+        inbox = result["inbox"]
+        self.assertEqual(len(inbox["mentions"]), 30)
+        self.assertEqual(inbox["totalMentions"], 42)
+        self.assertTrue(inbox["mentionsTruncated"])
+        self.assertEqual(len(inbox["assigned"]), 5)
+        self.assertEqual(inbox["totalAssigned"], 5)
+        self.assertFalse(inbox["assignedTruncated"])
+        self.assertEqual(len(inbox["notifications"]), 30)
+        self.assertEqual(inbox["totalNotifications"], 30)
+        self.assertTrue(inbox["notificationsTruncated"])
+        self.assertEqual(inbox["warning"], "")
+
+        empty = self.list_response([], [])
+        empty["mentions"] = None
+        empty["assigned"] = None
+        self.set_scenario({"list": empty, "notifications": []})
+        result = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["inbox"]["notifications"], [])
+        self.assertEqual(result["inbox"]["mentions"], [])
+        self.assertEqual(result["inbox"]["assigned"], [])
+        self.assertEqual(result["inbox"]["totalMentions"], 0)
+        self.assertEqual(result["inbox"]["warning"], "")
+
+        self.set_scenario({
+            "list": self.list_response([], []),
+            "notifications_status": 403,
+            "notifications_headers": {"x-ratelimit-remaining": "0"},
+            "notifications_message": "API rate limit exceeded",
+        })
+        fresh_state = self.base / "fresh-state"
+        env = dict(self.env)
+        env["OMARCHY_PRS_STATE_DIR"] = str(fresh_state)
+        degraded = self.run_helper("list", "--limit", "10", "--cache-seconds", "0", env=env)
+        self.assertTrue(degraded["ok"])
+        self.assertEqual(degraded["inbox"]["notifications"], [])
+        self.assertEqual(degraded["inbox"]["warning"], "rate_limited")
+        self.assertTrue(degraded["ok"])
+
     def test_demo_mode_serves_fixture_and_blocks_actions_without_gh(self):
         self.set_scenario({})
         demo = self.run_helper("--demo", "list", "--limit", "50", "--cache-seconds", "0")
@@ -936,6 +1170,12 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(pr["threads"][0]["id"], "PRRT_demo_101_open")
         self.assertEqual(pr["inlineThreads"], 2)
         self.assertEqual(pr["inlineComments"], 3)
+        demo_inbox = demo["inbox"]
+        self.assertEqual(len(demo_inbox["notifications"]), 2)
+        self.assertEqual(len(demo_inbox["mentions"]), 1)
+        self.assertEqual(len(demo_inbox["assigned"]), 1)
+        self.assertTrue(any(item["isPrivate"] for item in demo_inbox["notifications"]))
+        self.assertEqual(demo_inbox["assigned"][0]["url"], "https://github.com/machadoah/dotfiles/issues/12")
         missing = self.run_helper("--demo", "detail", "--repo", "acme/web", "--number", "999")
         self.assertFalse(missing["ok"])
         self.assertEqual(missing["error"], "not_found")

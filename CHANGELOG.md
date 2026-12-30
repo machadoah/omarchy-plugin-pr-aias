@@ -40,8 +40,16 @@ All notable changes to `io.github.machadoah.prs` (repository
 - Detail `reviewThreads` now returns `threads` (bounded to 50, open first),
   `openThreads` and `threadsTruncated` (partial marker); comments are capped at
   3 entries and 300 chars each.
-- 52 tests (new helper/model tests for thread parsing, truncation/limits,
-  validation and fake mutations).
+- Inbox sections: unread GitHub **notifications** (conditional REST request
+  with stored `If-None-Match`/ETag; 304 reuses cached notifications; errors/rate
+  limits degrade with `inbox.warning`), **mentions** and **assigned issues**
+  (GraphQL searches), each bounded to 30 items, normalized/validated and hidden
+  when empty. Panel sections have counters and respect owner filter, focus
+  mode, hidden rules, search, sort and grouping; inbox items open/copy valid
+  issue or PR URLs; private notification flag is preserved and demo mode has a
+  fictional inbox.
+- 56 tests (new helper/model tests for inbox fixtures, limits, ETag/304, rate
+  limit degradation, normalization, sections and filter/query scoping).
 
 ## [0.2.0] - 2026-12-30
 

@@ -21,9 +21,9 @@ estão à frente hoje.
 | Fase | Foco | Tasks | Feitas |
 | --- | --- | --- | --- |
 | P0 | Paridade mínima com os líderes | 12 | 11 |
-| P1 | Review e ciclo completo do PR | 9 | 6 |
+| P1 | Review e ciclo completo do PR | 9 | 7 |
 | P2 | Paridade estrutural e expansão | 8 | 0 |
-| **Total** | | **29** | **17** |
+| **Total** | | **29** | **18** |
 
 ---
 
@@ -248,14 +248,23 @@ estão à frente hoje.
 
 ### P1.3 Inbox mínima
 
-- [ ] **P1.3.1 — Notificações não lidas, mentions e issues atribuídas** (`M`)
-  - Depende: P0.1.1/P0.1.2.
-  - Fazer: buscar notificações (`gh api notifications` condicional) +
-    mentions + issues atribuídas nos mesmos limites/segurança; seções novas no
-    painel com contadores; escopo respeita filtro/ocultos; texto plain;
-    `repo privado` protegido em notificação.
-  - Aceite: payload encolhido/validado; inbox vazia não aparece; testes com
-    fixtures e erro 304/rate limit.
+- [x] **P1.3.1 — Notificações não lidas, mentions e issues atribuídas** (`M`)
+  - Feito: `list` passou a buscar também `mentions:@me` e
+    `is:issue assignee:@me` na mesma query GraphQL (limites/paginação e
+    segurança existentes) e notificações não lidas via REST
+    `gh api --include notifications?all=false&per_page=50` com
+    `If-None-Match` persistido no cache; 304 reutiliza o cache, erro/rate limit
+    degrada mantendo cache e expõe `inbox.warning`; payload `inbox` normalizado
+    e limitado a 30 itens por seção, só issue/PR com URL GitHub validada,
+    `isPrivate` da notificação preservado; Model valida/identifica itens com
+    `inbox:` (sem colidir com PRs), inclui owners no filtro, busca por
+    título/repo/#/autor/reason/type e `buildRows` adiciona seções não vazias
+    `notifications`/`mentions`/`assigned` com contadores; painel mostra as
+    seções (ocultas quando vazias), respeita filtro/foco/ocultos/busca/sort/
+    group, abre/copia URLs de issue/PR, texto PlainText e aviso de inbox;
+    demo com inbox fictícia; i18n en/pt-BR; testes de fixtures, limite,
+    304, rate limit sem cache, normalização e seções.
+  - Aceite atendido.
 
 - [ ] **P1.3.2 — Mark-read com confirmação e undo local** (`M`)
   - Depende: P1.3.1.
