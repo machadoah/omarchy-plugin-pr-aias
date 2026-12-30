@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.machadoah.prs",
   "name": "PRs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "machadoah",
   "license": "MIT",
   "homepage": "https://github.com/machadoah/omarchy-plugin-pr-aias",
@@ -53,6 +53,7 @@
       "focusMode": false,
       "focusOwners": [],
       "hidden": [],
+      "demoMode": false,
       "authoredQuery": "",
       "reviewQuery": ""
     },
@@ -195,6 +196,13 @@
         "label": "Hidden owners or repositories",
         "description": "Owners or repositories hidden everywhere: acme hides the whole org, acme/secret hides one repo, and !acme/keep explicitly keeps a repo visible under a hidden org. Example: [\"acme\", \"!acme/keep\"].",
         "defaultValue": []
+      },
+      {
+        "key": "demoMode",
+        "type": "boolean",
+        "label": "Demo mode",
+        "description": "Serve built-in fictional PRs and disable all actions (no GitHub calls), useful for previews, screenshots and trying the panel offline.",
+        "defaultValue": false
       },
       {
         "key": "authoredQuery",

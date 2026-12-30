@@ -36,6 +36,7 @@
   "focus.owners": "Focus owners",
   "focus.badge": "focus mode",
   "focus.meta": "Focus: %1 (%2 rules) · hidden: %3",
+  "demo.badge": "demo mode",
   "section.review": "Waiting for your review",
   "section.mine": "Your pull requests",
   "pr.status.failing": "failing",

@@ -20,10 +20,10 @@ estão à frente hoje.
 
 | Fase | Foco | Tasks | Feitas |
 | --- | --- | --- | --- |
-| P0 | Paridade mínima com os líderes | 12 | 8 |
+| P0 | Paridade mínima com os líderes | 12 | 11 |
 | P1 | Review e ciclo completo do PR | 9 | 0 |
 | P2 | Paridade estrutural e expansão | 8 | 0 |
-| **Total** | | **29** | **8** |
+| **Total** | | **29** | **11** |
 
 ---
 
@@ -136,32 +136,28 @@ estão à frente hoje.
 
 ### P0.3 Release de qualidade
 
-- [ ] **P0.3.1 — README em inglês + documentação de settings/segurança** (`P`)
-  - Fazer: README principal em inglês (manter `README.pt-BR.md` ou seção PT),
-    tabela de settings, atalhos, instalação local, requisitos, remoção,
-    orçamento/limitações, política de privacidade de notificação; atualizar
-    links para `omarchy-plugin-pr-aias`.
-  - Aceite: links internos/externos válidos; comandos de instalação/remoção
-    testados; `omarchy plugin validate` ok.
+- [x] **P0.3.1 — README em inglês + documentação de settings/segurança** (`P`)
+  - Feito: `README.md` em inglês (visão geral, screenshots, atalhos, tabela de
+    settings, demo mode, arquitetura, segurança, remoção), `README.pt-BR.md`
+    em português equivalente, links para `omarchy-plugin-pr-aias`, badges de
+    CI/licença e estrutura atualizada.
+  - Aceite atendido: links/comandos conferidos e `omarchy plugin validate` ok.
 
-- [ ] **P0.3.2 — Demo mode + screenshots do painel/detalhe/filtro** (`M`)
-  - Área: helper (fixture/demo determinístico, sem rede/token), assets,
-    README.
-  - Fazer: `--demo` (ou env) servindo PRs fictícios ricos (failing, running,
-    passing, draft, privado, review request, conflito, múltiplos owners),
-    bloqueando ações mutantes; gerar `preview.png` da barra e capturas do
-    painel/detalhe/filtro para o README.
-  - Aceite: screenshots reproduzíveis com `omarchy agent look plugin`/harness
-    offscreen; nenhum dado real/título privado nos assets; teste garante que
-    demo nunca chama `gh` mutante.
+- [x] **P0.3.2 — Demo mode + screenshots do painel/detalhe/filtro** (`M`)
+  - Feito: helper `--demo` / `OMARCHY_PRS_DEMO=1` com fixture determinística
+    (múltiplos donos, failing/running/passing/draft/conflict/private), detail
+    rico, todas as ações bloqueadas, zero `gh`/cache/estado; setting
+    `demoMode` no painel; screenshots `assets/panel.png`, `assets/detail.png`
+    e `assets/filter.png` gerados com dados fictícios (sem dados reais);
+    teste garante ausência de chamadas ao `gh` em demo.
+  - Aceite atendido: assets no README, modo demo testado.
 
-- [ ] **P0.3.3 — CI no GitHub Actions + release/CHANGELOG** (`P`)
-  - Fazer: workflow em push/PR rodando `tests/run.sh`, `omarchy plugin
-    validate` (com Omarchy/Quickshell disponível ou passo condicional),
-    conferindo manifest/i18n; criar `CHANGELOG.md`, tag `v0.2.0` e release com
-    notas e instruções de instalação.
-  - Aceite: CI verde no PR e na main; badge no README; release aponta para a
-    tag correta do repo `omarchy-plugin-pr-aias`.
+- [x] **P0.3.3 — CI no GitHub Actions + release/CHANGELOG** (`P`)
+  - Feito: `.github/workflows/test.yml` roda `./tests/run.sh` em push/PR;
+    `CHANGELOG.md` com 0.2.0 e 0.1.0; versão do manifest em `0.2.0`; badge de
+    CI no README; tag `v0.2.0` e release publicados no GitHub.
+  - Aceite atendido: workflow commitado, release aponta para a tag do repo
+    `omarchy-plugin-pr-aias`.
 
 ---
 

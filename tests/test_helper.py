@@ -464,6 +464,56 @@ class HelperTest(unittest.TestCase):
         self.assertTrue(control["ok"])
         self.assertEqual(control["queryWarning"], "invalid_query")
 
+    def test_demo_mode_serves_fixture_and_blocks_actions_without_gh(self):
+        self.set_scenario({})
+        demo = self.run_helper("--demo", "list", "--limit", "50", "--cache-seconds", "0")
+        self.assertTrue(demo["ok"])
+        self.assertEqual(demo["viewer"], "machadoah")
+        self.assertFalse(demo["stale"])
+        self.assertGreaterEqual(len(demo["authored"]), 6)
+        self.assertGreaterEqual(len(demo["reviewRequests"]), 3)
+        self.assertTrue(demo["rateLimit"]["limit"] > 0)
+        owners = {item["repo"].split("/")[0] for item in demo["authored"] + demo["reviewRequests"]}
+        self.assertTrue({"acme", "beta", "gamma", "machadoah"} <= owners)
+        states = {item["checks"]["state"] for item in demo["authored"]}
+        self.assertTrue({"failure", "pending", "success", "none"} <= states)
+        self.assertTrue(any(item["isDraft"] for item in demo["authored"]))
+        self.assertTrue(any(item["mergeable"] == "CONFLICTING" for item in demo["authored"]))
+        self.assertTrue(any(item["isPrivate"] for item in demo["reviewRequests"]))
+
+        detail = self.run_helper("--demo", "detail", "--repo", "acme/web", "--number", "101")
+        self.assertTrue(detail["ok"])
+        pr = detail["pr"]
+        self.assertEqual(pr["repo"], "acme/web")
+        self.assertTrue(any(item["state"] == "failed" for item in pr["checks"]["items"]))
+        self.assertTrue(any(item["state"] == "passed" for item in pr["checks"]["items"]))
+        self.assertGreaterEqual(len(pr["reviewers"]), 1)
+        self.assertIn("squash", pr["mergeMethods"])
+        missing = self.run_helper("--demo", "detail", "--repo", "acme/web", "--number", "999")
+        self.assertFalse(missing["ok"])
+        self.assertEqual(missing["error"], "not_found")
+
+        for action_args in (
+            ("merge", "--repo", "acme/api", "--number", "103", "--method", "squash", "--head-sha", "a" * 40),
+            ("close", "--repo", "acme/api", "--number", "103"),
+            ("approve", "--repo", "acme/api", "--number", "103"),
+            ("open", "--url", "https://github.com/acme/api/pull/103"),
+            ("copy", "--url", "https://github.com/acme/api/pull/103"),
+        ):
+            result = self.run_helper("--demo", *action_args)
+            self.assertFalse(result["ok"], action_args[0])
+            self.assertEqual(result["error"], "action_failed")
+            self.assertIn("Demo mode", result["message"])
+
+        self.assertEqual(self.gh_calls(), [])
+        self.assertFalse(self.state_dir.exists())
+
+        env = dict(self.env)
+        env["OMARCHY_PRS_DEMO"] = "1"
+        by_env = self.run_helper("list", "--cache-seconds", "0", env=env)
+        self.assertTrue(by_env["ok"])
+        self.assertEqual(by_env["viewer"], "machadoah")
+
     def test_cache_files_are_private(self):
         pr = pr_node(1, "Private metadata")
         self.set_scenario({"list": self.list_response([pr], [])})

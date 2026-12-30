@@ -39,7 +39,7 @@ Para calibrar a comparação, o que já está implementado e testado:
   cache local privado (`~/.cache/omarchy-prs/`, 700/600), eventos deduplicados
   entre monitores.
 - **i18n** en + pt-BR, textos sempre em `PlainText`, validação de URL/args.
-- **Testes**: 43 testes (helper com `gh` fake, modelo em Node, fontes estáticas)
+- **Testes**: 44 testes (19 helper, 19 modelo em Node, 6 fontes estáticas)
   e `omarchy plugin validate`.
 
 O que isso significa: contra os concorrentes diretos pequenos de PR, já estamos

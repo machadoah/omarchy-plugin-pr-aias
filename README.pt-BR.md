@@ -1,0 +1,230 @@
+# PRs — plugin para Omarchy
+
+[![Tests](https://github.com/machadoah/omarchy-plugin-pr-aias/actions/workflows/test.yml/badge.svg)](https://github.com/machadoah/omarchy-plugin-pr-aias/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+Seus pull requests do GitHub na barra do Omarchy: PRs autorais e pedidos de
+revisão com status de CI/revisão, filtro persistente por dono, modo foco e
+regras de ocultação, busca ao vivo, detalhe sob demanda e ações de merge,
+fechar e aprovar com confirmação em dois passos.
+
+A autenticação usa o login que você já tem no GitHub CLI (`gh`). Nenhum token é
+configurado, lido, guardado ou passado em argumentos.
+
+![Painel do PRs](assets/panel.png)
+
+| Detalhe | Filtro e foco |
+| --- | --- |
+| ![Detalhe do PR](assets/detail.png) | ![Menu de filtro](assets/filter.png) |
+
+## O que faz
+
+- **Widget na barra** com ícone de PR, contagem configurável (`attention`,
+  `failing`, `authored`, `none`) e cor de atenção. Barra, tooltip e
+  notificações seguem o filtro/modo foco/ocultos ativos.
+- **Painel** com duas seções — pedidos de revisão e seus PRs abertos —
+  ordenáveis por status, data de criação, atualização recente ou mais antigos,
+  e agrupáveis por dono, repositório ou sem agrupamento.
+- **Filtro persistente por dono** (`f`): todos, `@você` ou uma organização
+  presente nos PRs; salvo em `shell.json` (`filterOwner`) e aplicado
+  globalmente.
+- **Modo foco** (`F`) e multi-dono/repo (`focusOwners`): restringe painel e
+  estado global aos donos/repos escolhidos, com exclusões `!owner/repo`.
+  Donos podem ser marcados com checkboxes no menu de filtro.
+- **Ocultar/mutar donos ou repos** (`hidden`): oculta uma org, um repo ou mantém
+  uma exceção visível (`["acme", "!acme/keep"]`) em tudo — painel, barra,
+  tooltip e notificações.
+- **Busca ao vivo** (`/`): filtra por título, `owner/repo`, `#número` e autor
+  com múltiplos tokens; `Enter` aplica, `Esc` limpa e depois fecha.
+- **Queries customizadas** (`authoredQuery`, `reviewQuery`): sobrescrevem as
+  buscas padrão; precisam conter `is:pr` (ganham `archived:false` e
+  `sort:updated-desc` se faltarem). Query inválida volta ao padrão com aviso.
+- **Detalhe** buscado só ao abrir: descrição, branches (`head → base`),
+  arquivos/linhas, estado de merge, checks por nome (falhando/rodando/passando),
+  revisores, labels, contagem de comentários e head commit.
+- **Ações confirmadas em dois passos**: abrir (`o`), copiar link (`c`), aprovar
+  (`a`, só em PR de outra pessoa), merge (`m`, só métodos permitidos pelo
+  repositório, fixado ao head commit exibido com `--match-head-commit`, sem
+  `--admin`) e fechar (`x`, opcional apagar branch com `d`).
+- **Notificações em transições**: novo pedido de revisão, CI começando a falhar
+  e PR pronto para merge. Nunca repete no restart; PR privado não expõe repo,
+  número ou título.
+- **Uso resiliente da API**: paginação até 300 PRs por seção, cache/estado/
+  política por conta, backoff exponencial, respeito a `Retry-After`/
+  `X-RateLimit-Reset`, cache stale servido durante pausa, resultado parcial em
+  erro de página seguinte e orçamento visível (`API restante/limite · renova
+  HH:mm`).
+- **i18n** em inglês e português (pt-BR), seguindo o idioma do Omarchy; todo
+  texto do GitHub em `PlainText` e URLs/argumentos validados.
+- **Modo demo** (setting `demoMode` ou `--demo` no helper): PRs fictícios
+  cobrindo falha/rodando/passando/rascunho/privado/conflito, com todas as ações
+  bloqueadas e zero chamadas ao GitHub — usado em previews e screenshots.
+
+## Requisitos
+
+- Omarchy com suporte a plugins de shell (Quickshell / `qs.Ui` / `qs.Commons`).
+- [GitHub CLI](https://cli.github.com) autenticado: `gh auth login`.
+- `python3` (somente biblioteca padrão) para o helper.
+- `wl-copy` (copiar link) e `xdg-open` ou `omarchy-launch-webapp` (abrir PRs),
+  já incluídos no Omarchy.
+
+## Instalação
+
+```bash
+omarchy plugin add https://github.com/machadoah/omarchy-plugin-pr-aias.git --enable
+```
+
+Ou a partir de um checkout local:
+
+```bash
+ln -s "$PWD" ~/.config/omarchy/plugins/io.github.machadoah.prs
+omarchy-shell shell rescanPlugins
+omarchy bar put io.github.machadoah.prs --section right
+```
+
+Atualizar:
+
+```bash
+omarchy plugin update io.github.machadoah.prs
+```
+
+## Uso
+
+Teclado no painel:
+
+| Tecla | Ação |
+| --- | --- |
+| `j` / `k`, `↑` / `↓` | mover seleção |
+| `Enter` | abrir o PR selecionado |
+| `o` | abrir no navegador/webapp |
+| `c` | copiar o link |
+| `/` | busca ao vivo por título, repo, `#número` ou autor (`Enter` aplica, `Esc` limpa/fecha) |
+| `f` | abrir/fechar menu de filtro e foco |
+| `s` | alternar ordenação: status → data → atualização → mais antigos |
+| `g` | alternar agrupamento: dono → repositório → desligado |
+| `F` | ligar/desligar modo foco (`focusOwners`) |
+| `r` | atualizar agora |
+| `Esc` | limpar busca, fechar filtro, voltar do detalhe ou fechar o painel |
+
+No detalhe: `o`, `c`, `a` (aprovar), `m` (merge), `x` (fechar PR), `d`
+(alternar apagar branch na confirmação de fechar), `←`/`→` alternam o método de
+merge na confirmação, `Esc` volta.
+
+Clique direito no ícone da barra força a atualização. O menu de filtro lista os
+donos, o toggle de modo foco e checkboxes para marcar donos/repos do foco.
+
+## Configuração
+
+Ficam no entry do widget em `~/.config/omarchy/shell.json` e aparecem em
+Settings > Plugins:
+
+| Chave | Padrão | Descrição |
+| --- | --- | --- |
+| `refreshIntervalSec` | `120` | Intervalo entre atualizações (30–3600 s). |
+| `badge` | `attention` | Contagem da barra: `attention` (falhas + revisões), `failing`, `authored` ou `none`. |
+| `countDrafts` | `false` | Incluir rascunhos na contagem da barra. |
+| `showLabel` | `true` | Mostrar a contagem ao lado do ícone. |
+| `notify` | `true` | Ativar notificações desktop. |
+| `notifyReviewRequests` | `true` | Notificar novos pedidos de revisão. |
+| `notifyFailures` | `true` | Notificar quando o CI dos seus PRs começa a falhar. |
+| `notifyReady` | `true` | Notificar quando seu PR fica pronto para merge. |
+| `openLinks` | `browser` | `browser` (xdg-open) ou `webapp` (omarchy-launch-webapp). |
+| `maxItems` | `50` | Máximo de PRs por seção (10–300, paginado em lotes de 100). |
+| `filterOwner` | `""` | Dono selecionado no filtro; vazio = todos. Atualizado pelo painel. |
+| `sortBy` | `status` | `status`, `date`, `updated` ou `age`. Alternar com `s`. |
+| `groupBy` | `owner` | `owner`, `repo` ou `none`. Alternar com `g`. |
+| `focusMode` | `false` | Restringe painel/barra/notificações a `focusOwners`. Lista vazia não altera nada. |
+| `focusOwners` | `[]` | Regras de foco: `["acme", "beta/repo", "!acme/secret"]`. |
+| `hidden` | `[]` | Ocultos em tudo: `["acme", "!acme/keep"]` mantém `acme/keep` visível com a org oculta; `acme/secret` oculta um repo. |
+| `demoMode` | `false` | Dados fictícios embutidos e ações bloqueadas (zero chamadas ao GitHub). |
+| `authoredQuery` | `""` | Busca customizada do GitHub para PRs autorais. Precisa de `is:pr`; inválida cai no padrão com aviso. |
+| `reviewQuery` | `""` | Idem para pedidos de revisão (`review-requested:@me` por padrão). |
+
+Exemplos:
+
+```bash
+omarchy bar set io.github.machadoah.prs hidden '["acme", "!acme/keep"]' --json
+omarchy bar set io.github.machadoah.prs focusMode true --json
+omarchy bar set io.github.machadoah.prs focusOwners '["acme", "beta/repo"]' --json
+omarchy bar set io.github.machadoah.prs authoredQuery "is:pr is:open author:@me label:bug" --json
+```
+
+## Modo demo
+
+Ative `demoMode` (`true`) ou chame o helper com `--demo` / `OMARCHY_PRS_DEMO=1`
+para usar PRs fictícios determinísticos sem tocar no GitHub: múltiplos donos,
+PRs falhando/rodando/passando/sem checks, rascunho, conflito e pedidos de
+revisão privados. Toda ação (`merge`, `close`, `approve`, `open`, `copy`) é
+recusada no modo demo e nenhum cache, estado ou chamada ao `gh` é feito.
+
+```bash
+omarchy bar set io.github.machadoah.prs demoMode true --json
+bin/prs-helper --demo list --limit 50
+```
+
+## Como funciona
+
+Tudo passa por `bin/prs-helper` (Python 3, stdlib), que chama `gh` por argv sem
+shell:
+
+- `list`: uma consulta GraphQL em lote busca PRs autorais e pedidos de revisão
+  com o rollup de checks do último commit; pagina em lotes de 100 até o limite
+  configurado, deduplicando por `repo#number`. Erro de página seguinte retorna
+  resultado parcial sem atualizar cache, estado de eventos ou notificações.
+  Flags de query customizada são validadas e entram na chave do cache.
+- `detail`: descrição, revisores, checks individuais, labels e métodos de merge
+  do repositório, buscados só ao abrir o PR.
+- `merge` / `close` / `approve`: validados, com confirmação em dois passos, sem
+  shell; merge fixado com `--match-head-commit`.
+- `open` / `copy`: abrem/copiam apenas URLs `https://github.com/...` validadas.
+
+Cache, estado de eventos e política de backoff ficam em `~/.cache/omarchy-prs/`
+(diretório `700`, arquivos `600`) separados pela conta ativa do `gh`
+(`cache-<login>.json`, `state-<login>.json`, `policy-<login>.json`); a conta é
+resolvida com `gh auth status --json hosts` e nenhum token é lido ou salvo. Um
+cache curto evita requisições duplicadas entre monitores. Eventos saem só na
+requisição que avança o estado, então notificações não repetem.
+
+Falhas e rate limit usam backoff progressivo (1m → 2m → 4m… teto 15m) e leem
+`Retry-After`/`X-RateLimit-Reset` do `gh api --include` mais o campo `rateLimit`
+do GraphQL. Enquanto pausado, o último cache é servido como stale com contagem
+regressiva e sem novas chamadas. O rodapé mostra o orçamento da API
+(`API restante/limite · renova HH:mm`).
+
+## Desenvolvimento
+
+```bash
+omarchy plugin validate .
+./tests/run.sh
+omarchy agent look plugin .
+omarchy-shell shell reloadPlugins
+```
+
+A suíte tem 44 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
+em Node e checagens estáticas de fontes/i18n/manifest. O CI roda o mesmo script
+no GitHub Actions.
+
+```text
+manifest.json          id io.github.machadoah.prs, schema e defaults
+BarWidget.qml          entrada da barra (BarIconButton) e loader do painel
+Panel.qml              estado do painel, busca/filtro/foco, detalhe, confirmações, notificações
+Model.js               lógica pura (parsing, sort, grupos, filtros/regras, merge rules)
+bin/prs-helper         helper Python (gh, paginação, backoff, cache, eventos, demo)
+i18n/                  en.json e pt-BR.json
+assets/                screenshots de painel/detalhe/filtro
+tests/                 test_helper.py, test_sources.py, model.test.js, run.sh
+CHANGELOG.md           notas de release
+TASKS.md / CHALLENGE.md  roadmap e análise competitiva
+README.md              README em inglês
+```
+
+## Remoção
+
+```bash
+omarchy plugin remove io.github.machadoah.prs
+rm -rf ~/.cache/omarchy-prs
+```
+
+## Licença
+
+MIT. Veja [LICENSE](LICENSE).

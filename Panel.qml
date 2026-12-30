@@ -59,6 +59,7 @@ Panel {
   readonly property var hiddenRules: Model.parseRuleList(setting("hidden", []))
   readonly property var focusRules: Model.parseRuleList(setting("focusOwners", []))
   readonly property bool focusMode: settingBool("focusMode", false)
+  readonly property bool demoMode: settingBool("demoMode", false)
 
   // ---- State -------------------------------------------------------------
 
@@ -191,6 +192,7 @@ Panel {
     var parts = []
     if (root.rateLimitText !== "") parts.push(root.rateLimitText)
     parts.push(strings.t("group.button").arg(strings.t("group." + root.groupBy)))
+    if (root.demoMode) parts.push(strings.t("demo.badge"))
     if (root.focusMode || root.focusRules.length > 0 || root.hiddenRules.length > 0) {
       parts.push(strings.t("focus.meta")
         .arg(root.focusMode ? strings.t("focus.on") : strings.t("focus.off"))
@@ -275,13 +277,15 @@ Panel {
     root.loading = true
     root.lastAttemptMs = Date.now()
     var forced = force === true
-    var cmd = [
-      "python3", root.helperPath, "list",
+    var cmd = ["python3", root.helperPath]
+    if (root.demoMode) cmd.push("--demo")
+    cmd = cmd.concat([
+      "list",
       "--limit", String(root.maxItems),
       "--cache-seconds", forced ? "0" : "10",
       "--authored-query", root.authoredQuerySetting,
       "--review-query", root.reviewQuerySetting
-    ]
+    ])
     if (forced) cmd.push("--force")
     listProc.command = cmd
     listProc.running = true
@@ -780,7 +784,10 @@ Panel {
     root.detailLoading = true
     root.detailError = ""
     root.detailRequestKey = root.detailKey
-    detailProc.command = ["python3", root.helperPath, "detail", "--repo", parts[0], "--number", parts[1]]
+    var detailCmd = ["python3", root.helperPath]
+    if (root.demoMode) detailCmd.push("--demo")
+    detailCmd = detailCmd.concat(["detail", "--repo", parts[0], "--number", parts[1]])
+    detailProc.command = detailCmd
     detailProc.running = true
   }
 
@@ -861,7 +868,9 @@ Panel {
     if (kind !== "open" && kind !== "copy") root.confirmMode = ""
     root.actionRunning = true
     root.actionKind = kind
-    actionProc.command = ["python3", root.helperPath].concat(args)
+    var actionCmd = ["python3", root.helperPath]
+    if (root.demoMode) actionCmd.push("--demo")
+    actionProc.command = actionCmd.concat(args)
     actionProc.running = true
   }
 

@@ -10,6 +10,7 @@ errors ({"ok": false, "error": "...", "message": "..."}).
 
 import argparse
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -18,7 +19,7 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
 MAX_OUTPUT = 8 * 1024 * 1024
@@ -963,7 +964,185 @@ def error_response(code, message, retry_until, now):
     return out
 
 
+def demo_time(hours_ago=0):
+    moment = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def demo_sha(repo, number):
+    return hashlib.sha1(("%s#%d" % (repo, number)).encode("utf-8")).hexdigest()
+
+
+def demo_check_state(passed, failed, pending):
+    total = passed + failed + pending
+    if failed > 0:
+        state = "failure"
+    elif pending > 0:
+        state = "pending"
+    elif passed > 0:
+        state = "success"
+    else:
+        state = "none"
+    return {"state": state, "total": total, "passed": passed, "failed": failed, "pending": pending}
+
+
+def demo_pr(repo, number, title, *, author="machadoah", draft=False, private=False,
+            review="", mergeable="MERGEABLE", merge_state="CLEAN",
+            checks=(2, 0, 0), created_hours=72, updated_hours=2, head="feature", base="main"):
+    passed, failed, pending = checks
+    check_state = demo_check_state(passed, failed, pending)
+    return {
+        "repo": repo,
+        "number": number,
+        "title": title,
+        "url": canonical_url(repo, number),
+        "isDraft": draft,
+        "state": "OPEN",
+        "isPrivate": private,
+        "author": author,
+        "reviewDecision": review,
+        "mergeable": mergeable,
+        "mergeStateStatus": merge_state,
+        "headRef": head,
+        "baseRef": base,
+        "headSha": demo_sha(repo, number),
+        "createdAt": demo_time(created_hours),
+        "updatedAt": demo_time(updated_hours),
+        "checks": check_state,
+    }
+
+
+def demo_fixture():
+    authored = [
+        demo_pr("acme/web", 101, "Fix checkout validation edge cases", review="REVIEW_REQUIRED",
+                merge_state="BLOCKED", checks=(2, 2, 0), updated_hours=2, created_hours=80, head="fix/checkout"),
+        demo_pr("acme/web", 102, "Refactor billing pipeline", merge_state="BLOCKED",
+                checks=(3, 0, 2), updated_hours=5, created_hours=120, head="refactor/billing"),
+        demo_pr("acme/api", 103, "Add rate-limit middleware", review="APPROVED",
+                merge_state="CLEAN", checks=(3, 0, 0), updated_hours=24, created_hours=160, head="feat/rate-limit"),
+        demo_pr("beta/design-system", 104, "Draft: new spacing tokens", draft=True,
+                merge_state="DRAFT", checks=(0, 0, 0), updated_hours=26, created_hours=50, head="draft/tokens"),
+        demo_pr("machadoah/dotfiles", 105, "Update shell aliases",
+                checks=(0, 0, 0), updated_hours=50, created_hours=240, head="shell-aliases"),
+        demo_pr("acme/legacy", 106, "Conflicting migration", review="CHANGES_REQUESTED",
+                mergeable="CONFLICTING", merge_state="DIRTY", checks=(1, 1, 0),
+                updated_hours=72, created_hours=340, head="migration/v2"),
+    ]
+    review_requests = [
+        demo_pr("beta/design-system", 201, "Introduce spacing scale", author="lucas",
+                review="REVIEW_REQUIRED", checks=(4, 0, 0), updated_hours=4, created_hours=48, head="spacing"),
+        demo_pr("acme/infra", 202, "Move deploys to merge queue", author="marina",
+                review="REVIEW_REQUIRED", checks=(1, 0, 2), updated_hours=6, created_hours=96, head="deploy/queue"),
+        demo_pr("gamma/private-tool", 203, "Rotate private API keys", author="diego", private=True,
+                review="REVIEW_REQUIRED", checks=(2, 0, 0), updated_hours=20, created_hours=140, head="rotate-keys"),
+    ]
+    return authored, review_requests
+
+
+def demo_list_payload(limit):
+    authored, reviews = demo_fixture()
+    authored = authored[:limit]
+    reviews = reviews[:limit]
+    reset = datetime.now(timezone.utc) + timedelta(hours=1)
+    return {
+        "ok": True,
+        "viewer": "machadoah",
+        "generatedAt": iso_now(),
+        "authored": authored,
+        "reviewRequests": reviews,
+        "totalAuthored": len(authored),
+        "totalReviewRequests": len(reviews),
+        "rateLimit": {
+            "limit": 5000,
+            "remaining": 4875,
+            "resetAt": reset.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "cost": 2,
+            "resource": "graphql",
+        },
+        "partial": False,
+        "partialError": "",
+        "queryWarning": "",
+        "events": [],
+        "eventsMore": 0,
+        "cacheHit": False,
+        "stale": False,
+        "warning": "",
+        "retryAt": "",
+        "retrySeconds": 0,
+    }
+
+
+def demo_check_items(checks):
+    items = []
+    for index in range(checks.get("failed", 0)):
+        items.append({"name": "check-failed-%d" % (index + 1), "state": "failed", "raw": "FAILURE", "url": ""})
+    for index in range(checks.get("pending", 0)):
+        items.append({"name": "check-running-%d" % (index + 1), "state": "pending", "raw": "IN_PROGRESS", "url": ""})
+    for index in range(checks.get("passed", 0)):
+        items.append({"name": "check-passed-%d" % (index + 1), "state": "passed", "raw": "SUCCESS", "url": ""})
+    return items
+
+
+def demo_detail(repo, number):
+    authored, reviews = demo_fixture()
+    for pr in authored + reviews:
+        if pr["repo"] != repo or pr["number"] != number:
+            continue
+        checks = dict(pr["checks"])
+        checks["items"] = demo_check_items(checks)
+        body = (
+            "## Summary\n\n"
+            "- Fix validation edge cases in the checkout flow.\n"
+            "- Add regression tests for empty and duplicate addresses.\n"
+            "- Keep the existing API contract unchanged.\n\n"
+            "## Testing\n\n"
+            "Ran the unit suite and the checkout integration tests locally."
+        )
+        reviewers = [{"login": "marina", "state": "APPROVED"}]
+        review_requests = ["diego"]
+        labels = ["demo", "checkout"]
+        if pr["number"] == 101:
+            reviewers = [{"login": "marina", "state": "APPROVED"}, {"login": "lucas", "state": "CHANGES_REQUESTED"}]
+            review_requests = ["diego", "team:core"]
+            labels = ["bug", "checkout"]
+        elif pr["number"] == 103:
+            reviewers = [{"login": "marina", "state": "APPROVED"}, {"login": "lucas", "state": "APPROVED"}]
+            review_requests = []
+        return {
+            "repo": pr["repo"],
+            "number": pr["number"],
+            "title": pr["title"],
+            "url": pr["url"],
+            "body": body,
+            "isDraft": pr["isDraft"],
+            "state": pr["state"],
+            "isPrivate": pr["isPrivate"],
+            "author": pr["author"],
+            "createdAt": pr["createdAt"],
+            "updatedAt": pr["updatedAt"],
+            "headRef": pr["headRef"],
+            "baseRef": pr["baseRef"],
+            "headSha": pr["headSha"],
+            "additions": 128 if pr["number"] == 101 else 42,
+            "deletions": 34 if pr["number"] == 101 else 10,
+            "changedFiles": 7 if pr["number"] == 101 else 3,
+            "mergeable": pr["mergeable"],
+            "mergeStateStatus": pr["mergeStateStatus"],
+            "reviewDecision": pr["reviewDecision"],
+            "checks": checks,
+            "reviewers": reviewers,
+            "reviewRequests": review_requests,
+            "comments": 3 if pr["number"] == 101 else 1,
+            "labels": labels,
+            "mergeMethods": ["squash", "rebase"] if pr["number"] == 101 else ["squash", "merge"],
+        }
+    raise HelperError("not_found", "demo pull request not found")
+
+
 def cmd_list(args):
+    if getattr(args, "demo", False):
+        limit = max(1, min(MAX_LIMIT, int(args.limit)))
+        return demo_list_payload(limit)
     limit = max(1, min(MAX_LIMIT, int(args.limit)))
     cache_seconds = max(0, min(3600, int(args.cache_seconds)))
     authored_query = str(getattr(args, "authored_query", "") or "")
@@ -1112,6 +1291,8 @@ def cmd_detail(args):
     number = valid_number(args.number)
     if not repo or not number:
         raise HelperError("bad_request", "invalid repository or number")
+    if getattr(args, "demo", False):
+        return {"ok": True, "pr": demo_detail(repo, number)}
     owner, name = repo.split("/", 1)
     data = graphql(DETAIL_QUERY, {"owner": owner, "name": name, "number": number})
     repo_obj = data.get("repository") if isinstance(data.get("repository"), dict) else {}
@@ -1272,7 +1453,13 @@ def valid_method(value):
     return method if method in ("squash", "merge", "rebase") else ""
 
 
+def demo_block(args):
+    if getattr(args, "demo", False):
+        raise HelperError("action_failed", "Demo mode: actions are disabled")
+
+
 def cmd_merge(args):
+    demo_block(args)
     repo = valid_repo(args.repo)
     number = valid_number(args.number)
     method = valid_method(args.method)
@@ -1296,6 +1483,7 @@ def cmd_merge(args):
 
 
 def cmd_close(args):
+    demo_block(args)
     repo = valid_repo(args.repo)
     number = valid_number(args.number)
     if not repo or not number:
@@ -1308,6 +1496,7 @@ def cmd_close(args):
 
 
 def cmd_approve(args):
+    demo_block(args)
     repo = valid_repo(args.repo)
     number = valid_number(args.number)
     if not repo or not number:
@@ -1317,6 +1506,7 @@ def cmd_approve(args):
 
 
 def cmd_open(args):
+    demo_block(args)
     url = valid_url(args.url)
     if not url:
         raise HelperError("bad_request", "invalid URL")
@@ -1338,6 +1528,7 @@ def cmd_open(args):
 
 
 def cmd_copy(args):
+    demo_block(args)
     url = valid_url(args.url)
     if not url:
         raise HelperError("bad_request", "invalid URL")
@@ -1407,7 +1598,12 @@ def build_parser():
 
 def main(argv=None):
     try:
-        args = build_parser().parse_args(argv)
+        raw_argv = list(sys.argv[1:] if argv is None else argv)
+        demo = "--demo" in raw_argv or os.environ.get("OMARCHY_PRS_DEMO") == "1"
+        if "--demo" in raw_argv:
+            raw_argv = [arg for arg in raw_argv if arg != "--demo"]
+        args = build_parser().parse_args(raw_argv)
+        args.demo = demo
         result = args.handler(args)
     except HelperError as error:
         result = error.payload()

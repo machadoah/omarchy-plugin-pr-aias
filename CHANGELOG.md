@@ -1,0 +1,66 @@
+# Changelog
+
+All notable changes to `io.github.machadoah.prs` (repository
+`omarchy-plugin-pr-aias`).
+
+## [0.2.0] - 2026-12-30
+
+### Added
+
+- Live search in the panel (`/`) by title, `owner/repo`, `#number` and author,
+  with multi-token matching, clear button and specific empty state.
+- Persistent owner filter (`filterOwner`) that drives the bar count, tooltip,
+  notifications and panel lists, plus focus mode (`focusMode`, `focusOwners`)
+  for multiple owners/repos with negative rules and the hidden/muted rules
+  (`hidden`) with explicit `!owner/repo` exceptions.
+- Filter menu focus controls: focus-mode toggle and multi-select owner
+  checkboxes; `F` toggles focus mode.
+- Sorting modes: status, date created, recently updated and oldest (`s`);
+  grouping by owner, repository or none (`g`); both persisted in `shell.json`.
+- Custom GitHub search queries (`authoredQuery`, `reviewQuery`) with validation,
+  defaults (`archived:false`, `sort:updated-desc`), cache-key invalidation and
+  fallback warning.
+- Pagination beyond 100 PRs up to 300 per section, with page deduplication and
+  partial results on later-page errors (without poisoning cache/state/events).
+- Resilient API use: exponential backoff, `Retry-After`/`X-RateLimit-Reset`
+  handling, `/rate_limit`-style budget from headers and GraphQL, stale cache
+  served during pauses with retry countdown, per-account cache/state/policy
+  files, legacy cache cleanup.
+- Visible API budget and rich error states in the panel (`API remaining/limit ·
+  resets HH:mm`, partial/stale warnings, retry countdown).
+- Demo mode (`demoMode` setting, `--demo` flag, `OMARCHY_PRS_DEMO=1`) with
+  rich fictional PRs (failing/running/passing/draft/conflict/private/multiple
+  owners), all actions blocked and zero `gh`/cache side effects.
+- README screenshots (`assets/panel.png`, `assets/detail.png`,
+  `assets/filter.png`), English `README.md` and Portuguese `README.pt-BR.md`.
+- GitHub Actions test workflow, CHANGELOG and first tagged release.
+
+### Changed
+
+- Repository renamed to `omarchy-plugin-pr-aias`; install/update/homepage links
+  updated.
+- Notification filtering follows the active owner/focus/hidden scope.
+- Manifest schema grew with `sortBy`, `groupBy`, `focusMode`, `focusOwners`,
+  `hidden`, `demoMode`, `authoredQuery`, `reviewQuery`, `filterOwner` and
+  `maxItems` up to 300.
+
+### Tests
+
+- 44 tests: 19 helper contract tests, 19 model tests and 6 static
+  source/i18n/manifest checks.
+
+## [0.1.0] - 2026-12-29
+
+### Added
+
+- Initial bar widget and panel: authored PRs and review requests with checks,
+  review decision and age.
+- Persistent owner filter with global bar/tooltip/notification state.
+- On-demand detail view: description, branches, files/lines, merge state,
+  named checks, reviewers, labels and head commit.
+- Confirm-first actions: open, copy link, approve, merge (`--match-head-commit`,
+  repository-allowed methods, no `--admin`) and close with optional branch
+  deletion.
+- Transition desktop notifications with private-PR redaction and deduplication.
+- `gh` CLI authentication, Python helper, private cache, en/pt-BR i18n, tests
+  and `omarchy plugin validate` support.
