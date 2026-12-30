@@ -98,6 +98,12 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("pr.mark_ready", panel)
         self.assertIn("edit-title", panel)
         self.assertIn("edit-body", panel)
+        self.assertIn("manageKind", panel)
+        self.assertIn("\"--add-\" + kind", panel)
+        self.assertIn("\"--remove-\" + removeKind", panel)
+        self.assertIn("reviewRequestRefs", panel)
+        self.assertIn("detail.assignees", panel)
+        self.assertIn("pr.edit_meta", panel)
         self.assertIn("filterOwner", (ROOT / "manifest.json").read_text(encoding="utf-8"))
 
 

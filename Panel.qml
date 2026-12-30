@@ -91,8 +91,10 @@ Panel {
   property string toast: ""
   property bool toastError: false
   property string confirmMode: ""
+  property string confirmValue: ""
   property string composeMode: ""
   property string composeText: ""
+  property string manageKind: "label"
   property bool composeEditing: false
   property bool autoMerge: false
   property int methodIndex: 0
@@ -216,6 +218,26 @@ Panel {
     ? detail.checkItems.filter(function(item) { return item.state === "pending" })
     : []
   readonly property var reviewGroups: Model.detailReviewGroups(detail)
+  readonly property var manageItems: {
+    if (!detail || composeMode !== "manage") return []
+    var out = []
+    var kind = manageKind
+    if (kind === "label") {
+      var labels = detail.labels || []
+      for (var i = 0; i < labels.length; i++) out.push({ label: labels[i], value: labels[i] })
+    } else if (kind === "assignee") {
+      var people = detail.assignees || []
+      for (var j = 0; j < people.length; j++) out.push({ label: people[j], value: people[j] })
+    } else if (kind === "reviewer") {
+      var req = detail.reviewRequests || []
+      var refs = detail.reviewRequestRefs || []
+      for (var k = 0; k < req.length; k++) {
+        var ref = refs[k] || (String(req[k]).indexOf("team:") === 0 ? "" : req[k])
+        if (ref) out.push({ label: String(req[k]).replace(/^team:/, ""), value: ref })
+      }
+    }
+    return out
+  }
   readonly property string mergeReason: detail ? Model.mergeBlockReason(detail) : ""
   readonly property var mergeMethods: detail && detail.mergeMethods && detail.mergeMethods.length > 0
     ? detail.mergeMethods
@@ -519,6 +541,12 @@ Panel {
     if (root.actionKind === "merge") return strings.t("action.merging")
     if (root.actionKind === "close") return strings.t("action.closing")
     if (root.actionKind === "approve") return strings.t("action.approving")
+    if (root.actionKind === "edit-title" || root.actionKind === "edit-body"
+        || root.actionKind === "add-label" || root.actionKind === "remove-label"
+        || root.actionKind === "add-assignee" || root.actionKind === "remove-assignee"
+        || root.actionKind === "add-reviewer" || root.actionKind === "remove-reviewer") {
+      return strings.t("action.saving")
+    }
     return ""
   }
 
@@ -536,6 +564,13 @@ Panel {
     }
     if (root.confirmMode === "approve") {
       return strings.t("confirm.approve").arg(d.repo).arg(Commons.I18n.formatNumber(d.number))
+    }
+    if (root.confirmMode.indexOf("remove-") === 0) {
+      var removeKind = root.confirmMode.slice(7)
+      return strings.t("confirm.remove_" + removeKind)
+        .arg(root.confirmValue)
+        .arg(d.repo)
+        .arg(Commons.I18n.formatNumber(d.number))
     }
     return ""
   }
@@ -668,27 +703,59 @@ Panel {
     if (root.composeMode === "request-changes") return strings.t("compose.changes").arg(args[0]).arg(args[1])
     if (root.composeMode === "edit-title") return strings.t("compose.edit_title").arg(args[0]).arg(args[1])
     if (root.composeMode === "edit-body") return strings.t("compose.edit_body").arg(args[0]).arg(args[1])
+    if (root.composeMode === "manage") {
+      return strings.t("compose.manage_" + root.manageKind).arg(args[0]).arg(args[1])
+    }
     return ""
   }
 
   function composePlaceholder() {
     if (root.composeMode === "edit-title") return strings.t("compose.title_placeholder")
     if (root.composeMode === "edit-body") return strings.t("compose.body_placeholder")
+    if (root.composeMode === "manage") return strings.t("compose.add_" + root.manageKind + "_placeholder")
     return strings.t(root.composeMode === "comment" ? "compose.comment_placeholder" : "compose.changes_placeholder")
+  }
+
+  function composeMaxLength() {
+    if (root.composeMode === "edit-title") return 256
+    if (root.composeMode === "manage") return root.manageKind === "label" ? 50 : 120
+    return 2000
   }
 
   function startCompose(mode) {
     if (!root.detail || root.actionRunning) return
-    if (mode !== "comment" && mode !== "request-changes" && mode !== "edit-title" && mode !== "edit-body") return
+    if (mode !== "comment" && mode !== "request-changes" && mode !== "edit-title"
+        && mode !== "edit-body" && mode !== "manage") return
     if ((mode === "comment" || mode === "request-changes") && !root.canApprove) return
     root.cancelConfirm()
     root.composeMode = mode
+    if (mode === "manage") root.manageKind = "label"
     root.composeText = mode === "edit-title"
       ? root.detail.title
       : (mode === "edit-body" ? root.detail.body : "")
     root.composeEditing = true
     root.toast = ""
     root.focusComposeField()
+    Qt.callLater(function() { root.scrollToBottom() })
+  }
+
+  function setManageKind(kind) {
+    if (kind !== "label" && kind !== "assignee" && kind !== "reviewer") return
+    root.manageKind = kind
+    root.composeText = ""
+    var content = panel.loadedContent
+    if (content && content.resetComposeField) content.resetComposeField()
+    root.focusComposeField()
+  }
+
+  function startRemoveMeta(value) {
+    if (!root.detail || root.actionRunning) return
+    if (value === undefined || value === null || String(value) === "") return
+    var kind = root.manageKind
+    root.finishCompose()
+    root.cancelConfirm()
+    root.confirmValue = String(value)
+    root.confirmMode = "remove-" + kind
     Qt.callLater(function() { root.scrollToBottom() })
   }
 
@@ -702,6 +769,7 @@ Panel {
   function resetComposeState() {
     root.composeMode = ""
     root.composeText = ""
+    root.manageKind = "label"
     root.composeEditing = false
     var content = panel.loadedContent
     if (content && content.resetComposeField) content.resetComposeField()
@@ -744,6 +812,32 @@ Panel {
         return
       }
       args = ["edit", "--repo", root.detail.repo, "--number", String(root.detail.number), "--body", root.composeText]
+    } else if (mode === "manage") {
+      var kind = root.manageKind
+      if (body === "") {
+        root.showToast(strings.t("compose.empty_value"), true)
+        return
+      }
+      if (kind === "label") {
+        if (body.length > 50) {
+          root.showToast(strings.t("compose.label_long"), true)
+          return
+        }
+        if (body.charAt(0) === "-" || /[\u0000-\u001f\u007f]/.test(body)) {
+          root.showToast(strings.t("compose.invalid_label"), true)
+          return
+        }
+      } else {
+        if (body.length > 120
+            || !/^(?:[A-Za-z0-9-]{1,39}(?:\/[A-Za-z0-9_.-]{1,100})?|@me|@copilot)$/.test(body)) {
+          root.showToast(strings.t("compose.invalid_login"), true)
+          return
+        }
+      }
+      args = ["edit", "--repo", root.detail.repo, "--number", String(root.detail.number), "--add-" + kind, body]
+      root.runAction("add-" + kind, args)
+      root.finishCompose()
+      return
     } else {
       return
     }
@@ -930,6 +1024,7 @@ Panel {
 
   function cancelConfirm() {
     root.confirmMode = ""
+    root.confirmValue = ""
     root.deleteBranch = false
     root.autoMerge = false
   }
@@ -953,6 +1048,12 @@ Panel {
       root.runAction("close", closeArgs)
     } else if (root.confirmMode === "approve") {
       root.runAction("approve", ["approve", "--repo", d.repo, "--number", String(d.number)])
+    } else if (root.confirmMode.indexOf("remove-") === 0) {
+      var removeKind = root.confirmMode.slice(7)
+      root.runAction("remove-" + removeKind, [
+        "edit", "--repo", d.repo, "--number", String(d.number),
+        "--remove-" + removeKind, root.confirmValue
+      ])
     }
   }
 
@@ -1012,15 +1113,23 @@ Panel {
       root.refresh(true)
       return
     }
-    if (kind === "edit-title" || kind === "edit-body" || kind === "reopen" || kind === "ready" || kind === "draft") {
+    var quickKeys = {
+      "edit-title": "title_edited",
+      "edit-body": "body_edited",
+      "reopen": "reopened",
+      "ready": "ready",
+      "draft": "drafted",
+      "add-label": "label_added",
+      "remove-label": "label_removed",
+      "add-assignee": "assignee_added",
+      "remove-assignee": "assignee_removed",
+      "add-reviewer": "reviewer_added",
+      "remove-reviewer": "reviewer_removed"
+    }
+    if (quickKeys[kind]) {
       var quickTarget = root.detail
       if (quickTarget) {
-        var quickKey = "title_edited"
-        if (kind === "edit-body") quickKey = "body_edited"
-        else if (kind === "reopen") quickKey = "reopened"
-        else if (kind === "ready") quickKey = "ready"
-        else if (kind === "draft") quickKey = "drafted"
-        root.showToast(strings.t("toast." + quickKey).arg(quickTarget.repo).arg(Commons.I18n.formatNumber(quickTarget.number)), false)
+        root.showToast(strings.t("toast." + quickKeys[kind]).arg(quickTarget.repo).arg(Commons.I18n.formatNumber(quickTarget.number)), false)
       }
       root.cancelConfirm()
       root.resetComposeState()
@@ -1241,6 +1350,7 @@ Panel {
           else if (t === "R") root.startCompose("request-changes")
           else if (t === "T") root.startCompose("edit-title")
           else if (t === "B") root.startCompose("edit-body")
+          else if (t === "E") root.startCompose("manage")
           else if (t === "m" || t === "M") root.startConfirm("merge")
           else if (t === "f") root.toggleFilter()
           else if (t === "F") root.toggleFocusMode()
@@ -2134,6 +2244,18 @@ Panel {
                 font.family: root.contentFontFamily
                 font.pixelSize: Style.font.bodySmall
               }
+              Text {
+                visible: root.detail !== null && root.detail.assignees.length > 0
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.detail && root.detail.assignees.length > 0
+                  ? strings.t("detail.assignees") + ": " + root.detail.assignees.join(", ")
+                  : ""
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
             }
 
             // ---- Description ----------------------------------------------
@@ -2433,6 +2555,74 @@ Panel {
                   font.bold: true
                 }
 
+                Flow {
+                  visible: root.composeMode === "manage"
+                  width: parent.width
+                  spacing: Style.space(6)
+
+                  Button {
+                    text: strings.t("compose.kind_label")
+                    selected: root.manageKind === "label"
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    onClicked: root.setManageKind("label")
+                  }
+                  Button {
+                    text: strings.t("compose.kind_assignee")
+                    selected: root.manageKind === "assignee"
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    onClicked: root.setManageKind("assignee")
+                  }
+                  Button {
+                    text: strings.t("compose.kind_reviewer")
+                    selected: root.manageKind === "reviewer"
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    onClicked: root.setManageKind("reviewer")
+                  }
+                }
+
+                Flow {
+                  visible: root.composeMode === "manage" && root.manageItems.length > 0
+                  width: parent.width
+                  spacing: Style.space(6)
+
+                  Repeater {
+                    model: root.composeMode === "manage" ? root.manageItems : []
+                    Button {
+                      required property var modelData
+                      text: modelData.label + " ×"
+                      fontSize: Style.font.bodySmall
+                      bordered: true
+                      foreground: root.contentForeground
+                      fontFamily: root.contentFontFamily
+                      enabled: !root.actionRunning
+                      opacity: enabled ? 1 : 0.45
+                      onClicked: root.startRemoveMeta(modelData.value)
+                    }
+                  }
+                }
+
+                Text {
+                  visible: root.composeMode === "manage" && root.manageItems.length === 0
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  wrapMode: Text.WordWrap
+                  text: root.composeMode === "manage" && root.manageItems.length === 0
+                    ? strings.t("compose.empty_" + root.manageKind)
+                    : ""
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.bodySmall
+                }
+
                 TextField {
                   id: composeField
                   visible: root.composeMode !== "edit-body"
@@ -2440,7 +2630,7 @@ Panel {
                   placeholderText: root.composePlaceholder()
                   foreground: root.contentForeground
                   font.family: root.contentFontFamily
-                  maximumLength: root.composeMode === "edit-title" ? 256 : 2000
+                  maximumLength: root.composeMaxLength()
                   onTextChanged: {
                     if (root.composeText !== text) root.composeText = text
                   }
@@ -2492,14 +2682,14 @@ Panel {
                   spacing: Style.space(6)
 
                   Button {
-                    text: strings.t("compose.submit")
+                    text: root.composeMode === "manage" ? strings.t("compose.add") : strings.t("compose.submit")
                     selected: true
                     fontSize: Style.font.bodySmall
                     bordered: true
                     foreground: root.contentForeground
                     fontFamily: root.contentFontFamily
                     enabled: !root.actionRunning
-                      && (!(root.composeMode === "comment" || root.composeMode === "edit-title")
+                      && (!(root.composeMode === "comment" || root.composeMode === "edit-title" || root.composeMode === "manage")
                         || root.composeText.trim() !== "")
                     opacity: enabled ? 1 : 0.45
                     onClicked: root.submitCompose()
@@ -2520,7 +2710,9 @@ Panel {
                   wrapMode: Text.WordWrap
                   text: root.composeMode === "edit-body"
                     ? strings.t("compose.hint_multiline")
-                    : strings.t("compose.hint")
+                    : (root.composeMode === "manage" && root.manageItems.length > 0
+                      ? strings.t("compose.remove_hint") + " · " + strings.t("compose.hint")
+                      : strings.t("compose.hint"))
                   color: root.dimForeground
                   font.family: root.contentFontFamily
                   font.pixelSize: Style.font.caption
@@ -2766,6 +2958,17 @@ Panel {
                   enabled: !root.actionRunning
                   opacity: enabled ? 1 : 0.45
                   onClicked: root.startCompose("edit-body")
+                }
+                Button {
+                  visible: root.detail !== null
+                  text: strings.t("pr.edit_meta")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startCompose("manage")
                 }
               }
 

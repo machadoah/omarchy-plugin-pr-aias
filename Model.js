@@ -244,12 +244,27 @@ function normalizeDetail(raw) {
   for (var q = 0; q < rawRequested.length; q++) {
     var who = clip(rawRequested[q], 100)
     if (who) requested.push(who)
+    if (requested.length >= 20) break
+  }
+  var requestedRefs = []
+  var rawRequestedRefs = toArray(raw.reviewRequestRefs)
+  for (var qr = 0; qr < rawRequestedRefs.length; qr++) {
+    requestedRefs.push(clip(rawRequestedRefs[qr], 120))
+    if (requestedRefs.length >= 20) break
   }
   var labels = []
   var rawLabels = toArray(raw.labels)
   for (var l = 0; l < rawLabels.length; l++) {
     var label = clip(rawLabels[l], 60)
     if (label) labels.push(label)
+    if (labels.length >= 20) break
+  }
+  var assignees = []
+  var rawAssignees = toArray(raw.assignees)
+  for (var a = 0; a < rawAssignees.length; a++) {
+    var assignee = clip(rawAssignees[a], 100)
+    if (assignee) assignees.push(assignee)
+    if (assignees.length >= 10) break
   }
   var methods = []
   var rawMethods = toArray(raw.mergeMethods)
@@ -304,6 +319,7 @@ function normalizeDetail(raw) {
     checkItems: items,
     reviewers: reviewers,
     reviewRequests: requested,
+    reviewRequestRefs: requestedRefs,
     comments: toInt(raw.comments, 0),
     inlineComments: toInt(raw.inlineComments, 0),
     inlineThreads: toInt(raw.inlineThreads, 0),
@@ -317,6 +333,7 @@ function normalizeDetail(raw) {
     totalFiles: totalFiles,
     filesTruncated: filesTruncated,
     labels: labels,
+    assignees: assignees,
     mergeMethods: methods,
     state: clip(raw.state, 32)
   }

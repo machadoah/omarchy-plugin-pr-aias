@@ -213,8 +213,10 @@ test("parseDetail validates, clips and normalizes the detail payload", () => {
         { name: "test", state: "passed", raw: "SUCCESS", url: "https://github.com/acme/app/runs/1" }
       ] },
       reviewers: [{ login: "bob", state: "APPROVED" }],
-      reviewRequests: ["carol", "team:core"],
+      reviewRequests: ["carol", "team:Core"],
+      reviewRequestRefs: ["carol", "acme/core"],
       labels: ["bug"],
+      assignees: ["alice", "bob"],
       comments: 2,
       inlineComments: 4,
       inlineThreads: 3,
@@ -255,6 +257,9 @@ test("parseDetail validates, clips and normalizes the detail payload", () => {
   assert.equal(parsed.pr.queuePosition, 2)
   assert.equal(parsed.pr.autoMerge, true)
   assert.equal(parsed.pr.autoMergeAt, "2026-12-30T20:00:00Z")
+  assert.deepEqual(parsed.pr.assignees, ["alice", "bob"])
+  assert.deepEqual(parsed.pr.reviewRequestRefs, ["carol", "acme/core"])
+  assert.deepEqual(parsed.pr.labels, ["bug"])
 
   const manyFiles = {
     ok: true,
@@ -273,9 +278,32 @@ test("parseDetail validates, clips and normalizes the detail payload", () => {
   assert.equal(capped.pr.filesTruncated, true)
   const groups = M.detailReviewGroups(parsed.pr)
   assert.deepEqual(groups.approved, ["bob"])
-  assert.deepEqual(groups.requested, ["carol", "team:core"])
+  assert.deepEqual(groups.requested, ["carol", "team:Core"])
   assert.equal(M.parseDetail("{oops").ok, false)
   assert.equal(M.parseDetail(JSON.stringify({ ok: false, error: "rate_limited" })).error, "rate_limited")
+})
+
+test("normalizeDetail caps labels, assignees and reviewer refs", () => {
+  const detail = {
+    repo: "acme/app",
+    number: 9,
+    title: "Meta",
+    url: "https://github.com/acme/app/pull/9",
+    labels: Array.from({ length: 25 }, (_, i) => `label-${i}`),
+    assignees: Array.from({ length: 15 }, (_, i) => `user-${i}`),
+    reviewRequests: Array.from({ length: 25 }, (_, i) => `user-${i}`),
+    reviewRequestRefs: Array.from({ length: 25 }, (_, i) => `org/team-${i}`)
+  }
+  const normalized = M.normalizeDetail(detail)
+  assert.equal(normalized.labels.length, 20)
+  assert.equal(normalized.assignees.length, 10)
+  assert.equal(normalized.reviewRequests.length, 20)
+  assert.equal(normalized.reviewRequestRefs.length, 20)
+  assert.equal(normalized.assignees[0], "user-0")
+  assert.equal(normalized.reviewRequestRefs[19], "org/team-19")
+  const empty = M.normalizeDetail({ repo: "acme/app", number: 9, url: "https://github.com/acme/app/pull/9" })
+  assert.deepEqual(empty.assignees, [])
+  assert.deepEqual(empty.reviewRequestRefs, [])
 })
 
 test("parseAction normalizes success and failures", () => {

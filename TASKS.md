@@ -21,9 +21,9 @@ estão à frente hoje.
 | Fase | Foco | Tasks | Feitas |
 | --- | --- | --- | --- |
 | P0 | Paridade mínima com os líderes | 12 | 11 |
-| P1 | Review e ciclo completo do PR | 9 | 4 |
+| P1 | Review e ciclo completo do PR | 9 | 5 |
 | P2 | Paridade estrutural e expansão | 8 | 0 |
-| **Total** | | **29** | **15** |
+| **Total** | | **29** | **16** |
 
 ---
 
@@ -223,12 +223,19 @@ estão à frente hoje.
     argv/validação.
   - Aceite atendido.
 
-- [ ] **P1.2.3 — Labels, assignees e gerenciar reviewers** (`M`)
-  - Fazer: listar labels/assignees/reviewers no detalhe, adicionar/remover com
-    confirmação (`gh pr edit --add-label`, `gh pr edit --add-assignee`,
-    `gh pr edit --add-reviewer/--remove-reviewer`), validar logins/labels.
-  - Aceite: sem shell; limites de itens; testes com fake gh e casos inválidos;
-    detalhe reflete mudança após refresh.
+- [x] **P1.2.3 — Labels, assignees e gerenciar reviewers** (`M`)
+  - Feito: query `detail` busca `labels(first:20)`, `assignees(first:10)` e
+    refs removíveis de reviewers pedidos (`reviewRequestRefs`,
+    `org/slug` para times); helper `edit` aceita `--add/remove-label`,
+    `--add/remove-assignee`, `--add/remove-reviewer` (append, até 20 por flag,
+    label ≤50 sem controle/dash inicial, login GitHub ou `org/team`/`@me`/
+    `@copilot` validado, demo bloqueado); Model normaliza listas com limites;
+    detalhe exibe Labels e Assignees; compositor `E` (Labels & people) alterna
+    entre Labels/Assignees/Reviewers, lista itens removíveis com confirmação
+    dedicada (`remove-label/assignee/reviewer`) e adiciona via `Enter`, com
+    validação cliente, toasts e refresh do detalhe/lista; i18n en/pt-BR;
+    testes de argv, limites, casos inválidos, demo e modelo.
+  - Aceite atendido.
 
 ### P1.3 Inbox mínima
 

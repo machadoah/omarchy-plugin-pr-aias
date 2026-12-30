@@ -24,8 +24,14 @@ All notable changes to `io.github.machadoah.prs` (repository
 - PR lifecycle actions: reopen closed PRs, mark ready / convert to draft and
   edit title/description through validated composers (`T`/`B`, multiline
   description with `Ctrl+Enter`).
-- 47 tests (new helper/model tests for merge queue, auto-merge, reopen/ready/
-  edit and validation).
+- Labels, assignees and requested reviewers management (`E`): detail shows
+  assignees and a composer to add/remove labels, assignees and reviewer
+  requests with dedicated remove confirmation; helper `edit` supports
+  `--add/remove-label/--add/remove-assignee/--add/remove-reviewer` with label
+  and login validation, item caps and demo blocking; review requests include
+  removable refs (`reviewRequestRefs`, `org/slug` for teams).
+- 49 tests (new helper/model tests for metadata management, validation, limits
+  and normalization).
 
 ## [0.2.0] - 2026-12-30
 

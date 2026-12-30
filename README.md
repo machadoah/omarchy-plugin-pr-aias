@@ -41,9 +41,9 @@ configured, read, stored or passed as an argument.
   with a notice.
 - **Detail view** fetched only when opened: description, branches
   (`head → base`), changed files/lines, merge state, named checks
-  (failed/running/passed), reviewers, labels, discussion and inline comment
-  counts, a bounded files summary (path, +/−, up to 50 files from the API
-  request) and head commit.
+  (failed/running/passed), reviewers, labels, assignees, discussion and inline
+  comment counts, a bounded files summary (path, +/−, up to 50 files from the
+  API request) and head commit.
 - **Confirm-first actions**: open (`o`), copy link (`c`), approve (`a`, only on
   other people's PRs), **comment** (`C`) and **request changes** (`R`) through
   an inline composer (comment body required, request-changes body optional;
@@ -57,6 +57,12 @@ configured, read, stored or passed as an argument.
 - **PR lifecycle**: **reopen** closed PRs, **mark ready** / **convert to draft**
   (plan-dependent on GitHub), and edit **title** (`T`) or **description** (`B`)
   with validation (title ≤256, description ≤2000) and confirmation composer.
+- **Labels & people** (`E`): manage labels, assignees and requested reviewers
+  from the detail — add a value through the composer (`Enter`), remove an
+  existing item after confirmation (`Enter`/`Esc`); labels ≤50 chars, GitHub
+  logins or `org/team` validated, up to 20 items per request, helpers use
+  `gh pr edit --add/remove-label/--add/remove-assignee/--add/remove-reviewer`
+  and the detail refreshes after each change.
 - **Transition notifications**: new review request, CI starting to fail, and
   PR becoming ready to merge. Never replayed on restart; private PRs never
   expose repository, number or title in a notification.
@@ -118,16 +124,19 @@ Keyboard in the panel:
 | `Esc` | Clear search, close filter, go back from detail or close the panel |
 
 In the detail view: `o`, `c`, `a` (approve), `C` (comment), `R` (request
-changes), `T` (edit title), `B` (edit description), `m` (merge), `x` (close
-PR), `d` (toggle delete-branch in the close/merge confirmation), `t` (toggle
-auto-merge in the merge confirmation), `←`/`→` cycle merge method in the
-confirmation, `Esc` goes back. Comment/request-changes open a composer
+changes), `T` (edit title), `B` (edit description), `E` (labels & people), `m` (merge),
+`x` (close PR), `d` (toggle delete-branch in the close/merge confirmation), `t`
+(toggle auto-merge in the merge confirmation), `←`/`→` cycle merge method in
+the confirmation, `Esc` goes back. Comment/request-changes open a composer
 (`Enter` submits, `Esc` cancels); comment requires text, request-changes
 accepts an optional comment. Edit title uses a single-line field (`Enter`
 submits); edit description uses a multiline field (`Ctrl+Enter` submits).
-Buttons in the detail also expose reopen (when closed), mark ready / convert to
-draft, edit title and edit description. When a repository requires a merge
-queue, merge falls back to queueing; auto-merge can also be toggled explicitly.
+Labels & people switches between Labels/Assignees/Reviewers, adds the typed
+value with `Enter` and removes an item after confirmation. Buttons in the
+detail also expose reopen (when closed), mark ready / convert to draft, edit
+title, edit description and labels & people. When a repository requires a
+merge queue, merge falls back to queueing; auto-merge can also be toggled
+explicitly.
 
 Right-clicking the bar icon forces a refresh. The filter menu lists owner
 filters, a focus-mode toggle and checkboxes to pick focus owners/repos.
@@ -192,13 +201,15 @@ by argv without a shell:
   already-collected partial results without updating cache, event state or
   notifications. Custom query flags are validated and included in the cache
   key.
-- `detail`: description, reviewers, individual checks, labels, files summary
-  (bounded to 50 entries from the first 100), discussion/inline comment counts
-  and repository merge methods, fetched only when a PR is opened.
+- `detail`: description, reviewers, individual checks, labels, assignees,
+  files summary (bounded to 50 entries from the first 100), discussion/inline
+  comment counts, requested reviewer refs and repository merge methods, fetched
+  only when a PR is opened.
 - `merge` / `close` / `approve` / `comment` / `request-changes` / `reopen` /
   `ready` / `edit`: validated, confirm-first, no shell; merge is pinned with
   `--match-head-commit`, supports `--auto` / `--delete-branch` and retries
-  without a method when GitHub requires a merge queue.
+  without a method when GitHub requires a merge queue; `edit` also manages
+  labels, assignees and reviewers with label/login validation and item caps.
 - `open` / `copy`: launch/copy only validated `https://github.com/...` URLs.
 
 Cache, event state and backoff policy live in `~/.cache/omarchy-prs/`
@@ -224,7 +235,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 47 tests: helper contract tests against a fake `gh` on `PATH`,
+The suite has 49 tests: helper contract tests against a fake `gh` on `PATH`,
 pure model tests in Node, and static source/i18n/manifest checks. CI runs the
 same script on GitHub Actions.
 

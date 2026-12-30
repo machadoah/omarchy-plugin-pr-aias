@@ -351,6 +351,7 @@ class HelperTest(unittest.TestCase):
                     "repository": {"nameWithOwner": "acme/app", "isPrivate": True},
                     "author": {"login": "alice"},
                     "labels": {"nodes": [{"name": "bug"}, {"name": "ui"}]},
+                    "assignees": {"nodes": [{"login": "alice"}, {"login": "bob"}]},
                     "comments": {"totalCount": 4},
                     "files": {
                         "totalCount": 6,
@@ -370,7 +371,7 @@ class HelperTest(unittest.TestCase):
                     },
                     "reviewRequests": {"nodes": [
                         {"requestedReviewer": {"__typename": "User", "login": "bob"}},
-                        {"requestedReviewer": {"__typename": "Team", "name": "core"}},
+                        {"requestedReviewer": {"__typename": "Team", "name": "Core", "slug": "core", "organization": {"login": "acme"}}},
                     ]},
                     "reviews": {"nodes": [
                         {"state": "APPROVED", "author": {"login": "carol"}},
@@ -395,8 +396,10 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(pr["url"], "https://github.com/acme/app/pull/12")
         self.assertEqual(pr["mergeMethods"], ["squash", "rebase"])
         self.assertEqual(pr["labels"], ["bug", "ui"])
+        self.assertEqual(pr["assignees"], ["alice", "bob"])
         self.assertEqual(pr["comments"], 4)
-        self.assertEqual(pr["reviewRequests"], ["bob", "team:core"])
+        self.assertEqual(pr["reviewRequests"], ["bob", "team:Core"])
+        self.assertEqual(pr["reviewRequestRefs"], ["bob", "acme/core"])
         self.assertEqual(pr["reviewers"], [{"login": "carol", "state": "APPROVED"}, {"login": "dave", "state": "APPROVED"}])
         self.assertTrue(pr["queued"])
         self.assertEqual(pr["queueState"], "AWAITING_CHECKS")
@@ -661,6 +664,76 @@ class HelperTest(unittest.TestCase):
             self.assertFalse(blocked["ok"])
             self.assertEqual(blocked["error"], "action_failed")
             self.assertIn("Demo mode", blocked["message"])
+        self.assertEqual(len(self.gh_calls()), calls_before)
+
+    def test_edit_labels_assignees_and_reviewers(self):
+        self.set_scenario({})
+        added = self.run_helper(
+            "edit", "--repo", "acme/app", "--number", "9",
+            "--add-label", "bug", "--add-label", "needs review",
+            "--remove-label", "ui",
+        )
+        self.assertTrue(added["ok"])
+        argv = self.gh_calls()[-1]["argv"]
+        self.assertEqual(argv[:4], ["pr", "edit", "9", "--repo"])
+        labels = [argv[i + 1] for i, v in enumerate(argv) if v == "--add-label"]
+        self.assertEqual(labels, ["bug", "needs review"])
+        self.assertEqual(argv[argv.index("--remove-label") + 1], "ui")
+
+        people = self.run_helper(
+            "edit", "--repo", "acme/app", "--number", "9",
+            "--add-assignee", "machadoah", "--remove-assignee", "bob",
+            "--add-reviewer", "carol", "--add-reviewer", "acme/core",
+            "--remove-reviewer", "dave",
+        )
+        self.assertTrue(people["ok"])
+        argv = self.gh_calls()[-1]["argv"]
+        self.assertEqual(argv[argv.index("--add-assignee") + 1], "machadoah")
+        self.assertEqual(argv[argv.index("--remove-assignee") + 1], "bob")
+        reviewers = [argv[i + 1] for i, v in enumerate(argv) if v == "--add-reviewer"]
+        self.assertEqual(reviewers, ["carol", "acme/core"])
+        self.assertEqual(argv[argv.index("--remove-reviewer") + 1], "dave")
+
+        combined = self.run_helper(
+            "edit", "--repo", "acme/app", "--number", "9",
+            "--title", "Title", "--add-label", "ok", "--add-reviewer", "@me",
+        )
+        self.assertTrue(combined["ok"])
+        argv = self.gh_calls()[-1]["argv"]
+        self.assertEqual(argv[argv.index("--title") + 1], "Title")
+        self.assertEqual(argv[argv.index("--add-label") + 1], "ok")
+        self.assertEqual(argv[argv.index("--add-reviewer") + 1], "@me")
+
+        calls_before = len(self.gh_calls())
+        bad_cases = [
+            ("--add-label", ""),
+            ("--add-label", "   "),
+            ("--add-label", "-flag"),
+            ("--add-label", "x" * 51),
+            ("--add-label", "bad\x01label"),
+            ("--add-assignee", ""),
+            ("--add-assignee", "bad login"),
+            ("--add-assignee", "a;rm"),
+            ("--add-assignee", "x" * 40),
+            ("--add-reviewer", "org/team/extra"),
+            ("--remove-reviewer", "org/"),
+        ]
+        for flag, value in bad_cases:
+            arg = flag + "=" + value if value.startswith("-") else flag
+            args = (arg, value) if not value.startswith("-") else (arg,)
+            res = self.run_helper("edit", "--repo", "acme/app", "--number", "9", *args)
+            self.assertEqual(res["error"], "bad_request", (flag, value))
+        too_many = []
+        for i in range(21):
+            too_many.extend(["--add-label", "l%d" % i])
+        res = self.run_helper("edit", "--repo", "acme/app", "--number", "9", *too_many)
+        self.assertEqual(res["error"], "bad_request")
+        self.assertEqual(len(self.gh_calls()), calls_before)
+
+        blocked = self.run_helper("--demo", "edit", "--repo", "acme/app", "--number", "9", "--add-label", "x")
+        self.assertFalse(blocked["ok"])
+        self.assertEqual(blocked["error"], "action_failed")
+        self.assertIn("Demo mode", blocked["message"])
         self.assertEqual(len(self.gh_calls()), calls_before)
 
     def test_demo_mode_serves_fixture_and_blocks_actions_without_gh(self):

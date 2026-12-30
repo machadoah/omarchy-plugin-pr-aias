@@ -144,7 +144,8 @@ query($owner: String!, $name: String!, $number: Int!) {
       changedFiles
       repository { nameWithOwner isPrivate }
       author { login }
-      labels(first: 10) { nodes { name } }
+      labels(first: 20) { nodes { name } }
+      assignees(first: 10) { nodes { login } }
       comments { totalCount }
       files(first: 100) {
         totalCount
@@ -161,7 +162,7 @@ query($owner: String!, $name: String!, $number: Int!) {
           requestedReviewer {
             __typename
             ... on User { login }
-            ... on Team { name }
+            ... on Team { name slug organization { login } }
           }
         }
       }
@@ -1151,6 +1152,9 @@ def demo_detail(repo, number):
             "checks": checks,
             "reviewers": reviewers,
             "reviewRequests": review_requests,
+            "reviewRequestRefs": [
+                ("acme/core" if item == "team:core" else item) for item in review_requests
+            ],
             "comments": 3 if pr["number"] == 101 else 1,
             "inlineComments": 2 if pr["number"] == 101 else 0,
             "inlineThreads": 2 if pr["number"] == 101 else 0,
@@ -1163,6 +1167,7 @@ def demo_detail(repo, number):
             "totalFiles": 7 if pr["number"] == 101 else 3,
             "filesTruncated": pr["number"] == 101,
             "labels": labels,
+            "assignees": ["machadoah"] if pr["number"] == 101 else ["marina"],
             "mergeMethods": ["squash", "rebase"] if pr["number"] == 101 else ["squash", "merge"],
         }
     raise HelperError("not_found", "demo pull request not found")
@@ -1356,10 +1361,22 @@ def cmd_detail(args):
         for label in raw_labels["nodes"]:
             if isinstance(label, dict) and label.get("name"):
                 labels.append(clean_text(label.get("name"), 60))
-            if len(labels) >= 10:
+            if len(labels) >= 20:
+                break
+
+    assignees = []
+    raw_assignees = raw.get("assignees")
+    if isinstance(raw_assignees, dict) and isinstance(raw_assignees.get("nodes"), list):
+        for assignee in raw_assignees["nodes"]:
+            if isinstance(assignee, dict) and assignee.get("login"):
+                login = clip_identifier(assignee.get("login"), 100)
+                if login:
+                    assignees.append(login)
+            if len(assignees) >= 10:
                 break
 
     requested = []
+    requested_refs = []
     raw_requests = raw.get("reviewRequests")
     if isinstance(raw_requests, dict) and isinstance(raw_requests.get("nodes"), list):
         for request in raw_requests["nodes"]:
@@ -1370,9 +1387,18 @@ def cmd_detail(args):
                 continue
             kind = reviewer.get("__typename")
             if kind == "User" and reviewer.get("login"):
-                requested.append(clip_identifier(reviewer.get("login"), 100))
+                login = clip_identifier(reviewer.get("login"), 100)
+                if login:
+                    requested.append(login)
+                    requested_refs.append(login)
             elif kind == "Team" and reviewer.get("name"):
                 requested.append("team:" + clean_text(reviewer.get("name"), 100))
+                slug = clip_identifier(reviewer.get("slug"), 100)
+                org_obj = reviewer.get("organization")
+                org = clip_identifier(org_obj.get("login"), 100) if isinstance(org_obj, dict) else ""
+                requested_refs.append(org + "/" + slug if org and slug else "")
+            else:
+                continue
             if len(requested) >= 20:
                 break
 
@@ -1509,6 +1535,7 @@ def cmd_detail(args):
         "checks": checks,
         "reviewers": reviewers,
         "reviewRequests": requested,
+        "reviewRequestRefs": requested_refs,
         "comments": comments,
         "inlineComments": inline_comments,
         "inlineThreads": threads_total,
@@ -1517,6 +1544,7 @@ def cmd_detail(args):
         "totalFiles": total_files,
         "filesTruncated": files_truncated,
         "labels": labels,
+        "assignees": assignees,
         "mergeMethods": methods,
     }
     return {"ok": True, "pr": result}
@@ -1680,6 +1708,30 @@ def cmd_ready(args):
     return {"ok": True, "message": message}
 
 
+LOGIN_OR_TEAM_RE = re.compile(
+    r"^(?:[A-Za-z0-9-]{1,39}(?:/[A-Za-z0-9_.-]{1,100})?|@me|@copilot)$"
+)
+
+
+def clean_label_value(value):
+    raw = "" if value is None else str(value)
+    if re.search(r"[\x00-\x1f\x7f]", raw):
+        raise HelperError("bad_request", "invalid characters in label")
+    text = BIDI_RE.sub("", raw).strip()
+    if text == "" or text.startswith("-"):
+        raise HelperError("bad_request", "invalid label")
+    if len(text) > 50:
+        raise HelperError("bad_request", "label too long")
+    return text
+
+
+def clean_login_value(value):
+    text = str(value or "").strip()
+    if not LOGIN_OR_TEAM_RE.match(text):
+        raise HelperError("bad_request", "invalid login")
+    return text
+
+
 def cmd_edit(args):
     demo_block(args)
     repo = valid_repo(args.repo)
@@ -1688,7 +1740,15 @@ def cmd_edit(args):
         raise HelperError("bad_request", "invalid repository or number")
     title = getattr(args, "title", None)
     body = getattr(args, "body", None)
-    if title is None and body is None:
+    lists = [
+        ("--add-label", getattr(args, "add_label", []) or [], clean_label_value),
+        ("--remove-label", getattr(args, "remove_label", []) or [], clean_label_value),
+        ("--add-assignee", getattr(args, "add_assignee", []) or [], clean_login_value),
+        ("--remove-assignee", getattr(args, "remove_assignee", []) or [], clean_login_value),
+        ("--add-reviewer", getattr(args, "add_reviewer", []) or [], clean_login_value),
+        ("--remove-reviewer", getattr(args, "remove_reviewer", []) or [], clean_login_value),
+    ]
+    if title is None and body is None and not any(values for _flag, values, _clean in lists):
         raise HelperError("bad_request", "nothing to edit")
     gh_args = ["pr", "edit", str(number), "--repo", repo]
     if title is not None:
@@ -1704,6 +1764,11 @@ def cmd_edit(args):
     if body is not None:
         clean_description = review_body(body, False)
         gh_args.extend(["--body", clean_description])
+    for flag, values, cleaner in lists:
+        if len(values) > 20:
+            raise HelperError("bad_request", "too many items")
+        for value in values:
+            gh_args.extend([flag, cleaner(value)])
     message = run_action(gh_args)
     return {"ok": True, "message": message}
 
@@ -1817,6 +1882,12 @@ def build_parser():
     edit_cmd.add_argument("--number", required=True)
     edit_cmd.add_argument("--title", default=None)
     edit_cmd.add_argument("--body", default=None)
+    edit_cmd.add_argument("--add-label", action="append", default=[])
+    edit_cmd.add_argument("--remove-label", action="append", default=[])
+    edit_cmd.add_argument("--add-assignee", action="append", default=[])
+    edit_cmd.add_argument("--remove-assignee", action="append", default=[])
+    edit_cmd.add_argument("--add-reviewer", action="append", default=[])
+    edit_cmd.add_argument("--remove-reviewer", action="append", default=[])
     edit_cmd.set_defaults(handler=cmd_edit)
 
     open_cmd = sub.add_parser("open")
