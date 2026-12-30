@@ -56,6 +56,16 @@ if args[:2] == ["auth", "status"]:
     sys.exit(0)
 
 if args and args[0] == "api" and any(a.startswith("notifications") for a in args):
+    method = ""
+    if "--method" in args:
+        method = args[args.index("--method") + 1].upper()
+    elif "-X" in args:
+        method = args[args.index("-X") + 1].upper()
+    if method in ("PATCH", "PUT"):
+        if scenario.get("action_error"):
+            sys.stderr.write(scenario["action_error"] + "\n")
+            sys.exit(1)
+        sys.exit(0)
     status = int(scenario.get("notifications_status", 200))
     headers = scenario.get("notifications_headers", {"ETag": '"notif-1"'})
     if status == 304:
@@ -1139,6 +1149,190 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(degraded["inbox"]["notifications"], [])
         self.assertEqual(degraded["inbox"]["warning"], "rate_limited")
         self.assertTrue(degraded["ok"])
+
+    def test_inbox_mark_read_confirm_undo_and_account_state(self):
+        scenario = {
+            "list": self.list_response([pr_node(1)], []),
+            "notifications": [
+                {
+                    "id": "9001", "unread": True, "reason": "mention",
+                    "updated_at": "2026-12-29T12:00:00Z",
+                    "subject": {
+                        "title": "Public notification",
+                        "url": "https://api.github.com/repos/acme/api/pulls/44",
+                        "type": "PullRequest",
+                    },
+                    "repository": {"full_name": "acme/api", "private": False},
+                },
+                {
+                    "id": "9002", "unread": True, "reason": "assign",
+                    "updated_at": "2026-12-29T11:00:00Z",
+                    "subject": {
+                        "title": "Private notification",
+                        "url": "https://api.github.com/repos/gamma/private-tool/issues/7",
+                        "type": "Issue",
+                    },
+                    "repository": {"full_name": "gamma/private-tool", "private": True},
+                },
+            ],
+        }
+        self.set_scenario(scenario)
+        first = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertEqual(len(first["inbox"]["notifications"]), 2)
+        self.assertTrue(first["inbox"]["notifications"][1]["isPrivate"])
+
+        calls_before = len(self.gh_calls())
+        no_confirm = self.run_helper("mark-read", "--thread-id", "9001")
+        self.assertEqual(no_confirm["error"], "bad_request")
+        no_confirm_all = self.run_helper("mark-all-read")
+        self.assertEqual(no_confirm_all["error"], "bad_request")
+        for bad in ("", "abc", "12/../../x", "-1", "x" * 101):
+            res = self.run_helper("mark-read", "--thread-id", bad, "--confirm")
+            self.assertEqual(res["error"], "bad_request", bad)
+        self.assertEqual(len(self.gh_calls()), calls_before)
+        self.assertFalse((self.state_dir / "inbox-tester.json").exists())
+
+        for demo_args in (
+            ("--demo", "mark-read", "--thread-id", "9001", "--confirm"),
+            ("--demo", "mark-all-read", "--confirm"),
+            ("--demo", "undo-read", "--thread-id", "9001"),
+        ):
+            blocked = self.run_helper(*demo_args)
+            self.assertFalse(blocked["ok"])
+            self.assertEqual(blocked["error"], "action_failed")
+            self.assertIn("Demo mode", blocked["message"])
+        self.assertEqual(len(self.gh_calls()), calls_before)
+
+        self.set_scenario({**scenario, "action_error": "HTTP 500 mutation failed"})
+        failed = self.run_helper("mark-read", "--thread-id", "9001", "--confirm")
+        self.assertFalse(failed["ok"])
+        self.assertEqual(failed["error"], "action_failed")
+        self.assertFalse((self.state_dir / "inbox-tester.json").exists())
+        still_two = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertEqual(len(still_two["inbox"]["notifications"]), 2)
+
+        self.set_scenario(scenario)
+        self.log_path.unlink(missing_ok=True)
+        marked = self.run_helper("mark-read", "--thread-id", "9001", "--confirm")
+        self.assertTrue(marked["ok"])
+        mutation_calls = [
+            call["argv"] for call in self.gh_calls()
+            if call["argv"][:3] == ["api", "--method", "PATCH"]
+        ]
+        self.assertEqual(len(mutation_calls), 1)
+        self.assertEqual(mutation_calls[0][3:], ["notifications/threads/9001"])
+        state_file = self.state_dir / "inbox-tester.json"
+        self.assertTrue(state_file.exists())
+        self.assertEqual(stat.S_IMODE(state_file.stat().st_mode), 0o600)
+        state_doc = json.loads(state_file.read_text(encoding="utf-8"))
+        self.assertEqual(state_doc["undo"]["9001"]["item"]["id"], "9001")
+        self.assertEqual(state_doc["undo"]["9001"]["source"], "single")
+        self.assertEqual(state_doc["undo"]["9001"]["item"]["isPrivate"], False)
+
+        cached = self.run_helper("list", "--limit", "10", "--cache-seconds", "60")
+        self.assertTrue(cached["cacheHit"])
+        self.assertEqual([item["id"] for item in cached["inbox"]["notifications"]], ["9002"])
+        self.assertTrue(cached["inbox"]["notifications"][0]["isPrivate"])
+
+        # Another account does not inherit the tester's cache, inbox state or undo.
+        other_scenario = {
+            "login": "other",
+            "list": self.list_response([], []),
+            "notifications": [
+                {
+                    "id": "9003", "unread": True, "reason": "comment",
+                    "updated_at": "2026-12-29T10:00:00Z",
+                    "subject": {
+                        "title": "Other account notification",
+                        "url": "https://api.github.com/repos/acme/api/issues/55",
+                        "type": "Issue",
+                    },
+                    "repository": {"full_name": "acme/api", "private": False},
+                },
+            ],
+        }
+        self.set_scenario(other_scenario)
+        other = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertEqual([item["id"] for item in other["inbox"]["notifications"]], ["9003"])
+        other_undo = self.run_helper("undo-read", "--thread-id", "9001")
+        self.assertEqual(other_undo["error"], "not_found")
+        self.assertFalse((self.state_dir / "inbox-other.json").exists())
+        self.assertTrue((self.state_dir / "cache-other.json").exists())
+
+        # Back to tester: undo restores locally and survives a cached refresh briefly.
+        self.set_scenario(scenario)
+        undone = self.run_helper("undo-read", "--thread-id", "9001")
+        self.assertTrue(undone["ok"])
+        self.assertEqual(undone["restored"], 1)
+        restored = self.run_helper("list", "--limit", "10", "--cache-seconds", "60")
+        self.assertTrue(restored["cacheHit"])
+        self.assertEqual(sorted(item["id"] for item in restored["inbox"]["notifications"]), ["9001", "9002"])
+
+        # Expire the local undo window: the restored item disappears again.
+        state_doc = json.loads(state_file.read_text(encoding="utf-8"))
+        state_doc["undo"]["9001"]["expiresAt"] = 1.0
+        state_file.write_text(json.dumps(state_doc), encoding="utf-8")
+        expired = self.run_helper("list", "--limit", "10", "--cache-seconds", "60")
+        self.assertEqual([item["id"] for item in expired["inbox"]["notifications"]], ["9002"])
+        expired_undo = self.run_helper("undo-read", "--thread-id", "9001")
+        self.assertEqual(expired_undo["error"], "not_found")
+
+    def test_inbox_mark_all_read_confirmation_undo_and_privacy(self):
+        scenario = {
+            "list": self.list_response([], []),
+            "notifications": [
+                {
+                    "id": "9001", "unread": True, "reason": "mention",
+                    "updated_at": "2026-12-29T12:00:00Z",
+                    "subject": {
+                        "title": "Private one",
+                        "url": "https://api.github.com/repos/gamma/private-tool/issues/7",
+                        "type": "Issue",
+                    },
+                    "repository": {"full_name": "gamma/private-tool", "private": True},
+                },
+                {
+                    "id": "9002", "unread": True, "reason": "comment",
+                    "updated_at": "2026-12-29T11:00:00Z",
+                    "subject": {
+                        "title": "Public one",
+                        "url": "https://api.github.com/repos/acme/api/issues/8",
+                        "type": "Issue",
+                    },
+                    "repository": {"full_name": "acme/api", "private": False},
+                },
+            ],
+        }
+        self.set_scenario(scenario)
+        listed = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertEqual(len(listed["inbox"]["notifications"]), 2)
+        before = len(self.gh_calls())
+        no_confirm = self.run_helper("mark-all-read")
+        self.assertEqual(no_confirm["error"], "bad_request")
+        self.assertEqual(len(self.gh_calls()), before)
+
+        marked = self.run_helper("mark-all-read", "--confirm")
+        self.assertTrue(marked["ok"])
+        put_calls = [
+            call["argv"] for call in self.gh_calls()
+            if call["argv"][:3] == ["api", "--method", "PUT"]
+        ]
+        self.assertEqual(len(put_calls), 1)
+        self.assertEqual(put_calls[0][3:], ["notifications"])
+        cleared = self.run_helper("list", "--limit", "10", "--cache-seconds", "60")
+        self.assertTrue(cleared["cacheHit"])
+        self.assertEqual(cleared["inbox"]["notifications"], [])
+        state_file = self.state_dir / "inbox-tester.json"
+        state_doc = json.loads(state_file.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(state_doc["undo"].keys()), ["9001", "9002"])
+        self.assertTrue(all(entry["source"] == "all" for entry in state_doc["undo"].values()))
+        self.assertTrue(state_doc["undo"]["9001"]["item"]["isPrivate"])
+
+        undone = self.run_helper("undo-read", "--thread-id", "all")
+        self.assertTrue(undone["ok"])
+        self.assertEqual(undone["restored"], 2)
+        restored = self.run_helper("list", "--limit", "10", "--cache-seconds", "60")
+        self.assertEqual(sorted(item["id"] for item in restored["inbox"]["notifications"]), ["9001", "9002"])
 
     def test_demo_mode_serves_fixture_and_blocks_actions_without_gh(self):
         self.set_scenario({})

@@ -21,9 +21,9 @@ estão à frente hoje.
 | Fase | Foco | Tasks | Feitas |
 | --- | --- | --- | --- |
 | P0 | Paridade mínima com os líderes | 12 | 11 |
-| P1 | Review e ciclo completo do PR | 9 | 7 |
+| P1 | Review e ciclo completo do PR | 9 | 8 |
 | P2 | Paridade estrutural e expansão | 8 | 0 |
-| **Total** | | **29** | **18** |
+| **Total** | | **29** | **19** |
 
 ---
 
@@ -266,13 +266,21 @@ estão à frente hoje.
     304, rate limit sem cache, normalização e seções.
   - Aceite atendido.
 
-- [ ] **P1.3.2 — Mark-read com confirmação e undo local** (`M`)
-  - Depende: P1.3.1.
-  - Fazer: marcar thread como lida (`PATCH /notifications/threads/{id}` ou
-    `gh api` equivalente) com confirmação/undo local breve; nunca limpar tudo
-    sem confirmação; atualizar contador/barra; estado local por conta.
-  - Aceite: nenhuma mutation fora de confirmação; teste de dois cliques/undo;
-    troca de conta não herda estado; privacidade preservada.
+- [x] **P1.3.2 — Mark-read com confirmação e undo local** (`M`)
+  - Feito: comandos `mark-read --thread-id ID --confirm` (`PATCH
+    /notifications/threads/{id}`) e `mark-all-read --confirm` (`PUT
+    /notifications`) recusam sem `--confirm`, validam ID numérico, bloqueiam em
+    demo e nunca passam por shell; sucesso remove do cache do helper e guarda
+    snapshot por conta em `inbox-<login>.json` (arquivo `600`); `undo-read
+    --thread-id ID|all` restaura localmente por 30s (`UNDO_WINDOW` 60s) sem
+    mutation extra; `list` mescla restaurados em cache/stale/fresh; painel abre
+    faixa de confirmação na lista (`m` lida, `M` todas, Enter/botão confirma,
+    Esc cancela), remove localmente atualizando seções/contador/barra (badge
+    attention e tooltip incluem não lidas), mostra toast com dica `u undo`
+    clicável e timer de 8s; troca de conta usa cache/estado próprios; demo
+    bloqueado; i18n en/pt-BR; testes de confirmação obrigatória, mutation args,
+    undo/cache hit/expiração, mark-all, privacidade e isolamento por conta.
+  - Aceite atendido.
 
 - [ ] **P1.3.3 — Merged/closed recentes e resumo diário** (`P`)
   - Fazer: seção “fechados/mergeados recentemente” (limite de tempo/itens) e

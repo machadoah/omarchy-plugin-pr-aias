@@ -77,7 +77,11 @@ configured, read, stored or passed as an argument.
   counters. Sections stay hidden when empty, are bounded to 30 stored items,
   respect the owner filter, focus/hidden rules, search, sort and grouping, and
   render GitHub text as `PlainText`; inbox items open/copy validated GitHub
-  issue or PR URLs. Demo mode includes a fictional inbox.
+  issue or PR URLs. Selected notifications can be marked read with `m`, or
+  all unread notifications with `M`; both ask for confirmation first, update
+  section counters and the bar immediately, and offer a short local undo
+  (`u` or click the toast) backed by per-account state. Demo mode includes a
+  fictional inbox.
 - **Transition notifications**: new review request, CI starting to fail, and
   PR becoming ready to merge. Never replayed on restart; private PRs never
   expose repository, number or title in a notification.
@@ -165,7 +169,7 @@ Settings > Plugins:
 | Key | Default | Description |
 | --- | --- | --- |
 | `refreshIntervalSec` | `120` | Refresh interval (30–3600 s). |
-| `badge` | `attention` | Bar badge: `attention` (failing + review requests), `failing`, `authored` or `none`. |
+| `badge` | `attention` | Bar badge: `attention` (failing + review requests + unread notifications), `failing`, `authored` or `none`. |
 | `countDrafts` | `false` | Include draft PRs in the bar badge. |
 | `showLabel` | `true` | Show the count next to the icon. |
 | `notify` | `true` | Enable desktop notifications. |
@@ -233,11 +237,16 @@ by argv without a shell:
   labels, assignees and reviewers with label/login validation and item caps.
 - `resolve-thread` / `unresolve-thread` / `reply-thread`: GraphQL mutations
   with validated thread IDs and reply body limits (≤2000 chars, required).
+- `mark-read --thread-id ID --confirm` / `mark-all-read --confirm`:
+  `PATCH /notifications/threads/{id}` / `PUT /notifications`, never without
+  confirmation; `undo-read --thread-id ID|all` only restores locally from the
+  per-account undo snapshot (no GitHub mutation).
 - `open` / `copy`: launch/copy only validated `https://github.com/...` URLs.
 
 Cache, event state and backoff policy live in `~/.cache/omarchy-prs/`
 (directory `700`, files `600`) separated by the active `gh` account
-(`cache-<login>.json`, `state-<login>.json`, `policy-<login>.json`); the account
+(`cache-<login>.json`, `state-<login>.json`, `policy-<login>.json`,
+`inbox-<login>.json`); the account
 is resolved with `gh auth status --json hosts` and no token is read or stored.
 A short fresh cache avoids duplicate requests across monitors. Events are
 emitted only by the request that advances the state, so notifications do not
@@ -258,7 +267,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 56 tests: helper contract tests against a fake `gh` on `PATH`,
+The suite has 58 tests: helper contract tests against a fake `gh` on `PATH`,
 pure model tests in Node, and static source/i18n/manifest checks. CI runs the
 same script on GitHub Actions.
 

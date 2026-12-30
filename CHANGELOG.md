@@ -48,8 +48,17 @@ All notable changes to `io.github.machadoah.prs` (repository
   mode, hidden rules, search, sort and grouping; inbox items open/copy valid
   issue or PR URLs; private notification flag is preserved and demo mode has a
   fictional inbox.
-- 56 tests (new helper/model tests for inbox fixtures, limits, ETag/304, rate
-  limit degradation, normalization, sections and filter/query scoping).
+- Mark inbox notifications read: `m` marks the selected notification read
+  after confirmation, `M` marks all unread notifications read after
+  confirmation; helper commands `mark-read`/`mark-all-read` require `--confirm`
+  and call `PATCH /notifications/threads/{id}` / `PUT /notifications` without a
+  shell. A short local undo (`u` or clicking the toast) restores the removed
+  notification(s) via per-account `inbox-<login>.json` state (30s local
+  restore window) without another mutation; the bar badge/tooltip and section
+  counters update immediately, and switching accounts never inherits cache,
+  state or undo entries.
+- 58 tests (new helper tests for confirmation gating, mark-read/mark-all
+  mutations, undo/cache-hit/expiry, privacy and per-account state isolation).
 
 ## [0.2.0] - 2026-12-30
 

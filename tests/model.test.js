@@ -391,6 +391,8 @@ test("parseList normalizes inbox notifications, mentions and assigned issues", (
   const inbox = parsed.data.inbox
   assert.equal(inbox.notifications.length, 2)
   assert.equal(inbox.notifications[0].id, "inbox:notification:9001")
+  assert.equal(inbox.notifications[0].threadId, "9001")
+  assert.equal(inbox.notifications[1].threadId, "9002")
   assert.equal(inbox.notifications[0].kind, "notification")
   assert.equal(inbox.notifications[0].type, "pr")
   assert.equal(inbox.notifications[0].unread, true)
@@ -452,6 +454,11 @@ test("buildRows appends non-empty inbox sections and filters inbox items", () =>
   assert.equal(summary.mentionsCount, 1)
   assert.equal(summary.assignedCount, 0)
   assert.equal(summary.inboxCount, 2)
+  assert.equal(summary.count, 1)
+  assert.equal(summary.active, true)
+  const afterRead = M.summary({ inbox: M.normalizeInbox({}) }, { badge: "attention" })
+  assert.equal(afterRead.count, 0)
+  assert.equal(afterRead.active, false)
 })
 
 test("normalizeDetail caps and orders review threads", () => {

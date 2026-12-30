@@ -77,7 +77,10 @@ configurado, lido, guardado ou passado em argumentos.
   Seções ficam ocultas quando vazias, limitadas a 30 itens armazenados,
   respeitam filtro por dono, foco/ocultos, busca, ordenação e agrupamento, e
   renderizam texto do GitHub como `PlainText`; itens abrem/copiam URLs válidas
-  de issue ou PR do GitHub. O modo demo inclui uma inbox fictícia.
+  de issue ou PR do GitHub. Notificação selecionada pode ser marcada como lida
+  com `m`, ou todas as não lidas com `M`; ambas pedem confirmação antes,
+  atualizam contadores e barra na hora e oferecem undo local breve (`u` ou
+  clique no toast) com estado por conta. O modo demo inclui uma inbox fictícia.
 - **Notificações em transições**: novo pedido de revisão, CI começando a falhar
   e PR pronto para merge. Nunca repete no restart; PR privado não expõe repo,
   número ou título.
@@ -166,7 +169,7 @@ Settings > Plugins:
 | Chave | Padrão | Descrição |
 | --- | --- | --- |
 | `refreshIntervalSec` | `120` | Intervalo entre atualizações (30–3600 s). |
-| `badge` | `attention` | Contagem da barra: `attention` (falhas + revisões), `failing`, `authored` ou `none`. |
+| `badge` | `attention` | Contagem da barra: `attention` (falhas + revisões + notificações não lidas), `failing`, `authored` ou `none`. |
 | `countDrafts` | `false` | Incluir rascunhos na contagem da barra. |
 | `showLabel` | `true` | Mostrar a contagem ao lado do ícone. |
 | `notify` | `true` | Ativar notificações desktop. |
@@ -235,11 +238,16 @@ shell:
 - `resolve-thread` / `unresolve-thread` / `reply-thread`: mutations GraphQL
   com thread ID validado e limites de corpo de resposta (≤2000 chars,
   obrigatório).
+- `mark-read --thread-id ID --confirm` / `mark-all-read --confirm`:
+  `PATCH /notifications/threads/{id}` / `PUT /notifications`, nunca sem
+  confirmação; `undo-read --thread-id ID|all` só restaura localmente pelo
+  snapshot de undo por conta (sem mutation no GitHub).
 - `open` / `copy`: abrem/copiam apenas URLs `https://github.com/...` validadas.
 
 Cache, estado de eventos e política de backoff ficam em `~/.cache/omarchy-prs/`
 (diretório `700`, arquivos `600`) separados pela conta ativa do `gh`
-(`cache-<login>.json`, `state-<login>.json`, `policy-<login>.json`); a conta é
+(`cache-<login>.json`, `state-<login>.json`, `policy-<login>.json`,
+`inbox-<login>.json`); a conta é
 resolvida com `gh auth status --json hosts` e nenhum token é lido ou salvo. Um
 cache curto evita requisições duplicadas entre monitores. Eventos saem só na
 requisição que avança o estado, então notificações não repetem.
@@ -259,7 +267,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 56 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
+A suíte tem 58 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
 em Node e checagens estáticas de fontes/i18n/manifest. O CI roda o mesmo script
 no GitHub Actions.
 

@@ -100,6 +100,10 @@ Panel {
   property int methodIndex: 0
   property bool deleteBranch: false
   property int threadCursor: 0
+  property var undoItems: []
+  property string undoThreadId: ""
+  property bool undoAvailable: false
+  property string pendingInboxThreadId: ""
   property string replyThreadId: ""
   property string replyThreadPath: ""
   property int replyThreadLine: 0
@@ -201,6 +205,7 @@ Panel {
     var s = root.summary
     if (s.failing > 0) parts.push(strings.t("bar.failing").arg(Commons.I18n.formatNumber(s.failing)))
     if (s.reviewCount > 0) parts.push(strings.t("bar.review").arg(Commons.I18n.formatNumber(s.reviewCount)))
+    if (s.notificationsCount > 0) parts.push(strings.t("bar.unread").arg(Commons.I18n.formatNumber(s.notificationsCount)))
     if (s.running > 0) parts.push(strings.t("bar.running").arg(Commons.I18n.formatNumber(s.running)))
     if (parts.length === 0) parts.push(strings.t("bar.idle"))
     var line = "PRs · "
@@ -336,6 +341,11 @@ Panel {
     root.resetSearchState()
     root.resetComposeState()
     root.toast = ""
+    root.undoAvailable = false
+    root.undoItems = []
+    root.undoThreadId = ""
+    root.pendingInboxThreadId = ""
+    undoTimer.stop()
     if (root.detailOpen) root.closeDetail()
   }
 
@@ -608,10 +618,23 @@ Panel {
         || root.actionKind === "reply-thread") {
       return strings.t("action.saving")
     }
+    if (root.actionKind === "mark-read" || root.actionKind === "mark-all-read"
+        || root.actionKind === "undo-read") {
+      return strings.t("action.saving")
+    }
     return ""
   }
 
   function confirmText() {
+    if (root.confirmMode === "mark-read") {
+      var notif = root.notificationByThreadId(root.confirmValue)
+      var notifLabel = notif ? notif.repo + "#" + Commons.I18n.formatNumber(notif.number) : ""
+      return strings.t("confirm.mark_read").arg(notifLabel)
+    }
+    if (root.confirmMode === "mark-all-read") {
+      var unread = root.rawInbox && root.rawInbox.notifications ? root.rawInbox.notifications.length : 0
+      return strings.t("confirm.mark_all_read").arg(Commons.I18n.formatNumber(unread))
+    }
     if (!root.detail) return ""
     var d = root.detail
     if (root.confirmMode === "merge") {
@@ -1072,6 +1095,100 @@ Panel {
     root.openDetailFor(pr)
   }
 
+  function notificationByThreadId(threadId) {
+    if (!root.data || !root.data.inbox || !root.data.inbox.notifications) return null
+    var list = root.data.inbox.notifications
+    for (var i = 0; i < list.length; i++) {
+      if (String(list[i].threadId || "") === String(threadId)) return list[i]
+    }
+    return null
+  }
+
+  function startMarkReadConfirm() {
+    var pr = root.selectedPr
+    if (!pr || pr.inbox !== true || pr.kind !== "notification"
+        || !pr.threadId || root.actionRunning) {
+      root.showToast(strings.t("inbox.select_notification"), true)
+      return
+    }
+    root.confirmMode = "mark-read"
+    root.confirmValue = String(pr.threadId)
+    root.toast = ""
+    Qt.callLater(function() { root.scrollToTop() })
+  }
+
+  function startMarkAllReadConfirm() {
+    if (root.actionRunning) return
+    var unread = root.rawInbox && root.rawInbox.notifications ? root.rawInbox.notifications.length : 0
+    if (unread <= 0) return
+    root.confirmMode = "mark-all-read"
+    root.confirmValue = ""
+    root.toast = ""
+    Qt.callLater(function() { root.scrollToTop() })
+  }
+
+  function removeNotificationsLocal(targetId) {
+    if (!root.data || !root.data.inbox) return []
+    var inbox = root.data.inbox
+    var notifications = inbox.notifications || []
+    var removed = []
+    var kept = []
+    for (var i = 0; i < notifications.length; i++) {
+      var item = notifications[i]
+      if (targetId === "all" || String(item.threadId || "") === String(targetId)) removed.push(item)
+      else kept.push(item)
+    }
+    if (removed.length === 0) return []
+    var nextData = {}
+    for (var key in root.data) nextData[key] = root.data[key]
+    var nextInbox = {}
+    for (var inboxKey in inbox) nextInbox[inboxKey] = inbox[inboxKey]
+    nextInbox.notifications = kept
+    nextInbox.totalNotifications = Math.max(
+      kept.length,
+      Number(inbox.totalNotifications || 0) - removed.length
+    )
+    nextData.inbox = nextInbox
+    root.data = nextData
+    return removed
+  }
+
+  function restoreNotificationsLocal(items) {
+    if (!root.data || !root.data.inbox || !items || items.length === 0) return
+    var inbox = root.data.inbox
+    var current = inbox.notifications || []
+    var seen = {}
+    var merged = []
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i]
+      if (!item || seen[item.id]) continue
+      seen[item.id] = true
+      merged.push(item)
+    }
+    for (var j = 0; j < current.length; j++) {
+      if (!current[j] || seen[current[j].id]) continue
+      seen[current[j].id] = true
+      merged.push(current[j])
+    }
+    merged = merged.slice(0, 30)
+    var nextData = {}
+    for (var key in root.data) nextData[key] = root.data[key]
+    var nextInbox = {}
+    for (var inboxKey in inbox) nextInbox[inboxKey] = inbox[inboxKey]
+    nextInbox.notifications = merged
+    nextInbox.totalNotifications = Math.max(
+      merged.length,
+      Number(inbox.totalNotifications || 0) + items.length
+    )
+    nextData.inbox = nextInbox
+    root.data = nextData
+  }
+
+  function undoLastRead() {
+    if (!root.undoAvailable || root.undoThreadId === "" || root.actionRunning) return
+    root.runAction("undo-read", ["undo-read", "--thread-id", root.undoThreadId])
+  }
+
   function openDetailFor(pr) {
     if (!pr) return
     if (pr.inbox === true) {
@@ -1169,7 +1286,19 @@ Panel {
   }
 
   function executeConfirm() {
-    if (!root.detail || root.actionRunning || root.confirmMode === "") return
+    if (root.actionRunning || root.confirmMode === "") return
+    if (root.confirmMode === "mark-read") {
+      if (root.confirmValue === "") return
+      root.pendingInboxThreadId = root.confirmValue
+      root.runAction("mark-read", ["mark-read", "--thread-id", root.confirmValue, "--confirm"])
+      return
+    }
+    if (root.confirmMode === "mark-all-read") {
+      root.pendingInboxThreadId = "all"
+      root.runAction("mark-all-read", ["mark-all-read", "--confirm"])
+      return
+    }
+    if (!root.detail) return
     var d = root.detail
     if (root.confirmMode === "merge") {
       if (root.mergeReason !== "") {
@@ -1242,11 +1371,46 @@ Panel {
         root.detailLoading = false
         root.fetchDetail()
       }
+      if (kind === "mark-read" || kind === "mark-all-read" || kind === "undo-read") {
+        root.cancelConfirm()
+      }
       return
     }
     if (kind === "open") return
     if (kind === "copy") {
       root.showToast(strings.t("pr.copied"), false)
+      return
+    }
+    if (kind === "mark-read" || kind === "mark-all-read") {
+      var targetId = root.pendingInboxThreadId || "all"
+      var removed = root.removeNotificationsLocal(targetId)
+      root.pendingInboxThreadId = ""
+      root.cancelConfirm()
+      if (removed.length > 0) {
+        root.undoItems = removed
+        root.undoThreadId = targetId
+        root.undoAvailable = true
+        undoTimer.restart()
+      }
+      var readMessage = targetId === "all"
+        ? strings.t("toast.notifications_read").arg(Commons.I18n.formatNumber(removed.length))
+        : strings.t("toast.notification_read")
+      if (removed.length > 0) readMessage += " · " + strings.t("toast.undo_hint")
+      root.showToast(readMessage, false)
+      return
+    }
+    if (kind === "undo-read") {
+      var restoreTarget = root.undoThreadId
+      var restoredItems = root.undoItems || []
+      root.restoreNotificationsLocal(restoredItems)
+      root.undoAvailable = false
+      root.undoItems = []
+      root.undoThreadId = ""
+      undoTimer.stop()
+      root.cancelConfirm()
+      root.showToast(restoreTarget === "all"
+        ? strings.t("toast.notifications_restored").arg(Commons.I18n.formatNumber(restoredItems.length))
+        : strings.t("toast.notification_restored"), false)
       return
     }
     if (kind === "comment" || kind === "request-changes") {
@@ -1338,6 +1502,17 @@ Panel {
     interval: 4500
     repeat: false
     onTriggered: root.toast = ""
+  }
+
+  Timer {
+    id: undoTimer
+    interval: 8000
+    repeat: false
+    onTriggered: {
+      root.undoAvailable = false
+      root.undoItems = []
+      root.undoThreadId = ""
+    }
   }
 
   Timer {
@@ -1468,10 +1643,11 @@ Panel {
           root.applyFilter(root.filterCursor)
           return
         }
-        if (root.detailOpen) {
-          if (root.confirmMode !== "") root.executeConfirm()
+        if (root.confirmMode !== "") {
+          root.executeConfirm()
           return
         }
+        if (root.detailOpen) return
         root.openDetailFor(root.selectedPr)
       }
       onDeleteRequested: function() {
@@ -1514,6 +1690,12 @@ Panel {
           else if (t === "/") root.openSearch()
           else if (t === "r" || t === "R") root.refresh(true)
         } else {
+          if (root.confirmMode !== "") {
+            if ((t === "m" || t === "M") && (root.confirmMode === "mark-read" || root.confirmMode === "mark-all-read")) {
+              root.executeConfirm()
+            }
+            return
+          }
           if (t === "o" || t === "O") root.actionOpen()
           else if (t === "c" || t === "C") root.actionCopy()
           else if (t === "/") root.openSearch()
@@ -1521,6 +1703,9 @@ Panel {
           else if (t === "F") root.toggleFocusMode()
           else if (t === "s" || t === "S") root.toggleSort()
           else if (t === "g" || t === "G") root.toggleGroup()
+          else if (t === "m") root.startMarkReadConfirm()
+          else if (t === "M") root.startMarkAllReadConfirm()
+          else if (t === "u" || t === "U") root.undoLastRead()
           else if (t === "r" || t === "R") root.refresh(true)
         }
       }
@@ -1930,6 +2115,13 @@ Panel {
               font.family: root.contentFontFamily
               font.pixelSize: Style.font.bodySmall
             }
+            MouseArea {
+              anchors.fill: parent
+              enabled: root.undoAvailable && !root.toastError && !root.actionRunning
+              hoverEnabled: true
+              cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+              onClicked: root.undoLastRead()
+            }
           }
 
           // ---- Error state -------------------------------------------------
@@ -1977,6 +2169,72 @@ Panel {
             visible: !root.detailOpen
             width: parent.width
             spacing: Style.space(4)
+
+            Rectangle {
+              visible: !root.detailOpen && (root.confirmMode === "mark-read" || root.confirmMode === "mark-all-read")
+              width: parent.width
+              height: listConfirmColumn.implicitHeight + Style.space(20)
+              radius: Style.cornerRadius
+              color: Util.alpha(root.accentColor, 0.12)
+              border.width: 1
+              border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+              Column {
+                id: listConfirmColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: Style.space(12)
+                anchors.rightMargin: Style.space(12)
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Style.space(8)
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  wrapMode: Text.WordWrap
+                  text: root.confirmText()
+                  color: root.contentForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.body
+                  font.bold: true
+                }
+
+                Flow {
+                  width: parent.width
+                  spacing: Style.space(6)
+
+                  Button {
+                    text: strings.t("confirm.button")
+                    selected: true
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    enabled: !root.actionRunning
+                    opacity: enabled ? 1 : 0.45
+                    onClicked: root.executeConfirm()
+                  }
+                  Button {
+                    text: strings.t("confirm.cancel")
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    onClicked: root.cancelConfirm()
+                  }
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  wrapMode: Text.WordWrap
+                  text: root.confirmHint()
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.caption
+                }
+              }
+            }
 
             Repeater {
               id: rowsRepeater

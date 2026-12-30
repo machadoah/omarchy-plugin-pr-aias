@@ -195,6 +195,7 @@ function normalizeInboxItem(raw, defaultKind) {
     kind: kind,
     type: type,
     reason: clip(raw.reason, 40),
+    threadId: kind === "notification" ? rawId : "",
     isPrivate: raw.isPrivate === true,
     unread: raw.unread === true,
     author: clip(raw.author, 100),
@@ -797,8 +798,8 @@ function summary(data, opts) {
   var assignedCount = toArray(inbox.assigned).length
   var badge = String(options.badge || "attention")
   var count = 0
-  var active = failing > 0 || reviewCount > 0
-  if (badge === "attention") count = failing + reviewCount
+  var active = failing > 0 || reviewCount > 0 || notificationsCount > 0
+  if (badge === "attention") count = failing + reviewCount + notificationsCount
   else if (badge === "failing") count = failing
   else if (badge === "authored") count = authoredCount
   else {

@@ -40,6 +40,8 @@ MAX_THREAD_COMMENTS = 3
 MAX_THREAD_BODY = 300
 MAX_INBOX_ITEMS = 30
 NOTIFICATIONS_API = "notifications?all=false&per_page=50"
+UNDO_WINDOW_SECONDS = 60
+UNDO_VISIBLE_SECONDS = 30
 BACKOFF_BASE = 60
 BACKOFF_CAP = 900
 RATE_LIMIT_MIN_PAUSE = 60
@@ -307,6 +309,13 @@ def valid_number(value):
     except (TypeError, ValueError):
         return 0
     return number if 1 <= number <= 10 ** 9 else 0
+
+
+def int_or_zero(value):
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def valid_url(value):
@@ -881,6 +890,113 @@ def fetch_notifications(cache):
             break
     truncated = len(items) >= MAX_INBOX_ITEMS or len(doc) >= 50
     return {"items": items, "etag": etag, "warning": "", "truncated": truncated}
+
+
+def inbox_state_path(path, key):
+    return os.path.join(path, "inbox-%s.json" % key)
+
+
+def read_inbox_state(path, key, now=None):
+    now = time.time() if now is None else now
+    data = read_json_file(inbox_state_path(path, key), 512 * 1024)
+    out = {"undo": {}}
+    raw_undo = data.get("undo") if isinstance(data, dict) and isinstance(data.get("undo"), dict) else {}
+    for thread_id, entry in raw_undo.items():
+        if not re.match(r"^[0-9]{1,100}$", str(thread_id)) or not isinstance(entry, dict):
+            continue
+        item = entry.get("item")
+        if not isinstance(item, dict):
+            continue
+        try:
+            marked_at = float(entry.get("markedAt") or 0)
+            expires_at = float(entry.get("expiresAt") or 0)
+        except (TypeError, ValueError):
+            continue
+        keep = False
+        if expires_at > now:
+            keep = True
+        elif expires_at <= 0 and 0 <= now - marked_at <= UNDO_WINDOW_SECONDS:
+            keep = True
+        if not keep:
+            continue
+        out["undo"][str(thread_id)] = {
+            "item": item,
+            "markedAt": marked_at,
+            "expiresAt": expires_at,
+            "source": clip_identifier(entry.get("source"), 16) or "single",
+        }
+    return out
+
+
+def write_inbox_state(path, key, state):
+    write_json_file(inbox_state_path(path, key), state)
+
+
+def restored_inbox_items(path, key, now=None):
+    now = time.time() if now is None else now
+    state = read_inbox_state(path, key, now)
+    items = []
+    for entry in state["undo"].values():
+        if float(entry.get("expiresAt") or 0) > now:
+            item = entry.get("item")
+            if isinstance(item, dict):
+                items.append(item)
+    return items
+
+
+def apply_inbox_restore(payload, path, key, now=None):
+    if not isinstance(payload, dict):
+        return payload
+    inbox = payload.get("inbox")
+    if not isinstance(inbox, dict):
+        return payload
+    restored = restored_inbox_items(path, key, now)
+    if not restored:
+        return payload
+    merged = dict(inbox)
+    notifications = [item for item in (inbox.get("notifications") or []) if isinstance(item, dict)]
+    seen = set(str(item.get("id") or "") for item in notifications)
+    for item in restored:
+        item_id = str(item.get("id") or "")
+        if not item_id or item_id in seen:
+            continue
+        notifications.append(item)
+        seen.add(item_id)
+    notifications.sort(key=lambda item: str(item.get("updatedAt") or ""), reverse=True)
+    merged["notifications"] = notifications[:MAX_INBOX_ITEMS]
+    merged["totalNotifications"] = max(
+        int_or_zero(merged.get("totalNotifications")),
+        len(merged["notifications"]),
+    )
+    out = dict(payload)
+    out["inbox"] = merged
+    return out
+
+
+def notification_cache_path(path, key):
+    return os.path.join(path, "cache-%s.json" % key)
+
+
+def update_cached_notifications(cache_file, mutate):
+    wrapper = read_json_file(cache_file, 8 * 1024 * 1024)
+    if not isinstance(wrapper, dict) or wrapper.get("ok") is not True:
+        return [], False
+    data = wrapper.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("inbox"), dict):
+        return [], False
+    inbox = data["inbox"]
+    notifications = inbox.get("notifications")
+    if not isinstance(notifications, list):
+        notifications = []
+    remaining, removed = mutate(notifications)
+    inbox["notifications"] = remaining
+    try:
+        total = int(inbox.get("totalNotifications") or 0)
+    except (TypeError, ValueError):
+        total = 0
+    inbox["totalNotifications"] = max(0, total - len(removed))
+    write_json_file(cache_file, wrapper)
+    return removed, True
 
 
 def fetch_list(limit, authored_query_override="", review_query_override="", cache=None):
@@ -1556,7 +1672,9 @@ def cmd_list(args):
             if not allow_manual:
                 warning = policy["lastError"] or "rate_limited"
                 if cache_ok:
-                    return stale_response(cache, warning, policy["retryAt"], now)
+                    return apply_inbox_restore(
+                        stale_response(cache, warning, policy["retryAt"], now), path, key, now
+                    )
                 return error_response(warning, policy["message"], policy["retryAt"], now)
 
         if (
@@ -1580,7 +1698,7 @@ def cmd_list(args):
                 cached["partialError"] = ""
                 cached["retryAt"] = ""
                 cached["retrySeconds"] = 0
-                return cached
+                return apply_inbox_restore(cached, path, key, now)
 
         try:
             payload, partial_error, notifications_etag = fetch_list(
@@ -1592,7 +1710,9 @@ def cmd_list(args):
             retry_until = now + delay
             write_policy(policy_path, failures, retry_until, error.code, error.message)
             if cache_ok:
-                return stale_response(cache, error.code, retry_until, now)
+                return apply_inbox_restore(
+                    stale_response(cache, error.code, retry_until, now), path, key, now
+                )
             return error_response(error.code, error.message, retry_until, now)
 
         if partial_error is not None:
@@ -1607,7 +1727,7 @@ def cmd_list(args):
             payload["warning"] = partial_error.code
             payload["retryAt"] = iso_epoch(retry_until)
             payload["retrySeconds"] = seconds_until(retry_until, now)
-            return payload
+            return apply_inbox_restore(payload, path, key, now)
 
         write_policy(policy_path, 0, 0.0, "", "")
         events, more = compute_events(payload, path, state_path)
@@ -1641,7 +1761,7 @@ def cmd_list(args):
                 "data": cache_data,
             },
         )
-        return payload
+        return apply_inbox_restore(payload, path, key, time.time())
 
 def parse_check_items(rollup):
     items = []
@@ -2261,6 +2381,100 @@ def cmd_edit(args):
     return {"ok": True, "message": message}
 
 
+def valid_notification_id(value):
+    text = "" if value is None else str(value).strip()
+    return text if re.match(r"^[0-9]{1,100}$", text) else ""
+
+
+def cmd_mark_read(args):
+    if not getattr(args, "confirm", False):
+        raise HelperError("bad_request", "confirmation required")
+    demo_block(args)
+    thread_id = valid_notification_id(getattr(args, "thread_id", ""))
+    if not thread_id:
+        raise HelperError("bad_request", "invalid notification id")
+    message = run_action(["api", "--method", "PATCH", "notifications/threads/" + thread_id])
+    with locked() as path:
+        login = active_login()
+        key = safe_key(login)
+        removed, _updated = update_cached_notifications(
+            notification_cache_path(path, key),
+            lambda items: ([item for item in items if str(item.get("id") or "") != thread_id],
+                           [item for item in items if str(item.get("id") or "") == thread_id]),
+        )
+        if removed:
+            now = time.time()
+            state = read_inbox_state(path, key, now)
+            state["undo"][thread_id] = {
+                "item": removed[0],
+                "markedAt": now,
+                "expiresAt": 0.0,
+                "source": "single",
+            }
+            write_inbox_state(path, key, state)
+    return {"ok": True, "message": message or "Notification marked read"}
+
+
+def cmd_mark_all_read(args):
+    if not getattr(args, "confirm", False):
+        raise HelperError("bad_request", "confirmation required")
+    demo_block(args)
+    message = run_action(["api", "--method", "PUT", "notifications"])
+    with locked() as path:
+        login = active_login()
+        key = safe_key(login)
+        removed, _updated = update_cached_notifications(
+            notification_cache_path(path, key),
+            lambda items: ([], [item for item in items if isinstance(item, dict)]),
+        )
+        if removed:
+            now = time.time()
+            state = read_inbox_state(path, key, now)
+            for item in removed:
+                thread_id = str(item.get("id") or "")
+                if not re.match(r"^[0-9]{1,100}$", thread_id):
+                    continue
+                state["undo"][thread_id] = {
+                    "item": item,
+                    "markedAt": now,
+                    "expiresAt": 0.0,
+                    "source": "all",
+                }
+            write_inbox_state(path, key, state)
+    return {"ok": True, "message": message or "Marked all notifications read"}
+
+
+def cmd_undo_read(args):
+    demo_block(args)
+    target = str(getattr(args, "thread_id", "") or "").strip()
+    if target != "all" and not valid_notification_id(target):
+        raise HelperError("bad_request", "invalid notification id")
+    with locked() as path:
+        login = active_login()
+        key = safe_key(login)
+        now = time.time()
+        state = read_inbox_state(path, key, now)
+        restored = 0
+        for thread_id, entry in state["undo"].items():
+            if target == "all":
+                if entry.get("source") != "all":
+                    continue
+            elif thread_id != target:
+                continue
+            try:
+                marked_at = float(entry.get("markedAt") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not (0 <= now - marked_at <= UNDO_WINDOW_SECONDS):
+                continue
+            entry["expiresAt"] = now + UNDO_VISIBLE_SECONDS
+            restored += 1
+        if restored == 0:
+            raise HelperError("not_found", "nothing to undo")
+        write_inbox_state(path, key, state)
+    return {"ok": True, "message": "Restored locally", "restored": restored}
+
+
 def cmd_open(args):
     demo_block(args)
     url = valid_url(args.url) or valid_item_url(args.url)
@@ -2366,6 +2580,19 @@ def build_parser():
     reply_cmd.add_argument("--thread-id", required=True)
     reply_cmd.add_argument("--body", default="")
     reply_cmd.set_defaults(handler=cmd_reply_thread)
+
+    mark_read_cmd = sub.add_parser("mark-read")
+    mark_read_cmd.add_argument("--thread-id", required=True)
+    mark_read_cmd.add_argument("--confirm", action="store_true")
+    mark_read_cmd.set_defaults(handler=cmd_mark_read)
+
+    mark_all_cmd = sub.add_parser("mark-all-read")
+    mark_all_cmd.add_argument("--confirm", action="store_true")
+    mark_all_cmd.set_defaults(handler=cmd_mark_all_read)
+
+    undo_read_cmd = sub.add_parser("undo-read")
+    undo_read_cmd.add_argument("--thread-id", required=True)
+    undo_read_cmd.set_defaults(handler=cmd_undo_read)
 
     reopen_cmd = sub.add_parser("reopen")
     reopen_cmd.add_argument("--repo", required=True)

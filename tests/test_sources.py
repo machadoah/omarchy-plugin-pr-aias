@@ -113,6 +113,13 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("scopedNotifications", panel)
         self.assertIn("inbox.warning", panel)
         self.assertIn("notification", panel)
+        self.assertIn("startMarkReadConfirm", panel)
+        self.assertIn("startMarkAllReadConfirm", panel)
+        self.assertIn("undoLastRead", panel)
+        self.assertIn("--confirm", panel)
+        self.assertIn("mark-all-read", panel)
+        self.assertIn("undo-read", panel)
+        self.assertIn("bar.unread", panel)
         model = (ROOT / "Model.js").read_text(encoding="utf-8")
         self.assertIn("normalizeInbox", model)
         self.assertIn("section.notifications", model)
@@ -122,6 +129,9 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("notifications?all=false&per_page=50", helper)
         self.assertIn("mentions:@me", helper)
         self.assertIn("assignee:@me", helper)
+        self.assertIn("confirmation required", helper)
+        self.assertIn("notifications/threads/", helper)
+        self.assertIn("If-None-Match", helper)
         self.assertIn("filterOwner", (ROOT / "manifest.json").read_text(encoding="utf-8"))
 
 
