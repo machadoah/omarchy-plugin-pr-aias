@@ -46,7 +46,7 @@ configurado, lido ou guardado pelo plugin.
 ## Instalação
 
 ```bash
-omarchy plugin add https://github.com/machadoah/omarchy-plugin-PRs.git --enable
+omarchy plugin add https://github.com/machadoah/omarchy-plugin-pr-aias.git --enable
 ```
 
 Ou, a partir de um checkout local:
