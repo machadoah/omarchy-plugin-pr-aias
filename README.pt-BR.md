@@ -42,8 +42,8 @@ configurado, lido, guardado ou passado em argumentos.
 - **Detalhe** buscado só ao abrir: descrição, branches (`head → base`),
   arquivos/linhas, estado de merge, checks por nome (falhando/rodando/passando),
   revisores, labels, responsáveis, contagem de comentários de discussão e
-  inline, resumo de arquivos (caminho, +/−, até 50 vindos da request) e head
-  commit.
+  inline, threads de review abertas com arquivo:linha/autor/estado/preview,
+  resumo de arquivos (caminho, +/−, até 50 vindos da request) e head commit.
 - **Ações confirmadas em dois passos**: abrir (`o`), copiar link (`c`), aprovar
   (`a`, só em PR de outra pessoa), **comentar** (`C`) e **pedir mudanças**
   (`R`) por um compositor inline (comentário exige texto; pedir mudanças aceita
@@ -58,6 +58,12 @@ configurado, lido, guardado ou passado em argumentos.
   rascunho** (depende do plano no GitHub) e editar **título** (`T`) ou
   **descrição** (`B`) com validação (título ≤256, descrição ≤2000) e compositor
   de confirmação.
+- **Threads de review**: o detalhe lista threads abertas/resolvidas (limitadas
+  a 50, abertas primeiro, com marca de parcial quando truncado); `j/k` ou
+  clique seleciona, `s` resolve/reabre após confirmação e `y` responde por
+  compositor multilinha (`Ctrl+Enter` envia, corpo obrigatório ≤2000 chars).
+  As mutations do helper validam thread ID, não usam shell, são bloqueadas em
+  demo mode e erros recarregam o detalhe em vez de deixar estado otimista.
 - **Etiquetas e pessoas** (`E`): gerencia labels, responsáveis e revisores
   pedidos no detalhe — adiciona pelo compositor (`Enter`), remove um item após
   confirmação (`Enter`/`Esc`); labels ≤50 chars, logins do GitHub ou
@@ -124,11 +130,13 @@ Teclado no painel:
 | `r` | atualizar agora |
 | `Esc` | limpar busca, fechar filtro, voltar do detalhe ou fechar o painel |
 
-No detalhe: `o`, `c`, `a` (aprovar), `C` (comentar), `R` (pedir mudanças), `T`
-(editar título), `B` (editar descrição), `E` (etiquetas e pessoas), `m`
-(merge), `x` (fechar PR), `d` (alternar apagar branch na confirmação de
-fechar/merge), `t` (alternar auto-merge na confirmação de merge), `←`/`→`
-alternam o método de merge na confirmação, `Esc` volta. Comentar/pedir mudanças
+No detalhe: `j/k` seleciona uma thread de review, `o`, `c`, `a` (aprovar), `C`
+(comentar), `R` (pedir mudanças), `T` (editar título), `B` (editar descrição),
+`E` (etiquetas e pessoas), `s` (resolver/reabrir thread selecionada), `y`
+(responder thread selecionada), `m` (merge), `x` (fechar PR), `d` (alternar
+apagar branch na confirmação de fechar/merge), `t` (alternar auto-merge na
+confirmação de merge), `←`/`→` alternam o método de merge na confirmação, `Esc`
+volta. Comentar/pedir mudanças
 abre um compositor (`Enter` envia, `Esc` cancela); comentário exige texto,
 pedir mudanças aceita comentário opcional. Editar título usa campo de uma linha
 (`Enter` envia); editar descrição usa campo multilinha (`Ctrl+Enter` envia).
@@ -203,13 +211,17 @@ shell:
   Flags de query customizada são validadas e entram na chave do cache.
 - `detail`: descrição, revisores, checks individuais, labels, responsáveis,
   resumo de arquivos (limitado a 50 entradas das primeiras 100), contagens de
-  comentários de discussão/inline, refs de revisores pedidos e métodos de merge
-  do repositório, buscados só ao abrir o PR.
+  comentários de discussão/inline, threads de review (até 50 de 100 com
+  contagem de abertas e flag de parcial), refs de revisores pedidos e métodos
+  de merge do repositório, buscados só ao abrir o PR.
 - `merge` / `close` / `approve` / `comment` / `request-changes` / `reopen` /
   `ready` / `edit`: validados, com confirmação em dois passos, sem shell; merge
   fixado com `--match-head-commit`, com `--auto`/`--delete-branch` e retry sem
   método quando o GitHub exige merge queue; `edit` também gerencia labels,
   responsáveis e revisores com validação de label/login e limites de itens.
+- `resolve-thread` / `unresolve-thread` / `reply-thread`: mutations GraphQL
+  com thread ID validado e limites de corpo de resposta (≤2000 chars,
+  obrigatório).
 - `open` / `copy`: abrem/copiam apenas URLs `https://github.com/...` validadas.
 
 Cache, estado de eventos e política de backoff ficam em `~/.cache/omarchy-prs/`
@@ -234,7 +246,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 49 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
+A suíte tem 52 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
 em Node e checagens estáticas de fontes/i18n/manifest. O CI roda o mesmo script
 no GitHub Actions.
 

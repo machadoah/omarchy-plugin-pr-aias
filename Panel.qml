@@ -99,6 +99,10 @@ Panel {
   property bool autoMerge: false
   property int methodIndex: 0
   property bool deleteBranch: false
+  property int threadCursor: 0
+  property string replyThreadId: ""
+  property string replyThreadPath: ""
+  property int replyThreadLine: 0
   property bool actionRunning: false
   property string actionKind: ""
 
@@ -238,7 +242,12 @@ Panel {
     }
     return out
   }
-  readonly property string mergeReason: detail ? Model.mergeBlockReason(detail) : ""
+  readonly property var selectedThread: {
+    if (!detail || !detail.threads || detail.threads.length === 0) return null
+    var index = Math.max(0, Math.min(threadCursor, detail.threads.length - 1))
+    return detail.threads[index]
+  }
+  readonly property string mergeReason: detail ? Model.mergeBlockReason(detail) : """"
   readonly property var mergeMethods: detail && detail.mergeMethods && detail.mergeMethods.length > 0
     ? detail.mergeMethods
     : ["merge"]
@@ -547,6 +556,10 @@ Panel {
         || root.actionKind === "add-reviewer" || root.actionKind === "remove-reviewer") {
       return strings.t("action.saving")
     }
+    if (root.actionKind === "resolve-thread" || root.actionKind === "unresolve-thread"
+        || root.actionKind === "reply-thread") {
+      return strings.t("action.saving")
+    }
     return ""
   }
 
@@ -571,6 +584,11 @@ Panel {
         .arg(root.confirmValue)
         .arg(d.repo)
         .arg(Commons.I18n.formatNumber(d.number))
+    }
+    if (root.confirmMode === "resolve-thread" || root.confirmMode === "unresolve-thread") {
+      var targetLabel = root.threadLabel(root.confirmValue)
+      if (targetLabel === "") targetLabel = d.repo + "#" + Commons.I18n.formatNumber(d.number)
+      return strings.t("confirm." + root.confirmMode).arg(targetLabel)
     }
     return ""
   }
@@ -703,6 +721,10 @@ Panel {
     if (root.composeMode === "request-changes") return strings.t("compose.changes").arg(args[0]).arg(args[1])
     if (root.composeMode === "edit-title") return strings.t("compose.edit_title").arg(args[0]).arg(args[1])
     if (root.composeMode === "edit-body") return strings.t("compose.edit_body").arg(args[0]).arg(args[1])
+    if (root.composeMode === "reply-thread") {
+      var target = root.replyThreadPath + (root.replyThreadLine > 0 ? ":" + String(root.replyThreadLine) : "")
+      return strings.t("compose.reply_thread").arg(target)
+    }
     if (root.composeMode === "manage") {
       return strings.t("compose.manage_" + root.manageKind).arg(args[0]).arg(args[1])
     }
@@ -712,6 +734,7 @@ Panel {
   function composePlaceholder() {
     if (root.composeMode === "edit-title") return strings.t("compose.title_placeholder")
     if (root.composeMode === "edit-body") return strings.t("compose.body_placeholder")
+    if (root.composeMode === "reply-thread") return strings.t("compose.reply_placeholder")
     if (root.composeMode === "manage") return strings.t("compose.add_" + root.manageKind + "_placeholder")
     return strings.t(root.composeMode === "comment" ? "compose.comment_placeholder" : "compose.changes_placeholder")
   }
@@ -722,11 +745,26 @@ Panel {
     return 2000
   }
 
+  function composeMultiline() {
+    return root.composeMode === "edit-body" || root.composeMode === "reply-thread"
+  }
+
   function startCompose(mode) {
     if (!root.detail || root.actionRunning) return
     if (mode !== "comment" && mode !== "request-changes" && mode !== "edit-title"
-        && mode !== "edit-body" && mode !== "manage") return
+        && mode !== "edit-body" && mode !== "reply-thread" && mode !== "manage") return
     if ((mode === "comment" || mode === "request-changes") && !root.canApprove) return
+    if (mode === "reply-thread") {
+      var thread = root.selectedThread
+      if (!thread) return
+      root.replyThreadId = thread.id
+      root.replyThreadPath = thread.path
+      root.replyThreadLine = thread.line
+    } else {
+      root.replyThreadId = ""
+      root.replyThreadPath = ""
+      root.replyThreadLine = 0
+    }
     root.cancelConfirm()
     root.composeMode = mode
     if (mode === "manage") root.manageKind = "label"
@@ -737,6 +775,32 @@ Panel {
     root.toast = ""
     root.focusComposeField()
     Qt.callLater(function() { root.scrollToBottom() })
+  }
+
+  function moveThreadCursor(delta) {
+    if (!root.detail || !root.detail.threads || root.detail.threads.length === 0) return
+    var count = root.detail.threads.length
+    root.threadCursor = Math.max(0, Math.min(count - 1, root.threadCursor + delta))
+  }
+
+  function startThreadResolve() {
+    var thread = root.selectedThread
+    if (!thread || root.actionRunning) return
+    root.cancelConfirm()
+    root.confirmValue = thread.id
+    root.confirmMode = thread.isResolved ? "unresolve-thread" : "resolve-thread"
+    Qt.callLater(function() { root.scrollToBottom() })
+  }
+
+  function threadLabel(threadId) {
+    if (!root.detail || !root.detail.threads) return ""
+    for (var i = 0; i < root.detail.threads.length; i++) {
+      var thread = root.detail.threads[i]
+      if (thread.id === threadId) {
+        return thread.path + (thread.line > 0 ? ":" + String(thread.line) : "")
+      }
+    }
+    return ""
   }
 
   function setManageKind(kind) {
@@ -770,6 +834,9 @@ Panel {
     root.composeMode = ""
     root.composeText = ""
     root.manageKind = "label"
+    root.replyThreadId = ""
+    root.replyThreadPath = ""
+    root.replyThreadLine = 0
     root.composeEditing = false
     var content = panel.loadedContent
     if (content && content.resetComposeField) content.resetComposeField()
@@ -812,6 +879,20 @@ Panel {
         return
       }
       args = ["edit", "--repo", root.detail.repo, "--number", String(root.detail.number), "--body", root.composeText]
+    } else if (mode === "reply-thread") {
+      if (root.composeText.trim() === "") {
+        root.showToast(strings.t("compose.empty_reply"), true)
+        return
+      }
+      if (root.composeText.length > 2000) {
+        root.showToast(strings.t("compose.body_long"), true)
+        return
+      }
+      if (root.replyThreadId === "") return
+      args = ["reply-thread", "--thread-id", root.replyThreadId, "--body", root.composeText]
+      root.runAction("reply-thread", args)
+      root.finishCompose()
+      return
     } else if (mode === "manage") {
       var kind = root.manageKind
       if (body === "") {
@@ -953,6 +1034,7 @@ Panel {
     root.cancelConfirm()
     root.toast = ""
     root.methodIndex = 0
+    root.threadCursor = 0
     if (!root.detail || root.detail.repo + "#" + root.detail.number !== pr.id) root.detail = null
     root.fetchDetail()
     Qt.callLater(function() { root.scrollToTop() })
@@ -966,6 +1048,7 @@ Panel {
     root.detailLoading = false
     root.detailPending = false
     root.detail = null
+    root.threadCursor = 0
     root.cancelConfirm()
     root.resetComposeState()
     Qt.callLater(function() { root.revealRow(root.selectedId) })
@@ -998,6 +1081,10 @@ Panel {
         root.detailError = ""
         root.methodIndex = 0
         root.deleteBranch = false
+        var threadCount = result.pr.threads ? result.pr.threads.length : 0
+        root.threadCursor = threadCount > 0
+          ? Math.max(0, Math.min(root.threadCursor, threadCount - 1))
+          : 0
       } else {
         root.detailError = result.error
         if (!root.detail || root.detail.repo + "#" + root.detail.number !== key) root.detail = null
@@ -1054,6 +1141,8 @@ Panel {
         "edit", "--repo", d.repo, "--number", String(d.number),
         "--remove-" + removeKind, root.confirmValue
       ])
+    } else if (root.confirmMode === "resolve-thread" || root.confirmMode === "unresolve-thread") {
+      root.runAction(root.confirmMode, [root.confirmMode, "--thread-id", root.confirmValue])
     }
   }
 
@@ -1091,6 +1180,12 @@ Panel {
       var message = strings.t("error." + result.error)
       if (result.message) message += " — " + result.message
       root.showToast(message, true)
+      if (kind === "resolve-thread" || kind === "unresolve-thread" || kind === "reply-thread") {
+        root.cancelConfirm()
+        root.resetComposeState()
+        root.detailLoading = false
+        root.fetchDetail()
+      }
       return
     }
     if (kind === "open") return
@@ -1124,7 +1219,10 @@ Panel {
       "add-assignee": "assignee_added",
       "remove-assignee": "assignee_removed",
       "add-reviewer": "reviewer_added",
-      "remove-reviewer": "reviewer_removed"
+      "remove-reviewer": "reviewer_removed",
+      "resolve-thread": "thread_resolved",
+      "unresolve-thread": "thread_reopened",
+      "reply-thread": "thread_replied"
     }
     if (quickKeys[kind]) {
       var quickTarget = root.detail
@@ -1270,7 +1368,7 @@ Panel {
       }
 
       function focusComposeField() {
-        if (root.composeMode === "edit-body") {
+        if (root.composeMultiline()) {
           composeArea.text = root.composeText
           composeArea.forceActiveFocus()
         } else {
@@ -1303,6 +1401,7 @@ Panel {
         }
         if (root.detailOpen) {
           if (root.confirmMode === "merge" && dx !== 0) root.cycleMethod(dx)
+          else if (root.confirmMode === "" && dy !== 0) root.moveThreadCursor(dy)
           else if (dx < 0 && root.confirmMode === "") root.closeDetail()
           return
         }
@@ -1351,6 +1450,8 @@ Panel {
           else if (t === "T") root.startCompose("edit-title")
           else if (t === "B") root.startCompose("edit-body")
           else if (t === "E") root.startCompose("manage")
+          else if (t === "s" || t === "S") root.startThreadResolve()
+          else if (t === "y" || t === "Y") root.startCompose("reply-thread")
           else if (t === "m" || t === "M") root.startConfirm("merge")
           else if (t === "f") root.toggleFilter()
           else if (t === "F") root.toggleFocusMode()
@@ -2525,6 +2626,133 @@ Panel {
               }
             }
 
+            // ---- Review threads -------------------------------------------
+            Column {
+              visible: root.detail !== null && root.detail.threads.length > 0
+              width: parent.width
+              spacing: Style.space(4)
+
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.detail && root.detail.threads.length > 0
+                  ? strings.t("threads.title").toUpperCase()
+                    + " · " + strings.t("threads.summary")
+                      .arg(Commons.I18n.formatNumber(root.detail.openThreads))
+                      .arg(Commons.I18n.formatNumber(Math.max(root.detail.inlineThreads, root.detail.threads.length)))
+                    + (root.detail.threadsTruncated ? " " + strings.t("detail.partial") : "")
+                  : ""
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                font.letterSpacing: 1
+              }
+
+              Repeater {
+                model: root.detail && root.detail.threads ? root.detail.threads : []
+                Rectangle {
+                  required property int index
+                  required property var modelData
+                  width: detailColumn.width
+                  height: threadInfo.implicitHeight + Style.space(10)
+                  radius: Style.cornerRadius
+                  color: index === root.threadCursor ? Util.alpha(root.accentColor, 0.14) : "transparent"
+                  border.width: index === root.threadCursor ? 1 : 0
+                  border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+                  Column {
+                    id: threadInfo
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: Style.space(8)
+                    anchors.rightMargin: Style.space(8)
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Style.space(2)
+
+                    Text {
+                      textFormat: Text.PlainText
+                      width: parent.width
+                      elide: Text.ElideRight
+                      text: modelData.path + (modelData.line > 0 ? ":" + String(modelData.line) : "")
+                      color: root.contentForeground
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.bodySmall
+                    }
+                    Text {
+                      textFormat: Text.PlainText
+                      width: parent.width
+                      wrapMode: Text.WordWrap
+                      text: strings.t(modelData.isResolved ? "threads.resolved" : "threads.open")
+                        + (modelData.isOutdated ? " · " + strings.t("threads.outdated") : "")
+                        + (modelData.comments.length > 0 && modelData.comments[0].author !== ""
+                          ? " · " + modelData.comments[0].author : "")
+                        + (modelData.commentsTotal > 1
+                          ? " · " + strings.tn("threads.comments", modelData.commentsTotal).arg(Commons.I18n.formatNumber(modelData.commentsTotal))
+                          : "")
+                      color: modelData.isResolved ? root.dimForeground : root.urgentColor
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.caption
+                    }
+                    Text {
+                      visible: modelData.comments.length > 0 && modelData.comments[0].body !== ""
+                      textFormat: Text.PlainText
+                      width: parent.width
+                      wrapMode: Text.WordWrap
+                      maximumLineCount: 3
+                      elide: Text.ElideRight
+                      text: modelData.comments.length > 0 ? modelData.comments[0].body : ""
+                      color: root.contentForeground
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.bodySmall
+                    }
+                  }
+                  MouseArea {
+                    anchors.fill: parent
+                    onClicked: root.threadCursor = index
+                  }
+                }
+              }
+
+              Flow {
+                width: parent.width
+                spacing: Style.space(6)
+
+                Button {
+                  text: root.selectedThread && root.selectedThread.isResolved
+                    ? strings.t("threads.unresolve")
+                    : strings.t("threads.resolve")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning && root.selectedThread !== null
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startThreadResolve()
+                }
+                Button {
+                  text: strings.t("threads.reply")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning && root.selectedThread !== null
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startCompose("reply-thread")
+                }
+              }
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: strings.t("threads.hint")
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+              }
+            }
+
             // ---- Review composer ------------------------------------------
             Rectangle {
               visible: root.composeMode !== ""
@@ -2625,7 +2853,7 @@ Panel {
 
                 TextField {
                   id: composeField
-                  visible: root.composeMode !== "edit-body"
+                  visible: !root.composeMultiline()
                   width: parent.width
                   placeholderText: root.composePlaceholder()
                   foreground: root.contentForeground
@@ -2647,9 +2875,9 @@ Panel {
 
                 Controls.TextArea {
                   id: composeArea
-                  visible: root.composeMode === "edit-body"
+                  visible: root.composeMultiline()
                   width: parent.width
-                  height: Style.space(84)
+                  height: Style.space(root.composeMode === "reply-thread" ? 64 : 84)
                   placeholderText: root.composePlaceholder()
                   placeholderTextColor: Util.alpha(root.contentForeground, 0.5)
                   color: root.contentForeground
@@ -2689,7 +2917,8 @@ Panel {
                     foreground: root.contentForeground
                     fontFamily: root.contentFontFamily
                     enabled: !root.actionRunning
-                      && (!(root.composeMode === "comment" || root.composeMode === "edit-title" || root.composeMode === "manage")
+                      && (!(root.composeMode === "comment" || root.composeMode === "edit-title"
+                          || root.composeMode === "reply-thread" || root.composeMode === "manage")
                         || root.composeText.trim() !== "")
                     opacity: enabled ? 1 : 0.45
                     onClicked: root.submitCompose()
@@ -2708,7 +2937,7 @@ Panel {
                   textFormat: Text.PlainText
                   width: parent.width
                   wrapMode: Text.WordWrap
-                  text: root.composeMode === "edit-body"
+                  text: root.composeMultiline()
                     ? strings.t("compose.hint_multiline")
                     : (root.composeMode === "manage" && root.manageItems.length > 0
                       ? strings.t("compose.remove_hint") + " · " + strings.t("compose.hint")

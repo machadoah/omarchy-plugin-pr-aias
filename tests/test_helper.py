@@ -73,6 +73,20 @@ if args[:2] == ["api", "graphql"]:
         variables = payload.get("variables", {}) or {}
     except Exception:
         pass
+    if query.lstrip().startswith("mutation"):
+        if scenario.get("mutation_error"):
+            print(json.dumps({"errors": [{"message": scenario["mutation_error"]}]}))
+            sys.exit(0)
+        if "unresolveReviewThread" in query:
+            data = {"unresolveReviewThread": {"thread": {"id": variables.get("threadId"), "isResolved": False}}}
+        elif "resolveReviewThread" in query:
+            data = {"resolveReviewThread": {"thread": {"id": variables.get("threadId"), "isResolved": True}}}
+        elif "addPullRequestReviewThreadReply" in query:
+            data = {"addPullRequestReviewThreadReply": {"comment": {"id": "PRRC_fake"}}}
+        else:
+            data = {}
+        print(json.dumps({"data": data}))
+        sys.exit(0)
     if "fragment Pr on PullRequest" in query:
         if "afterAuthored" in query:
             data = scenario.get("list", {"viewer": {"login": "tester"}})
@@ -365,8 +379,35 @@ class HelperTest(unittest.TestCase):
                         "totalCount": 5,
                         "pageInfo": {"hasNextPage": True},
                         "nodes": [
-                            {"comments": {"totalCount": 2}},
-                            {"comments": {"totalCount": 3}},
+                            {
+                                "id": "PRRT_thread_a",
+                                "isResolved": False,
+                                "isOutdated": False,
+                                "path": "src/a.py",
+                                "line": 12,
+                                "originalLine": 10,
+                                "comments": {
+                                    "totalCount": 2,
+                                    "nodes": [
+                                        {"author": {"login": "carol"}, "body": "Rename this", "createdAt": "2026-12-29T10:00:00Z"},
+                                        {"author": {"login": "alice"}, "body": "Done", "createdAt": "2026-12-29T11:00:00Z"},
+                                    ],
+                                },
+                            },
+                            {
+                                "id": "PRRT_thread_b",
+                                "isResolved": True,
+                                "isOutdated": True,
+                                "path": "docs/b.md",
+                                "line": 0,
+                                "originalLine": 3,
+                                "comments": {
+                                    "totalCount": 3,
+                                    "nodes": [
+                                        {"author": {"login": "dave"}, "body": "Typo\u202e here", "createdAt": "2026-12-29T09:00:00Z"},
+                                    ],
+                                },
+                            },
                         ],
                     },
                     "reviewRequests": {"nodes": [
@@ -416,6 +457,21 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(pr["inlineComments"], 5)
         self.assertEqual(pr["inlineThreads"], 5)
         self.assertTrue(pr["inlinePartial"])
+        self.assertEqual(pr["openThreads"], 1)
+        self.assertTrue(pr["threadsTruncated"])
+        self.assertEqual(len(pr["threads"]), 2)
+        self.assertEqual(pr["threads"][0]["id"], "PRRT_thread_a")
+        self.assertEqual(pr["threads"][0]["path"], "src/a.py")
+        self.assertEqual(pr["threads"][0]["line"], 12)
+        self.assertEqual(pr["threads"][0]["originalLine"], 10)
+        self.assertFalse(pr["threads"][0]["isResolved"])
+        self.assertEqual(pr["threads"][0]["commentsTotal"], 2)
+        self.assertEqual(pr["threads"][0]["comments"][0]["author"], "carol")
+        self.assertEqual(pr["threads"][0]["comments"][0]["body"], "Rename this")
+        self.assertTrue(pr["threads"][1]["isResolved"])
+        self.assertTrue(pr["threads"][1]["isOutdated"])
+        self.assertEqual(pr["threads"][1]["line"], 3)
+        self.assertNotIn("\u202e", pr["threads"][1]["comments"][0]["body"])
         self.assertEqual(pr["checks"]["state"], "failure")
         self.assertEqual(pr["checks"]["items"][0]["name"], "lint")
         self.assertEqual(pr["checks"]["items"][0]["url"], "")
@@ -736,6 +792,120 @@ class HelperTest(unittest.TestCase):
         self.assertIn("Demo mode", blocked["message"])
         self.assertEqual(len(self.gh_calls()), calls_before)
 
+    def test_threads_truncation_and_limits(self):
+        nodes = []
+        for i in range(60):
+            nodes.append({
+                "id": "PRRT_thread_%03d" % i,
+                "isResolved": i % 2 == 0,
+                "isOutdated": False,
+                "path": "src/f%02d.py" % i,
+                "line": i + 1,
+                "originalLine": i + 1,
+                "comments": {
+                    "totalCount": 5,
+                    "nodes": [
+                        {"author": {"login": "u%d" % c}, "body": ("x" * 400), "createdAt": "2026-12-29T10:00:00Z"}
+                        for c in range(5)
+                    ],
+                },
+            })
+        nodes.append({"id": "bad id", "isResolved": False, "path": "ignored.py", "comments": {"totalCount": 1, "nodes": []}})
+        detail = {
+            "repository": {
+                "squashMergeAllowed": True,
+                "pullRequest": {
+                    "number": 12,
+                    "title": "Threads",
+                    "url": "https://github.com/acme/app/pull/12",
+                    "body": "body",
+                    "state": "OPEN",
+                    "author": {"login": "alice"},
+                    "repository": {"nameWithOwner": "acme/app", "isPrivate": False},
+                    "reviewThreads": {
+                        "totalCount": 75,
+                        "pageInfo": {"hasNextPage": True},
+                        "nodes": nodes,
+                    },
+                },
+            }
+        }
+        self.set_scenario({"detail": detail})
+        result = self.run_helper("detail", "--repo", "acme/app", "--number", "12")
+        self.assertTrue(result["ok"])
+        pr = result["pr"]
+        self.assertEqual(len(pr["threads"]), 50)
+        self.assertEqual(pr["openThreads"], 30)
+        self.assertTrue(pr["threadsTruncated"])
+        self.assertTrue(pr["inlinePartial"])
+        self.assertFalse(pr["threads"][0]["isResolved"])
+        self.assertTrue(all(len(thread["comments"]) <= 3 for thread in pr["threads"]))
+        self.assertTrue(all(len(comment["body"]) <= 300 for thread in pr["threads"] for comment in thread["comments"]))
+        self.assertEqual(pr["threads"][0]["commentsTotal"], 5)
+        self.assertEqual(pr["threads"][0]["comments"][0]["body"], "x" * 300)
+
+    def test_thread_mutations_and_validation(self):
+        self.set_scenario({})
+        resolved = self.run_helper("resolve-thread", "--thread-id", "PRRT_test_thread_1")
+        self.assertTrue(resolved["ok"])
+        self.assertIn("Resolved", resolved["message"])
+        call = self.graphql_calls()[-1]
+        payload = json.loads(call["stdin"])
+        self.assertIn("resolveReviewThread", payload["query"])
+        self.assertEqual(payload["variables"], {"threadId": "PRRT_test_thread_1"})
+
+        reopened = self.run_helper("unresolve-thread", "--thread-id", "PRRT_test_thread_2")
+        self.assertTrue(reopened["ok"])
+        payload = json.loads(self.graphql_calls()[-1]["stdin"])
+        self.assertIn("unresolveReviewThread", payload["query"])
+        self.assertEqual(payload["variables"], {"threadId": "PRRT_test_thread_2"})
+
+        reply = self.run_helper(
+            "reply-thread", "--thread-id", "PRRT_test_thread_3", "--body", "Line 1\r\nLine 2",
+        )
+        self.assertTrue(reply["ok"])
+        payload = json.loads(self.graphql_calls()[-1]["stdin"])
+        self.assertIn("addPullRequestReviewThreadReply", payload["query"])
+        self.assertEqual(payload["variables"], {"threadId": "PRRT_test_thread_3", "body": "Line 1\nLine 2"})
+
+        calls_before = len(self.gh_calls())
+        for command, extra in (
+            ("resolve-thread", ["--thread-id", ""]),
+            ("resolve-thread", ["--thread-id", "ab"]),
+            ("resolve-thread", ["--thread-id", "bad id"]),
+            ("resolve-thread", ["--thread-id", "a;rm"]),
+            ("resolve-thread", ["--thread-id=-PRRT"]),
+            ("resolve-thread", ["--thread-id", "x" * 201]),
+            ("unresolve-thread", ["--thread-id", "bad id"]),
+            ("reply-thread", ["--thread-id", "bad id", "--body", "ok"]),
+            ("reply-thread", ["--thread-id", "PRRT_test_thread_3", "--body", ""]),
+            ("reply-thread", ["--thread-id", "PRRT_test_thread_3", "--body", "x" * 2001]),
+            ("reply-thread", ["--thread-id", "PRRT_test_thread_3", "--body", "bad\x01body"]),
+        ):
+            args = [command] + extra
+            res = self.run_helper(*args)
+            self.assertEqual(res["error"], "bad_request", args)
+        self.assertEqual(len(self.gh_calls()), calls_before)
+
+        self.set_scenario({"mutation_error": "Review thread not found"})
+        failed = self.run_helper("resolve-thread", "--thread-id", "PRRT_test_thread_1")
+        self.assertFalse(failed["ok"])
+        self.assertEqual(failed["error"], "action_failed")
+        self.assertIn("not found", failed["message"])
+
+        self.set_scenario({})
+        calls_before = len(self.gh_calls())
+        for args in (
+            ("--demo", "resolve-thread", "--thread-id", "PRRT_test_thread_1"),
+            ("--demo", "unresolve-thread", "--thread-id", "PRRT_test_thread_1"),
+            ("--demo", "reply-thread", "--thread-id", "PRRT_test_thread_1", "--body", "hi"),
+        ):
+            blocked = self.run_helper(*args)
+            self.assertFalse(blocked["ok"])
+            self.assertEqual(blocked["error"], "action_failed")
+            self.assertIn("Demo mode", blocked["message"])
+        self.assertEqual(len(self.gh_calls()), calls_before)
+
     def test_demo_mode_serves_fixture_and_blocks_actions_without_gh(self):
         self.set_scenario({})
         demo = self.run_helper("--demo", "list", "--limit", "50", "--cache-seconds", "0")
@@ -761,6 +931,11 @@ class HelperTest(unittest.TestCase):
         self.assertTrue(any(item["state"] == "passed" for item in pr["checks"]["items"]))
         self.assertGreaterEqual(len(pr["reviewers"]), 1)
         self.assertIn("squash", pr["mergeMethods"])
+        self.assertEqual(len(pr["threads"]), 2)
+        self.assertEqual(pr["openThreads"], 1)
+        self.assertEqual(pr["threads"][0]["id"], "PRRT_demo_101_open")
+        self.assertEqual(pr["inlineThreads"], 2)
+        self.assertEqual(pr["inlineComments"], 3)
         missing = self.run_helper("--demo", "detail", "--repo", "acme/web", "--number", "999")
         self.assertFalse(missing["ok"])
         self.assertEqual(missing["error"], "not_found")

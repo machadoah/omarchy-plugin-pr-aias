@@ -292,6 +292,56 @@ function normalizeDetail(raw) {
   var totalFiles = Math.max(toInt(raw.totalFiles, files.length), files.length)
   var filesTruncated = raw.filesTruncated === true || totalFiles > files.length
 
+  var threads = []
+  var rawThreads = toArray(raw.threads)
+  for (var t = 0; t < rawThreads.length; t++) {
+    var thread = rawThreads[t]
+    if (!thread || typeof thread !== "object") continue
+    var threadId = clip(thread.id, 200)
+    var threadPath = clip(thread.path, 300)
+    if (!/^[A-Za-z0-9_=+\/-]{3,200}$/.test(threadId) || !threadPath) continue
+    var threadComments = []
+    var rawComments = toArray(thread.comments)
+    for (var tc = 0; tc < rawComments.length; tc++) {
+      var comment = rawComments[tc]
+      if (!comment || typeof comment !== "object") continue
+      var commentAuthor = clip(comment.author, 100)
+      var commentBody = clip(comment.body, 300)
+      if (!commentAuthor && !commentBody) continue
+      threadComments.push({
+        author: commentAuthor,
+        body: commentBody,
+        createdAt: clip(comment.createdAt, 40)
+      })
+      if (threadComments.length >= 3) break
+    }
+    var commentsTotal = Math.max(toInt(thread.commentsTotal, threadComments.length), threadComments.length)
+    var rawLine = Math.max(0, toInt(thread.line, 0))
+    var originalLine = Math.max(0, toInt(thread.originalLine, 0))
+    threads.push({
+      id: threadId,
+      path: threadPath,
+      line: rawLine || originalLine,
+      originalLine: originalLine,
+      isResolved: thread.isResolved === true,
+      isOutdated: thread.isOutdated === true,
+      commentsTotal: commentsTotal,
+      comments: threadComments
+    })
+    if (threads.length >= 50) break
+  }
+  threads.sort(function (a, b) {
+    if (a.isResolved !== b.isResolved) return a.isResolved ? 1 : -1
+    if (a.path !== b.path) return a.path < b.path ? -1 : 1
+    return a.line - b.line
+  })
+  var computedOpen = 0
+  for (var ot = 0; ot < threads.length; ot++) {
+    if (!threads[ot].isResolved) computedOpen += 1
+  }
+  var openThreads = Math.max(0, toInt(raw.openThreads, computedOpen))
+  var threadsTruncated = raw.threadsTruncated === true
+
   var normalizedChecks = normalChecks(checksRaw)
   normalizedChecks.total = items.length
 
@@ -324,6 +374,9 @@ function normalizeDetail(raw) {
     inlineComments: toInt(raw.inlineComments, 0),
     inlineThreads: toInt(raw.inlineThreads, 0),
     inlinePartial: raw.inlinePartial === true,
+    threads: threads,
+    openThreads: openThreads,
+    threadsTruncated: threadsTruncated,
     queued: raw.queued === true,
     queueState: clip(raw.queueState, 32),
     queuePosition: toInt(raw.queuePosition, 0),

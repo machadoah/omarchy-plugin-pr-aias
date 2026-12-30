@@ -30,8 +30,18 @@ All notable changes to `io.github.machadoah.prs` (repository
   `--add/remove-label/--add/remove-assignee/--add/remove-reviewer` with label
   and login validation, item caps and demo blocking; review requests include
   removable refs (`reviewRequestRefs`, `org/slug` for teams).
-- 49 tests (new helper/model tests for metadata management, validation, limits
-  and normalization).
+- Review threads in the detail: list open/resolved threads with file:line,
+  author, state, comment count and preview; select with `j/k` or click,
+  resolve/reopen (`s`) with confirmation and reply (`y`) through a multiline
+  composer. Helper mutations `resolve-thread`, `unresolve-thread` and
+  `reply-thread` (`resolveReviewThread`, `unresolveReviewThread`,
+  `addPullRequestReviewThreadReply`) validate thread IDs and body limits, are
+  blocked in demo mode, and errors reload the detail (rollback).
+- Detail `reviewThreads` now returns `threads` (bounded to 50, open first),
+  `openThreads` and `threadsTruncated` (partial marker); comments are capped at
+  3 entries and 300 chars each.
+- 52 tests (new helper/model tests for thread parsing, truncation/limits,
+  validation and fake mutations).
 
 ## [0.2.0] - 2026-12-30
 

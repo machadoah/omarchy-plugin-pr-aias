@@ -104,6 +104,11 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("reviewRequestRefs", panel)
         self.assertIn("detail.assignees", panel)
         self.assertIn("pr.edit_meta", panel)
+        self.assertIn("startThreadResolve", panel)
+        self.assertIn("reply-thread", panel)
+        self.assertIn("resolve-thread", panel)
+        self.assertIn("reviewThreads", (ROOT / "bin" / "prs-helper").read_text(encoding="utf-8"))
+        self.assertIn("threads.title", panel)
         self.assertIn("filterOwner", (ROOT / "manifest.json").read_text(encoding="utf-8"))
 
 

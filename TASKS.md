@@ -21,9 +21,9 @@ estão à frente hoje.
 | Fase | Foco | Tasks | Feitas |
 | --- | --- | --- | --- |
 | P0 | Paridade mínima com os líderes | 12 | 11 |
-| P1 | Review e ciclo completo do PR | 9 | 5 |
+| P1 | Review e ciclo completo do PR | 9 | 6 |
 | P2 | Paridade estrutural e expansão | 8 | 0 |
-| **Total** | | **29** | **16** |
+| **Total** | | **29** | **17** |
 
 ---
 
@@ -191,13 +191,22 @@ estão à frente hoje.
     truncamento, limites, demo e i18n.
   - Aceite atendido.
 
-- [ ] **P1.1.3 — Threads de review e resolver/dismiss** (`G`)
-  - Depende: P1.1.1/P1.1.2.
-  - Fazer: buscar review threads do PR sob demanda, mostrar arquivo/linha/
-    autor/estado (resolvida/pendente), permitir resolver/responder uma thread
-    selecionada com confirmação e limites de tamanho; contar threads abertas.
-  - Aceite: nenhuma thread carregada fora do detalhe; argumentos validados;
-    rollback visual em erro; testes de paginação/limites e de mutations fake.
+- [x] **P1.1.3 — Threads de review e resolver/dismiss** (`G`)
+  - Feito: query `detail` (só ao abrir o PR) busca `reviewThreads(first:100)`
+    com `id`, `isResolved`, `isOutdated`, `path`, `line`/`originalLine` e até 5
+    comentários; helper devolve `threads` (até 50, ordenadas abertas primeiro),
+    `openThreads`, `threadsTruncated` (parcial) e mantém contagens inline;
+    Model normaliza limites (50 threads, 3 comentários, corpo 300 chars);
+    comandos `resolve-thread`, `unresolve-thread` e `reply-thread` via
+    mutations GraphQL (`resolveReviewThread`, `unresolveReviewThread`,
+    `addPullRequestReviewThreadReply`) com thread ID validado, corpo obrigatório
+    ≤2000 e demo bloqueado; painel mostra seção de threads com arquivo:linha,
+    estado, autor, preview e contagem, seleção `j/k`/clique, `s` resolve/reabre
+    com confirmação, `y` responde por compositor multilinha (`Ctrl+Enter`);
+    erro não altera estado otimista e recarrega o detalhe (rollback); toasts e
+    refresh; i18n en/pt-BR; testes de parsing, truncamento/limites, validação e
+    mutations fake.
+  - Aceite atendido.
 
 ### P1.2 Ciclo completo do PR
 

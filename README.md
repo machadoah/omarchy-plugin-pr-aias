@@ -42,8 +42,9 @@ configured, read, stored or passed as an argument.
 - **Detail view** fetched only when opened: description, branches
   (`head → base`), changed files/lines, merge state, named checks
   (failed/running/passed), reviewers, labels, assignees, discussion and inline
-  comment counts, a bounded files summary (path, +/−, up to 50 files from the
-  API request) and head commit.
+  comment counts, open review threads with file:line/author/state/preview, a
+  bounded files summary (path, +/−, up to 50 files from the API request) and
+  head commit.
 - **Confirm-first actions**: open (`o`), copy link (`c`), approve (`a`, only on
   other people's PRs), **comment** (`C`) and **request changes** (`R`) through
   an inline composer (comment body required, request-changes body optional;
@@ -57,6 +58,12 @@ configured, read, stored or passed as an argument.
 - **PR lifecycle**: **reopen** closed PRs, **mark ready** / **convert to draft**
   (plan-dependent on GitHub), and edit **title** (`T`) or **description** (`B`)
   with validation (title ≤256, description ≤2000) and confirmation composer.
+- **Review threads**: the detail lists open/resolved threads (bounded to 50,
+  open first, with a partial marker when truncated); `j/k` or click selects a
+  thread, `s` resolves/reopens it after confirmation and `y` replies through a
+  multiline composer (`Ctrl+Enter` submits, body required ≤2000 chars). Helper
+  mutations validate thread IDs, never use shell, are blocked in demo mode and
+  errors reload the detail instead of leaving an optimistic state.
 - **Labels & people** (`E`): manage labels, assignees and requested reviewers
   from the detail — add a value through the composer (`Enter`), remove an
   existing item after confirmation (`Enter`/`Esc`); labels ≤50 chars, GitHub
@@ -123,11 +130,12 @@ Keyboard in the panel:
 | `r` | Refresh now |
 | `Esc` | Clear search, close filter, go back from detail or close the panel |
 
-In the detail view: `o`, `c`, `a` (approve), `C` (comment), `R` (request
-changes), `T` (edit title), `B` (edit description), `E` (labels & people), `m` (merge),
-`x` (close PR), `d` (toggle delete-branch in the close/merge confirmation), `t`
-(toggle auto-merge in the merge confirmation), `←`/`→` cycle merge method in
-the confirmation, `Esc` goes back. Comment/request-changes open a composer
+In the detail view: `j/k` selects a review thread, `o`, `c`, `a` (approve),
+`C` (comment), `R` (request changes), `T` (edit title), `B` (edit description),
+`E` (labels & people), `s` (resolve/reopen selected thread), `y` (reply to
+selected thread), `m` (merge), `x` (close PR), `d` (toggle delete-branch in the
+close/merge confirmation), `t` (toggle auto-merge in the merge confirmation),
+`←`/`→` cycle merge method in the confirmation, `Esc` goes back. Comment/request-changes open a composer
 (`Enter` submits, `Esc` cancels); comment requires text, request-changes
 accepts an optional comment. Edit title uses a single-line field (`Enter`
 submits); edit description uses a multiline field (`Ctrl+Enter` submits).
@@ -203,13 +211,16 @@ by argv without a shell:
   key.
 - `detail`: description, reviewers, individual checks, labels, assignees,
   files summary (bounded to 50 entries from the first 100), discussion/inline
-  comment counts, requested reviewer refs and repository merge methods, fetched
+  comment counts, review threads (up to 50 stored from 100 with open count and
+  partial flag), requested reviewer refs and repository merge methods, fetched
   only when a PR is opened.
 - `merge` / `close` / `approve` / `comment` / `request-changes` / `reopen` /
   `ready` / `edit`: validated, confirm-first, no shell; merge is pinned with
   `--match-head-commit`, supports `--auto` / `--delete-branch` and retries
   without a method when GitHub requires a merge queue; `edit` also manages
   labels, assignees and reviewers with label/login validation and item caps.
+- `resolve-thread` / `unresolve-thread` / `reply-thread`: GraphQL mutations
+  with validated thread IDs and reply body limits (≤2000 chars, required).
 - `open` / `copy`: launch/copy only validated `https://github.com/...` URLs.
 
 Cache, event state and backoff policy live in `~/.cache/omarchy-prs/`
@@ -235,7 +246,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 49 tests: helper contract tests against a fake `gh` on `PATH`,
+The suite has 52 tests: helper contract tests against a fake `gh` on `PATH`,
 pure model tests in Node, and static source/i18n/manifest checks. CI runs the
 same script on GitHub Actions.
 

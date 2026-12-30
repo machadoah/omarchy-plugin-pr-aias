@@ -221,6 +221,20 @@ test("parseDetail validates, clips and normalizes the detail payload", () => {
       inlineComments: 4,
       inlineThreads: 3,
       inlinePartial: true,
+      threads: [
+        {
+          id: "PRRT_resolved", path: "src/b.ts", line: 0, originalLine: 3,
+          isResolved: true, isOutdated: true, commentsTotal: 1,
+          comments: [{ author: "dave", body: "Typo", createdAt: "2026-12-29T09:00:00Z" }]
+        },
+        {
+          id: "PRRT_open", path: "src/a.ts", line: 12, originalLine: 10,
+          isResolved: false, isOutdated: false, commentsTotal: 5,
+          comments: [{ author: "bob", body: "Fix this", createdAt: "2026-12-29T10:00:00Z" }]
+        }
+      ],
+      openThreads: 1,
+      threadsTruncated: true,
       reviewDecision: "REVIEW_REQUIRED",
       queued: true,
       queueState: "AWAITING_CHECKS",
@@ -257,6 +271,16 @@ test("parseDetail validates, clips and normalizes the detail payload", () => {
   assert.equal(parsed.pr.queuePosition, 2)
   assert.equal(parsed.pr.autoMerge, true)
   assert.equal(parsed.pr.autoMergeAt, "2026-12-30T20:00:00Z")
+  assert.equal(parsed.pr.openThreads, 1)
+  assert.equal(parsed.pr.threadsTruncated, true)
+  assert.equal(parsed.pr.threads.length, 2)
+  assert.equal(parsed.pr.threads[0].id, "PRRT_open")
+  assert.equal(parsed.pr.threads[0].line, 12)
+  assert.equal(parsed.pr.threads[0].originalLine, 10)
+  assert.equal(parsed.pr.threads[0].comments[0].author, "bob")
+  assert.equal(parsed.pr.threads[1].id, "PRRT_resolved")
+  assert.equal(parsed.pr.threads[1].line, 3)
+  assert.equal(parsed.pr.threads[1].isOutdated, true)
   assert.deepEqual(parsed.pr.assignees, ["alice", "bob"])
   assert.deepEqual(parsed.pr.reviewRequestRefs, ["carol", "acme/core"])
   assert.deepEqual(parsed.pr.labels, ["bug"])
@@ -304,6 +328,48 @@ test("normalizeDetail caps labels, assignees and reviewer refs", () => {
   const empty = M.normalizeDetail({ repo: "acme/app", number: 9, url: "https://github.com/acme/app/pull/9" })
   assert.deepEqual(empty.assignees, [])
   assert.deepEqual(empty.reviewRequestRefs, [])
+})
+
+test("normalizeDetail caps and orders review threads", () => {
+  const threads = Array.from({ length: 60 }, (_, i) => ({
+    id: `PRRT_thread_${i}`,
+    path: `src/f${String(i).padStart(2, "0")}.ts`,
+    line: i + 1,
+    originalLine: i + 1,
+    isResolved: i % 2 === 0,
+    isOutdated: i === 1,
+    commentsTotal: 5,
+    comments: Array.from({ length: 5 }, (_, c) => ({
+      author: `u${c}`,
+      body: "x".repeat(400),
+      createdAt: "2026-12-29T10:00:00Z"
+    }))
+  }))
+  threads.push({ id: "bad id", path: "ignored.ts", isResolved: false })
+  threads.push({ id: "PRRT_valid", path: "", isResolved: false })
+  const normalized = M.normalizeDetail({
+    repo: "acme/app",
+    number: 9,
+    url: "https://github.com/acme/app/pull/9",
+    inlineThreads: 60,
+    threads
+  })
+  assert.equal(normalized.threads.length, 50)
+  assert.equal(normalized.threads[0].isResolved, false)
+  assert.equal(normalized.threads[49].isResolved, true)
+  assert.equal(normalized.openThreads, 25)
+  assert.equal(normalized.threadsTruncated, false)
+  assert.ok(normalized.threads.every(thread => thread.comments.length <= 3))
+  assert.ok(normalized.threads.every(thread => thread.comments.every(comment => comment.body.length === 300)))
+  assert.equal(normalized.threads[0].commentsTotal, 5)
+  const minimal = M.normalizeDetail({
+    repo: "acme/app", number: 10, url: "https://github.com/acme/app/pull/10",
+    threads: [{ id: "PRRT_one", path: "a.ts", line: -2, isResolved: false, commentsTotal: 0 }]
+  })
+  assert.equal(minimal.openThreads, 1)
+  assert.equal(minimal.threads[0].line, 0)
+  assert.deepEqual(minimal.threads[0].comments, [])
+  assert.equal(minimal.threadsTruncated, false)
 })
 
 test("parseAction normalizes success and failures", () => {

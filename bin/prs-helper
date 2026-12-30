@@ -35,6 +35,9 @@ PAGE_SIZE = 100
 MAX_PAGES_PER_SECTION = 10
 MAX_DETAIL_FILES = 50
 MAX_INLINE_THREADS = 100
+MAX_DETAIL_THREADS = 50
+MAX_THREAD_COMMENTS = 3
+MAX_THREAD_BODY = 300
 BACKOFF_BASE = 60
 BACKOFF_CAP = 900
 RATE_LIMIT_MIN_PAUSE = 60
@@ -43,6 +46,7 @@ RATE_LIMIT_MAX_PAUSE = 3600
 REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$")
+THREAD_ID_RE = re.compile(r"^[A-Za-z0-9_=+/-]{3,200}$")
 CHECK_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9._/-]{1,400}$")
 LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,100}$")
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+")
@@ -155,7 +159,22 @@ query($owner: String!, $name: String!, $number: Int!) {
       reviewThreads(first: 100) {
         totalCount
         pageInfo { hasNextPage }
-        nodes { comments { totalCount } }
+        nodes {
+          id
+          isResolved
+          isOutdated
+          path
+          line
+          originalLine
+          comments(first: 5) {
+            totalCount
+            nodes {
+              author { login }
+              body
+              createdAt
+            }
+          }
+        }
       }
       reviewRequests(first: 20) {
         nodes {
@@ -1116,13 +1135,58 @@ def demo_detail(repo, number):
         reviewers = [{"login": "marina", "state": "APPROVED"}]
         review_requests = ["diego"]
         labels = ["demo", "checkout"]
+        threads = []
         if pr["number"] == 101:
             reviewers = [{"login": "marina", "state": "APPROVED"}, {"login": "lucas", "state": "CHANGES_REQUESTED"}]
             review_requests = ["diego", "team:core"]
             labels = ["bug", "checkout"]
+            threads = [
+                {
+                    "id": "PRRT_demo_101_open",
+                    "path": "src/checkout/validation.ts",
+                    "line": 42,
+                    "originalLine": 42,
+                    "isResolved": False,
+                    "isOutdated": False,
+                    "commentsTotal": 2,
+                    "comments": [
+                        {"author": "lucas", "body": "Should this reject empty city names too?", "createdAt": demo_time(2)},
+                        {"author": "machadoah", "body": "Good catch, pushing a fix with a test.", "createdAt": demo_time(1)},
+                    ],
+                },
+                {
+                    "id": "PRRT_demo_101_resolved",
+                    "path": "src/checkout/address.ts",
+                    "line": 18,
+                    "originalLine": 18,
+                    "isResolved": True,
+                    "isOutdated": False,
+                    "commentsTotal": 1,
+                    "comments": [
+                        {"author": "marina", "body": "Nice reuse of the formatter here.", "createdAt": demo_time(3)},
+                    ],
+                },
+            ]
         elif pr["number"] == 103:
             reviewers = [{"login": "marina", "state": "APPROVED"}, {"login": "lucas", "state": "APPROVED"}]
             review_requests = []
+        elif pr["number"] == 202:
+            threads = [
+                {
+                    "id": "PRRT_demo_202_open",
+                    "path": "src/checkout/address.ts",
+                    "line": 18,
+                    "originalLine": 18,
+                    "isResolved": False,
+                    "isOutdated": False,
+                    "commentsTotal": 1,
+                    "comments": [
+                        {"author": "marina", "body": "Handle empty city before formatting.", "createdAt": demo_time(2)},
+                    ],
+                },
+            ]
+        open_threads = sum(1 for thread in threads if not thread["isResolved"])
+        inline_comments = sum(thread["commentsTotal"] for thread in threads)
         return {
             "repo": pr["repo"],
             "number": pr["number"],
@@ -1156,9 +1220,12 @@ def demo_detail(repo, number):
                 ("acme/core" if item == "team:core" else item) for item in review_requests
             ],
             "comments": 3 if pr["number"] == 101 else 1,
-            "inlineComments": 2 if pr["number"] == 101 else 0,
-            "inlineThreads": 2 if pr["number"] == 101 else 0,
+            "inlineComments": inline_comments,
+            "inlineThreads": len(threads),
             "inlinePartial": False,
+            "threads": threads,
+            "openThreads": open_threads,
+            "threadsTruncated": False,
             "files": [
                 {"path": "src/checkout/validation.ts", "additions": 48, "deletions": 12, "changeType": "MODIFIED"},
                 {"path": "src/checkout/validation.test.ts", "additions": 62, "deletions": 4, "changeType": "MODIFIED"},
@@ -1477,18 +1544,72 @@ def cmd_detail(args):
     raw_threads = raw.get("reviewThreads") if isinstance(raw.get("reviewThreads"), dict) else {}
     thread_nodes = raw_threads.get("nodes") if isinstance(raw_threads.get("nodes"), list) else []
     inline_comments = 0
+    threads = []
+    open_threads = 0
     for thread_node in thread_nodes[:MAX_INLINE_THREADS]:
         if not isinstance(thread_node, dict):
+            continue
+        thread_id = "" if thread_node.get("id") is None else str(thread_node.get("id")).strip()
+        path = clean_text(thread_node.get("path"), 300)
+        if not THREAD_ID_RE.match(thread_id) or thread_id.startswith("-") or not path:
             continue
         thread_comments = thread_node.get("comments")
         if isinstance(thread_comments, dict):
             inline_comments += int_or_zero(thread_comments.get("totalCount"))
+        is_resolved = bool(thread_node.get("isResolved"))
+        if len(threads) >= MAX_DETAIL_THREADS:
+            if not is_resolved:
+                open_threads += 1
+            continue
+        if not is_resolved:
+            open_threads += 1
+        comment_nodes = (
+            thread_comments.get("nodes")
+            if isinstance(thread_comments, dict) and isinstance(thread_comments.get("nodes"), list)
+            else []
+        )
+        parsed_comments = []
+        for comment_node in comment_nodes[:MAX_THREAD_COMMENTS]:
+            if not isinstance(comment_node, dict):
+                continue
+            author_obj = comment_node.get("author") if isinstance(comment_node.get("author"), dict) else {}
+            author = clip_identifier(author_obj.get("login"), 100)
+            body = clean_body(comment_node.get("body"), MAX_THREAD_BODY)
+            if not author and not body:
+                continue
+            parsed_comments.append({
+                "author": author,
+                "body": body,
+                "createdAt": clean_text(comment_node.get("createdAt"), 40),
+            })
+        comments_total = int_or_zero(
+            thread_comments.get("totalCount") if isinstance(thread_comments, dict) else 0
+        )
+        comments_total = max(comments_total, len(parsed_comments))
+        line = int_or_zero(thread_node.get("line"))
+        original_line = int_or_zero(thread_node.get("originalLine"))
+        threads.append({
+            "id": thread_id,
+            "path": path,
+            "line": line or original_line,
+            "originalLine": original_line,
+            "isResolved": is_resolved,
+            "isOutdated": bool(thread_node.get("isOutdated")),
+            "commentsTotal": comments_total,
+            "comments": parsed_comments,
+        })
+    threads.sort(key=lambda item: (item["isResolved"], item["path"], item["line"]))
     try:
         threads_total = int(raw_threads.get("totalCount"))
     except (TypeError, ValueError):
         threads_total = len(thread_nodes)
     threads_total = max(threads_total, len(thread_nodes))
     thread_page = raw_threads.get("pageInfo") if isinstance(raw_threads.get("pageInfo"), dict) else {}
+    threads_truncated = (
+        bool(thread_page.get("hasNextPage"))
+        or threads_total > len(thread_nodes)
+        or len(thread_nodes) > MAX_DETAIL_THREADS
+    )
     inline_partial = (
         bool(thread_page.get("hasNextPage"))
         or threads_total > len(thread_nodes)
@@ -1540,6 +1661,9 @@ def cmd_detail(args):
         "inlineComments": inline_comments,
         "inlineThreads": threads_total,
         "inlinePartial": inline_partial,
+        "threads": threads,
+        "openThreads": open_threads,
+        "threadsTruncated": threads_truncated,
         "files": files,
         "totalFiles": total_files,
         "filesTruncated": files_truncated,
@@ -1683,6 +1807,82 @@ def cmd_comment(args):
 
 def cmd_request_changes(args):
     return submit_review(args, "--request-changes", False)
+
+
+THREAD_RESOLVE_MUTATION = """
+mutation($threadId: ID!) {
+  resolveReviewThread(input: {threadId: $threadId}) {
+    thread { id isResolved }
+  }
+}
+"""
+
+THREAD_UNRESOLVE_MUTATION = """
+mutation($threadId: ID!) {
+  unresolveReviewThread(input: {threadId: $threadId}) {
+    thread { id isResolved }
+  }
+}
+"""
+
+THREAD_REPLY_MUTATION = """
+mutation($threadId: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $threadId, body: $body}) {
+    comment { id }
+  }
+}
+"""
+
+
+def valid_thread_id(value):
+    text = "" if value is None else str(value).strip()
+    if not text or text.startswith("-") or not THREAD_ID_RE.match(text):
+        return ""
+    return text
+
+
+def run_mutation(query, variables, field):
+    try:
+        data, _headers = graphql_with_meta(query, variables)
+    except HelperError as error:
+        if error.code == "api_error":
+            raise HelperError("action_failed", error.message)
+        raise
+    if not isinstance(data.get(field), dict):
+        raise HelperError("action_failed", "unexpected mutation response")
+    return data[field]
+
+
+def cmd_resolve_thread(args):
+    demo_block(args)
+    thread_id = valid_thread_id(args.thread_id)
+    if not thread_id:
+        raise HelperError("bad_request", "invalid thread id")
+    run_mutation(THREAD_RESOLVE_MUTATION, {"threadId": thread_id}, "resolveReviewThread")
+    return {"ok": True, "message": "Resolved review thread"}
+
+
+def cmd_unresolve_thread(args):
+    demo_block(args)
+    thread_id = valid_thread_id(args.thread_id)
+    if not thread_id:
+        raise HelperError("bad_request", "invalid thread id")
+    run_mutation(THREAD_UNRESOLVE_MUTATION, {"threadId": thread_id}, "unresolveReviewThread")
+    return {"ok": True, "message": "Reopened review thread"}
+
+
+def cmd_reply_thread(args):
+    demo_block(args)
+    thread_id = valid_thread_id(args.thread_id)
+    if not thread_id:
+        raise HelperError("bad_request", "invalid thread id")
+    body = review_body(getattr(args, "body", ""), True)
+    run_mutation(
+        THREAD_REPLY_MUTATION,
+        {"threadId": thread_id, "body": body},
+        "addPullRequestReviewThreadReply",
+    )
+    return {"ok": True, "message": "Replied to review thread"}
 
 
 def cmd_reopen(args):
@@ -1865,6 +2065,19 @@ def build_parser():
     changes_cmd.add_argument("--number", required=True)
     changes_cmd.add_argument("--body", default="")
     changes_cmd.set_defaults(handler=cmd_request_changes)
+
+    resolve_cmd = sub.add_parser("resolve-thread")
+    resolve_cmd.add_argument("--thread-id", required=True)
+    resolve_cmd.set_defaults(handler=cmd_resolve_thread)
+
+    unresolve_cmd = sub.add_parser("unresolve-thread")
+    unresolve_cmd.add_argument("--thread-id", required=True)
+    unresolve_cmd.set_defaults(handler=cmd_unresolve_thread)
+
+    reply_cmd = sub.add_parser("reply-thread")
+    reply_cmd.add_argument("--thread-id", required=True)
+    reply_cmd.add_argument("--body", default="")
+    reply_cmd.set_defaults(handler=cmd_reply_thread)
 
     reopen_cmd = sub.add_parser("reopen")
     reopen_cmd.add_argument("--repo", required=True)
