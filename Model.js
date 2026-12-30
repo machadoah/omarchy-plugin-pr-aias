@@ -1,0 +1,622 @@
+// Pure logic for the PRs plugin: parsing, sorting, bar summary and merge rules.
+// No QML imports, so tests/model.test.mjs can exercise it with plain Node.
+
+var REPO_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/
+var URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/[0-9]+$/
+var CHECK_URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9._/-]{1,400}$/
+var SHA_RE = /^[0-9a-f]{40}$/
+var EVENT_KINDS = { review_request: true, ci_failed: true, ready: true }
+var ERROR_CODES = {
+  gh_missing: true,
+  not_authenticated: true,
+  rate_limited: true,
+  timeout: true,
+  api_error: true,
+  action_failed: true,
+  not_found: true,
+  bad_request: true
+}
+
+function toArray(value) {
+  return Array.isArray(value) ? value : []
+}
+
+function toInt(value, fallback) {
+  var n = Number(value)
+  if (!isFinite(n)) return fallback
+  n = Math.floor(n)
+  return n < 0 ? fallback : n
+}
+
+function clip(value, limit) {
+  var text = value === undefined || value === null ? "" : String(value)
+  return text.length > limit ? text.slice(0, limit) : text
+}
+
+function validRepo(value) {
+  var repo = String(value || "").trim()
+  if (repo.indexOf("..") >= 0) return ""
+  return REPO_RE.test(repo) ? repo : ""
+}
+
+function validUrl(value) {
+  var url = String(value || "").trim()
+  return URL_RE.test(url) ? url : ""
+}
+
+function validCheckUrl(value) {
+  var url = String(value || "").trim()
+  return CHECK_URL_RE.test(url) ? url : ""
+}
+
+function normalChecks(raw) {
+  var src = raw && typeof raw === "object" ? raw : {}
+  var passed = toInt(src.passed, 0)
+  var failed = toInt(src.failed, 0)
+  var pending = toInt(src.pending, 0)
+  var total = passed + failed + pending
+  var state = String(src.state || "")
+  if (["success", "failure", "pending", "none"].indexOf(state) < 0) {
+    if (failed > 0) state = "failure"
+    else if (pending > 0) state = "pending"
+    else if (passed > 0) state = "success"
+    else state = "none"
+  }
+  return { state: state, total: total, passed: passed, failed: failed, pending: pending }
+}
+
+function normalizePr(raw) {
+  if (!raw || typeof raw !== "object") return null
+  var repo = validRepo(raw.repo)
+  var number = toInt(raw.number, 0)
+  if (!repo || number <= 0) return null
+  var url = validUrl(raw.url)
+  if (!url) return null
+  var sha = String(raw.headSha || "").toLowerCase()
+  return {
+    repo: repo,
+    number: number,
+    title: clip(raw.title, 300) || repo,
+    url: url,
+    isDraft: raw.isDraft === true,
+    isPrivate: raw.isPrivate === true,
+    author: clip(raw.author, 100),
+    reviewDecision: clip(raw.reviewDecision, 32),
+    mergeable: clip(raw.mergeable, 32),
+    mergeStateStatus: clip(raw.mergeStateStatus, 32),
+    headRef: clip(raw.headRef, 200),
+    baseRef: clip(raw.baseRef, 200),
+    headSha: SHA_RE.test(sha) ? sha : "",
+    createdAt: clip(raw.createdAt, 40),
+    updatedAt: clip(raw.updatedAt, 40),
+    checks: normalChecks(raw.checks)
+  }
+}
+
+function normalizeList(raw) {
+  var out = []
+  var list = toArray(raw)
+  for (var i = 0; i < list.length; i++) {
+    var pr = normalizePr(list[i])
+    if (pr) out.push(pr)
+  }
+  return out
+}
+
+function normalizeEvent(raw) {
+  if (!raw || typeof raw !== "object") return null
+  var kind = String(raw.kind || "")
+  if (!EVENT_KINDS[kind]) return null
+  var repo = validRepo(raw.repo)
+  var number = toInt(raw.number, 0)
+  var url = validUrl(raw.url)
+  if (!repo || number <= 0 || !url) return null
+  return {
+    kind: kind,
+    repo: repo,
+    number: number,
+    title: clip(raw.title, 300) || repo,
+    private: raw.private === true,
+    url: url
+  }
+}
+
+function normalizeEvents(raw) {
+  var out = []
+  var list = toArray(raw)
+  for (var i = 0; i < list.length; i++) {
+    var ev = normalizeEvent(list[i])
+    if (ev) out.push(ev)
+    if (out.length >= 20) break
+  }
+  return out
+}
+
+function normalizedError(raw) {
+  var code = String(raw || "")
+  if (!ERROR_CODES[code]) code = "api_error"
+  return code
+}
+
+function parseList(raw) {
+  var doc
+  try {
+    doc = JSON.parse(String(raw || ""))
+  } catch (e) {
+    return { ok: false, error: "api_error", message: "" }
+  }
+  if (!doc || typeof doc !== "object") return { ok: false, error: "api_error", message: "" }
+  if (doc.ok !== true) {
+    return {
+      ok: false,
+      error: normalizedError(doc.error),
+      message: clip(doc.message, 240)
+    }
+  }
+  return {
+    ok: true,
+    data: {
+      viewer: clip(doc.viewer, 100),
+      generatedAt: clip(doc.generatedAt, 40),
+      authored: normalizeList(doc.authored),
+      reviewRequests: normalizeList(doc.reviewRequests),
+      totalAuthored: Math.max(toInt(doc.totalAuthored, 0), normalizeList(doc.authored).length),
+      totalReviewRequests: Math.max(toInt(doc.totalReviewRequests, 0), normalizeList(doc.reviewRequests).length),
+      events: normalizeEvents(doc.events),
+      eventsMore: toInt(doc.eventsMore, 0),
+      cacheHit: doc.cacheHit === true
+    }
+  }
+}
+
+function normalizeDetail(raw) {
+  if (!raw || typeof raw !== "object") return null
+  var repo = validRepo(raw.repo)
+  var number = toInt(raw.number, 0)
+  var url = validUrl(raw.url)
+  if (!repo || number <= 0 || !url) return null
+  var sha = String(raw.headSha || "").toLowerCase()
+  var checksRaw = raw.checks && typeof raw.checks === "object" ? raw.checks : {}
+  var items = []
+  var rawItems = toArray(checksRaw.items)
+  for (var i = 0; i < rawItems.length; i++) {
+    var item = rawItems[i]
+    if (!item || typeof item !== "object") continue
+    var name = clip(item.name, 200)
+    var state = String(item.state || "")
+    if (!name || ["failed", "pending", "passed"].indexOf(state) < 0) continue
+    items.push({
+      name: name,
+      state: state,
+      raw: clip(item.raw, 32),
+      url: validCheckUrl(item.url)
+    })
+    if (items.length >= 60) break
+  }
+  var reviewers = []
+  var rawReviewers = toArray(raw.reviewers)
+  for (var r = 0; r < rawReviewers.length; r++) {
+    var rev = rawReviewers[r]
+    if (!rev || typeof rev !== "object") continue
+    var login = clip(rev.login, 100)
+    var rstate = clip(rev.state, 32)
+    if (!login || !rstate) continue
+    reviewers.push({ login: login, state: rstate })
+  }
+  var requested = []
+  var rawRequested = toArray(raw.reviewRequests)
+  for (var q = 0; q < rawRequested.length; q++) {
+    var who = clip(rawRequested[q], 100)
+    if (who) requested.push(who)
+  }
+  var labels = []
+  var rawLabels = toArray(raw.labels)
+  for (var l = 0; l < rawLabels.length; l++) {
+    var label = clip(rawLabels[l], 60)
+    if (label) labels.push(label)
+  }
+  var methods = []
+  var rawMethods = toArray(raw.mergeMethods)
+  for (var m = 0; m < rawMethods.length; m++) {
+    var method = String(rawMethods[m] || "")
+    if (["squash", "merge", "rebase"].indexOf(method) >= 0 && methods.indexOf(method) < 0) methods.push(method)
+  }
+  if (methods.length === 0) methods = ["merge"]
+
+  var normalizedChecks = normalChecks(checksRaw)
+  normalizedChecks.total = items.length
+
+  return {
+    repo: repo,
+    number: number,
+    title: clip(raw.title, 300) || repo,
+    url: url,
+    body: clip(raw.body, 800),
+    isDraft: raw.isDraft === true,
+    isPrivate: raw.isPrivate === true,
+    author: clip(raw.author, 100),
+    createdAt: clip(raw.createdAt, 40),
+    updatedAt: clip(raw.updatedAt, 40),
+    headRef: clip(raw.headRef, 200),
+    baseRef: clip(raw.baseRef, 200),
+    headSha: SHA_RE.test(sha) ? sha : "",
+    additions: toInt(raw.additions, 0),
+    deletions: toInt(raw.deletions, 0),
+    changedFiles: toInt(raw.changedFiles, 0),
+    mergeable: clip(raw.mergeable, 32),
+    mergeStateStatus: clip(raw.mergeStateStatus, 32),
+    reviewDecision: clip(raw.reviewDecision, 32),
+    checks: normalizedChecks,
+    checkItems: items,
+    reviewers: reviewers,
+    reviewRequests: requested,
+    comments: toInt(raw.comments, 0),
+    labels: labels,
+    mergeMethods: methods,
+    state: clip(raw.state, 32)
+  }
+}
+
+function parseDetail(raw) {
+  var doc
+  try {
+    doc = JSON.parse(String(raw || ""))
+  } catch (e) {
+    return { ok: false, error: "api_error", message: "" }
+  }
+  if (!doc || typeof doc !== "object") return { ok: false, error: "api_error", message: "" }
+  if (doc.ok !== true) {
+    return {
+      ok: false,
+      error: normalizedError(doc.error),
+      message: clip(doc.message, 240)
+    }
+  }
+  var pr = normalizeDetail(doc.pr)
+  if (!pr) return { ok: false, error: "api_error", message: "" }
+  return { ok: true, pr: pr }
+}
+
+function parseAction(raw) {
+  var doc
+  try {
+    doc = JSON.parse(String(raw || ""))
+  } catch (e) {
+    return { ok: false, error: "action_failed", message: "" }
+  }
+  if (!doc || typeof doc !== "object") return { ok: false, error: "action_failed", message: "" }
+  if (doc.ok === true) return { ok: true, message: clip(doc.message, 240) }
+  return {
+    ok: false,
+    error: normalizedError(doc.error || "action_failed"),
+    message: clip(doc.message, 240)
+  }
+}
+
+function statusOf(pr) {
+  var checks = pr && pr.checks ? pr.checks : {}
+  var state = String(checks.state || "none")
+  if (state === "failure" || pr.mergeable === "CONFLICTING" || pr.reviewDecision === "CHANGES_REQUESTED") return "failing"
+  if (state === "pending") return "running"
+  if (state === "success") return "passing"
+  return "none"
+}
+
+function isMergeReady(pr) {
+  if (!pr || pr.isDraft) return false
+  var checks = pr.checks || {}
+  return checks.state === "success"
+    && pr.mergeable === "MERGEABLE"
+    && (pr.mergeStateStatus === "CLEAN" || pr.mergeStateStatus === "HAS_HOOKS")
+    && pr.reviewDecision !== "CHANGES_REQUESTED"
+    && pr.reviewDecision !== "REVIEW_REQUIRED"
+}
+
+function decoratePr(pr) {
+  if (!pr) return null
+  var copy = {}
+  for (var key in pr) copy[key] = pr[key]
+  copy.id = pr.repo + "#" + pr.number
+  copy.status = statusOf(pr)
+  copy.mergeReady = isMergeReady(pr)
+  return copy
+}
+
+function decorateList(list) {
+  var out = []
+  var items = toArray(list)
+  for (var i = 0; i < items.length; i++) {
+    var pr = decoratePr(items[i])
+    if (pr) out.push(pr)
+  }
+  return out
+}
+
+function ownerOf(pr) {
+  var repo = String(pr && pr.repo ? pr.repo : "")
+  var slash = repo.indexOf("/")
+  return slash > 0 ? repo.slice(0, slash) : ""
+}
+
+function filterOptions(data) {
+  var viewer = data && data.viewer ? String(data.viewer) : ""
+  var seen = {}
+  var owners = []
+  var lists = [
+    data && data.authored ? data.authored : [],
+    data && data.reviewRequests ? data.reviewRequests : []
+  ]
+  for (var i = 0; i < lists.length; i++) {
+    var items = toArray(lists[i])
+    for (var j = 0; j < items.length; j++) {
+      var owner = ownerOf(items[j])
+      if (!owner || owner === viewer || seen[owner]) continue
+      seen[owner] = true
+      owners.push(owner)
+    }
+  }
+  owners.sort(function(a, b) {
+    var left = a.toLowerCase()
+    var right = b.toLowerCase()
+    if (left < right) return -1
+    if (left > right) return 1
+    return 0
+  })
+  var options = [{ key: "all", labelKey: "filter.all", isViewer: false }]
+  if (viewer !== "") options.push({ key: viewer, label: "@" + viewer, isViewer: true })
+  for (var k = 0; k < owners.length; k++) {
+    options.push({ key: owners[k], label: owners[k], isViewer: false })
+  }
+  return options
+}
+
+function filterByOwner(list, owner) {
+  var items = decorateList(list)
+  if (!owner || owner === "all") return items
+  var wanted = String(owner)
+  var out = []
+  for (var i = 0; i < items.length; i++) {
+    if (ownerOf(items[i]) === wanted) out.push(items[i])
+  }
+  return out
+}
+
+function statusRank(pr) {
+  if (pr.status === "failing") return 0
+  if (pr.status === "running") return 1
+  if (pr.status === "passing") return 2
+  return 3
+}
+
+function updatedMs(pr) {
+  var parsed = Date.parse(String(pr.updatedAt || ""))
+  return isFinite(parsed) ? parsed : 0
+}
+
+function sortPrs(list, mode) {
+  var arr = decorateList(list)
+  var sortMode = mode === "date" ? "date" : "status"
+  arr.sort(function(a, b) {
+    if (sortMode === "date") {
+      return updatedMs(b) - updatedMs(a)
+    }
+    var draftDelta = (a.isDraft ? 1 : 0) - (b.isDraft ? 1 : 0)
+    if (draftDelta !== 0) return draftDelta
+    var rankDelta = statusRank(a) - statusRank(b)
+    if (rankDelta !== 0) return rankDelta
+    return updatedMs(b) - updatedMs(a)
+  })
+  return arr
+}
+
+function summary(data, opts) {
+  var options = opts && typeof opts === "object" ? opts : {}
+  var countDrafts = options.countDrafts === true
+  var authored = decorateList(data ? data.authored : [])
+  var reviews = decorateList(data ? data.reviewRequests : [])
+  if (!countDrafts) {
+    authored = authored.filter(function(pr) { return !pr.isDraft })
+    reviews = reviews.filter(function(pr) { return !pr.isDraft })
+  }
+  var failing = 0
+  var running = 0
+  var ready = 0
+  for (var i = 0; i < authored.length; i++) {
+    if (authored[i].status === "failing") failing++
+    if (authored[i].status === "running") running++
+    if (authored[i].mergeReady) ready++
+  }
+  var authoredCount = authored.length
+  var reviewCount = reviews.length
+  var badge = String(options.badge || "attention")
+  var count = 0
+  var active = failing > 0 || reviewCount > 0
+  if (badge === "attention") count = failing + reviewCount
+  else if (badge === "failing") count = failing
+  else if (badge === "authored") count = authoredCount
+  else {
+    count = 0
+    active = false
+  }
+  return {
+    count: count,
+    active: active,
+    failing: failing,
+    running: running,
+    ready: ready,
+    authoredCount: authoredCount,
+    reviewCount: reviewCount,
+    total: authoredCount + reviewCount
+  }
+}
+
+function buildRows(authored, reviews) {
+  var rows = []
+  var reviewList = toArray(reviews)
+  var authoredList = toArray(authored)
+  if (reviewList.length > 0) {
+    rows.push({ type: "section", key: "review", titleKey: "section.review", count: reviewList.length })
+    for (var r = 0; r < reviewList.length; r++) {
+      rows.push({ type: "pr", key: reviewList[r].id, section: "review", pr: reviewList[r] })
+    }
+  }
+  if (authoredList.length > 0) {
+    rows.push({ type: "section", key: "mine", titleKey: "section.mine", count: authoredList.length })
+    for (var a = 0; a < authoredList.length; a++) {
+      rows.push({ type: "pr", key: authoredList[a].id, section: "mine", pr: authoredList[a] })
+    }
+  }
+  return rows
+}
+
+function navIds(rows) {
+  var ids = []
+  var list = toArray(rows)
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].type === "pr") ids.push(list[i].key)
+  }
+  return ids
+}
+
+function nextId(rows, currentId, direction) {
+  var ids = navIds(rows)
+  if (ids.length === 0) return ""
+  var dir = direction < 0 ? -1 : 1
+  var index = ids.indexOf(String(currentId || ""))
+  if (index < 0) return dir < 0 ? ids[ids.length - 1] : ids[0]
+  var next = index + dir
+  if (next < 0) next = 0
+  if (next >= ids.length) next = ids.length - 1
+  return ids[next]
+}
+
+function rowIndex(rows, key) {
+  if (!key) return -1
+  var list = toArray(rows)
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].type === "pr" && list[i].key === key) return i
+  }
+  return -1
+}
+
+function findPr(rows, key) {
+  var list = toArray(rows)
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].type === "pr" && list[i].key === key) return list[i].pr
+  }
+  return null
+}
+
+function reviewKey(decision) {
+  var value = String(decision || "")
+  if (value === "APPROVED") return "approved"
+  if (value === "CHANGES_REQUESTED") return "changes"
+  if (value === "REVIEW_REQUIRED") return "required"
+  return ""
+}
+
+function mergeBlockReason(pr) {
+  if (!pr) return "unknown"
+  if (pr.isDraft) return "draft"
+  if (pr.mergeable === "CONFLICTING") return "conflicts"
+  if (pr.mergeable === "UNKNOWN" || !pr.mergeable) return "unknown"
+  var checks = pr.checks || {}
+  if (checks.state === "failure") return "checks_failing"
+  if (checks.state === "pending") return "checks_running"
+  if (pr.reviewDecision === "CHANGES_REQUESTED") return "changes_requested"
+  if (pr.reviewDecision === "REVIEW_REQUIRED") return "review_required"
+  if (pr.mergeStateStatus === "DIRTY") return "conflicts"
+  if (pr.mergeStateStatus === "BEHIND") return "behind"
+  if (pr.mergeStateStatus === "BLOCKED") return "blocked"
+  if (pr.mergeStateStatus === "UNSTABLE") return "checks_failing"
+  if (pr.mergeStateStatus && pr.mergeStateStatus !== "CLEAN" && pr.mergeStateStatus !== "HAS_HOOKS") return "blocked"
+  if (pr.mergeable !== "MERGEABLE") return "not_mergeable"
+  return ""
+}
+
+function ageParts(iso, nowMs) {
+  var then = Date.parse(String(iso || ""))
+  if (!isFinite(then)) return { n: 0, unit: "now" }
+  var now = typeof nowMs === "number" ? nowMs : Date.now()
+  var seconds = Math.max(0, Math.floor((now - then) / 1000))
+  if (seconds < 60) return { n: 0, unit: "now" }
+  var minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return { n: minutes, unit: "m" }
+  var hours = Math.floor(minutes / 60)
+  if (hours < 24) return { n: hours, unit: "h" }
+  var days = Math.floor(hours / 24)
+  if (days < 14) return { n: days, unit: "d" }
+  return { n: Math.floor(days / 7), unit: "w" }
+}
+
+function allowedEvents(events, opts) {
+  var options = opts && typeof opts === "object" ? opts : {}
+  var out = []
+  var list = toArray(events)
+  for (var i = 0; i < list.length; i++) {
+    var ev = list[i]
+    if (!ev) continue
+    if (ev.kind === "review_request" && options.notifyReviewRequests === false) continue
+    if (ev.kind === "ci_failed" && options.notifyFailures === false) continue
+    if (ev.kind === "ready" && options.notifyReady === false) continue
+    out.push(ev)
+  }
+  return out
+}
+
+function eventCounts(events) {
+  var counts = { review_request: 0, ci_failed: 0, ready: 0 }
+  var list = toArray(events)
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && counts[list[i].kind] !== undefined) counts[list[i].kind]++
+  }
+  return counts
+}
+
+function detailReviewGroups(detail) {
+  var approved = []
+  var changes = []
+  var requested = []
+  var other = []
+  var reviews = detail && Array.isArray(detail.reviewers) ? detail.reviewers : []
+  for (var i = 0; i < reviews.length; i++) {
+    var item = reviews[i]
+    if (item.state === "APPROVED") approved.push(item.login)
+    else if (item.state === "CHANGES_REQUESTED") changes.push(item.login)
+    else other.push(item.login)
+  }
+  var pending = detail && Array.isArray(detail.reviewRequests) ? detail.reviewRequests : []
+  for (var j = 0; j < pending.length; j++) requested.push(pending[j])
+  return { approved: approved, changes: changes, requested: requested, other: other }
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    parseList: parseList,
+    parseDetail: parseDetail,
+    parseAction: parseAction,
+    normalizeDetail: normalizeDetail,
+    decoratePr: decoratePr,
+    decorateList: decorateList,
+    ownerOf: ownerOf,
+    filterOptions: filterOptions,
+    filterByOwner: filterByOwner,
+    sortPrs: sortPrs,
+    summary: summary,
+    buildRows: buildRows,
+    navIds: navIds,
+    nextId: nextId,
+    rowIndex: rowIndex,
+    findPr: findPr,
+    statusOf: statusOf,
+    isMergeReady: isMergeReady,
+    reviewKey: reviewKey,
+    mergeBlockReason: mergeBlockReason,
+    ageParts: ageParts,
+    allowedEvents: allowedEvents,
+    eventCounts: eventCounts,
+    detailReviewGroups: detailReviewGroups,
+    validRepo: validRepo,
+    validUrl: validUrl
+  }
+}

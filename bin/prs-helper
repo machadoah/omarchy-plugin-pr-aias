@@ -1,0 +1,961 @@
+#!/usr/bin/env python3
+"""PRs helper for the Omarchy shell plugin io.github.machadoah.prs.
+
+Everything that touches GitHub goes through the user's existing `gh` CLI login.
+No token is read, stored or passed in a process argument.
+
+Commands print one JSON object on stdout and exit 0, including for handled
+errors ({"ok": false, "error": "...", "message": "..."}).
+"""
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+MAX_OUTPUT = 8 * 1024 * 1024
+GH_TIMEOUT = 25
+ACTION_TIMEOUT = 45
+MAX_EVENTS = 5
+MAX_TITLE = 300
+MAX_BODY = 800
+MAX_CHECKS = 60
+DEFAULT_LIMIT = 50
+MAX_LIMIT = 100
+
+REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$")
+CHECK_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9._/-]{1,400}$")
+LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,100}$")
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+")
+BIDI_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
+
+CHECK_FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"}
+CHECK_PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+EVENT_KINDS = {"review_request", "ci_failed", "ready"}
+
+LIST_QUERY = """
+query($authored: String!, $reviews: String!, $limit: Int!) {
+  viewer { login }
+  authored: search(query: $authored, type: ISSUE, first: $limit) {
+    issueCount
+    nodes { ...Pr }
+  }
+  reviews: search(query: $reviews, type: ISSUE, first: $limit) {
+    issueCount
+    nodes { ...Pr }
+  }
+}
+fragment Pr on PullRequest {
+  number
+  title
+  url
+  isDraft
+  state
+  reviewDecision
+  mergeable
+  mergeStateStatus
+  headRefName
+  baseRefName
+  createdAt
+  updatedAt
+  repository { nameWithOwner isPrivate }
+  author { login }
+  commits(last: 1) {
+    nodes {
+      commit {
+        oid
+        statusCheckRollup {
+          state
+          contexts(first: 100) {
+            nodes {
+              __typename
+              ... on CheckRun { name status conclusion }
+              ... on StatusContext { context state }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+DETAIL_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    squashMergeAllowed
+    mergeCommitAllowed
+    rebaseMergeAllowed
+    pullRequest(number: $number) {
+      number
+      title
+      url
+      body
+      isDraft
+      state
+      createdAt
+      updatedAt
+      headRefName
+      baseRefName
+      headRefOid
+      mergeable
+      mergeStateStatus
+      reviewDecision
+      additions
+      deletions
+      changedFiles
+      repository { nameWithOwner isPrivate }
+      author { login }
+      labels(first: 10) { nodes { name } }
+      comments { totalCount }
+      reviewRequests(first: 20) {
+        nodes {
+          requestedReviewer {
+            __typename
+            ... on User { login }
+            ... on Team { name }
+          }
+        }
+      }
+      reviews(last: 20) {
+        nodes {
+          state
+          submittedAt
+          author { login }
+        }
+      }
+      commits(last: 1) {
+        nodes {
+          commit {
+            oid
+            statusCheckRollup {
+              state
+              contexts(first: 100) {
+                nodes {
+                  __typename
+                  ... on CheckRun { name status conclusion detailsUrl }
+                  ... on StatusContext { context state targetUrl }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+
+class HelperError(Exception):
+    def __init__(self, code, message=""):
+        super().__init__(message)
+        self.code = code
+        self.message = clean_text(message, 240)
+
+    def payload(self):
+        out = {"ok": False, "error": self.code}
+        if self.message:
+            out["message"] = self.message
+        return out
+
+
+def clean_text(value, limit):
+    text = "" if value is None else str(value)
+    text = CONTROL_RE.sub(" ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:limit]
+
+
+def clean_body(value, limit):
+    text = "" if value is None else str(value).replace("\r\n", "\n").replace("\r", "\n")
+    text = BIDI_RE.sub("", text)
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return text[:limit]
+
+
+def clip_identifier(value, limit=100):
+    return clean_text(value, limit)
+
+
+def valid_repo(value):
+    repo = str(value or "").strip()
+    if ".." in repo or not REPO_RE.match(repo):
+        return ""
+    return repo
+
+
+def valid_number(value):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return number if 1 <= number <= 10 ** 9 else 0
+
+
+def valid_url(value):
+    url = str(value or "").strip()
+    return url if URL_RE.match(url) else ""
+
+
+def valid_check_url(value):
+    url = str(value or "").strip()
+    return url if CHECK_URL_RE.match(url) else ""
+
+
+def canonical_url(repo, number):
+    return "https://github.com/%s/pull/%d" % (repo, number)
+
+
+def iso_now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def gh_env():
+    env = dict(os.environ)
+    env["GH_PROMPT_DISABLED"] = "1"
+    env["NO_COLOR"] = "1"
+    return env
+
+
+def classify_message(message):
+    low = str(message or "").lower()
+    if (
+        "not logged into" in low
+        or "gh auth login" in low
+        or "requires authentication" in low
+        or "bad credentials" in low
+        or "authentication" in low
+    ):
+        return "not_authenticated"
+    if "rate limit" in low or "secondary rate" in low or "too many requests" in low:
+        return "rate_limited"
+    if "timed out" in low or "timeout" in low:
+        return "timeout"
+    return "api_error"
+
+
+def run_gh(args, payload=None, timeout=GH_TIMEOUT):
+    try:
+        proc = subprocess.run(
+            ["gh"] + list(args),
+            input=payload,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+            env=gh_env(),
+        )
+    except FileNotFoundError:
+        raise HelperError("gh_missing", "gh was not found on PATH")
+    except subprocess.TimeoutExpired:
+        raise HelperError("timeout", "gh timed out")
+    if len(proc.stdout or "") > MAX_OUTPUT:
+        raise HelperError("api_error", "GitHub response was too large")
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        last = detail.splitlines()[-1] if detail else ""
+        raise HelperError(classify_message(detail), last)
+    return proc.stdout or ""
+
+
+def graphql(query, variables):
+    payload = json.dumps({"query": query, "variables": variables}, separators=(",", ":"))
+    out = run_gh(["api", "graphql", "--input", "-"], payload=payload)
+    try:
+        doc = json.loads(out)
+    except ValueError:
+        raise HelperError("api_error", "GitHub returned invalid JSON")
+    if not isinstance(doc, dict):
+        raise HelperError("api_error", "GitHub returned an unexpected response")
+    errors = doc.get("errors")
+    if isinstance(errors, list) and errors:
+        messages = []
+        for item in errors:
+            if isinstance(item, dict) and item.get("message"):
+                messages.append(str(item["message"]))
+        joined = " ".join(messages)
+        raise HelperError(classify_message(joined), joined)
+    data = doc.get("data")
+    if not isinstance(data, dict):
+        raise HelperError("api_error", "GitHub returned no data")
+    return data
+
+
+def empty_checks():
+    return {"state": "none", "total": 0, "passed": 0, "failed": 0, "pending": 0}
+
+
+def context_bucket(node):
+    if not isinstance(node, dict):
+        return "pending"
+    kind = node.get("__typename")
+    if kind == "CheckRun":
+        status = str(node.get("status") or "").upper()
+        if status != "COMPLETED":
+            return "pending"
+        conclusion = str(node.get("conclusion") or "").upper()
+        if conclusion in CHECK_PASSED:
+            return "passed"
+        if conclusion in CHECK_FAILED:
+            return "failed"
+        return "pending"
+    if kind == "StatusContext":
+        state = str(node.get("state") or "").upper()
+        if state == "SUCCESS":
+            return "passed"
+        if state in ("ERROR", "FAILURE"):
+            return "failed"
+        return "pending"
+    return "pending"
+
+
+def parse_rollup(rollup):
+    counts = {"passed": 0, "failed": 0, "pending": 0}
+    if isinstance(rollup, dict):
+        contexts = rollup.get("contexts")
+        nodes = contexts.get("nodes") if isinstance(contexts, dict) else None
+        if isinstance(nodes, list):
+            for node in nodes:
+                counts[context_bucket(node)] += 1
+    total = counts["passed"] + counts["failed"] + counts["pending"]
+    state = "none"
+    if counts["failed"] > 0:
+        state = "failure"
+    elif counts["pending"] > 0:
+        state = "pending"
+    elif counts["passed"] > 0:
+        state = "success"
+    elif isinstance(rollup, dict):
+        raw = str(rollup.get("state") or "").upper()
+        if raw == "SUCCESS":
+            state = "success"
+        elif raw in ("FAILURE", "ERROR"):
+            state = "failure"
+        elif raw in ("PENDING", "EXPECTED"):
+            state = "pending"
+    return {
+        "state": state,
+        "total": total,
+        "passed": counts["passed"],
+        "failed": counts["failed"],
+        "pending": counts["pending"],
+    }
+
+
+def parse_pr(node):
+    if not isinstance(node, dict):
+        return None
+    repo_obj = node.get("repository") if isinstance(node.get("repository"), dict) else {}
+    repo = valid_repo(repo_obj.get("nameWithOwner"))
+    number = valid_number(node.get("number"))
+    if not repo or not number:
+        return None
+
+    head_commit = {}
+    commits = node.get("commits")
+    if isinstance(commits, dict):
+        nodes = commits.get("nodes")
+        if isinstance(nodes, list) and nodes and isinstance(nodes[0], dict):
+            candidate = nodes[0].get("commit")
+            if isinstance(candidate, dict):
+                head_commit = candidate
+    oid = str(head_commit.get("oid") or "").lower()
+    if not SHA_RE.match(oid):
+        oid = ""
+
+    checks = parse_rollup(head_commit.get("statusCheckRollup"))
+    author_obj = node.get("author") if isinstance(node.get("author"), dict) else {}
+    return {
+        "repo": repo,
+        "number": number,
+        "title": clean_text(node.get("title"), MAX_TITLE) or repo,
+        "url": canonical_url(repo, number),
+        "isDraft": bool(node.get("isDraft")),
+        "state": clip_identifier(node.get("state"), 32),
+        "isPrivate": bool(repo_obj.get("isPrivate")),
+        "author": clip_identifier(author_obj.get("login"), 100),
+        "reviewDecision": clip_identifier(node.get("reviewDecision"), 32),
+        "mergeable": clip_identifier(node.get("mergeable"), 32),
+        "mergeStateStatus": clip_identifier(node.get("mergeStateStatus"), 32),
+        "headRef": clean_text(node.get("headRefName"), 200),
+        "baseRef": clean_text(node.get("baseRefName"), 200),
+        "headSha": oid,
+        "createdAt": clean_text(node.get("createdAt"), 40),
+        "updatedAt": clean_text(node.get("updatedAt"), 40),
+        "checks": checks,
+    }
+
+
+def ready_to_merge(pr):
+    checks = pr.get("checks") if isinstance(pr.get("checks"), dict) else {}
+    return (
+        not pr.get("isDraft")
+        and checks.get("state") == "success"
+        and pr.get("mergeable") == "MERGEABLE"
+        and pr.get("mergeStateStatus") in ("CLEAN", "HAS_HOOKS")
+        and pr.get("reviewDecision") not in ("CHANGES_REQUESTED", "REVIEW_REQUIRED")
+    )
+
+
+def state_dir():
+    override = os.environ.get("OMARCHY_PRS_STATE_DIR")
+    if override:
+        return override
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "omarchy-prs")
+
+
+def ensure_dirs():
+    path = state_dir()
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass
+    return path
+
+
+@contextmanager
+def locked():
+    path = ensure_dirs()
+    lock_path = os.path.join(path, "lock")
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield path
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def read_json_file(path, limit):
+    try:
+        if os.path.getsize(path) > limit:
+            return None
+        with open(path, "r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+
+def write_json_file(path, value):
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(value, handle, ensure_ascii=False, separators=(",", ":"))
+            handle.write("\n")
+        os.replace(tmp, path)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def fetch_list(limit):
+    authored_query = "is:pr is:open author:@me archived:false sort:updated-desc"
+    reviews_query = "is:pr is:open review-requested:@me archived:false sort:updated-desc"
+    data = graphql(
+        LIST_QUERY,
+        {"authored": authored_query, "reviews": reviews_query, "limit": limit},
+    )
+    viewer = data.get("viewer") if isinstance(data.get("viewer"), dict) else {}
+
+    def parse_search(container):
+        if not isinstance(container, dict):
+            return [], 0
+        raw_nodes = container.get("nodes")
+        nodes = raw_nodes if isinstance(raw_nodes, list) else []
+        items = []
+        seen = set()
+        for node in nodes:
+            pr = parse_pr(node)
+            if not pr:
+                continue
+            key = "%s#%d" % (pr["repo"], pr["number"])
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append(pr)
+        try:
+            total = int(container.get("issueCount"))
+        except (TypeError, ValueError):
+            total = len(items)
+        return items, max(total, len(items))
+
+    authored, total_authored = parse_search(data.get("authored"))
+    reviews, total_reviews = parse_search(data.get("reviews"))
+    return {
+        "ok": True,
+        "viewer": clip_identifier(viewer.get("login"), 100),
+        "generatedAt": iso_now(),
+        "authored": authored,
+        "reviewRequests": reviews,
+        "totalAuthored": total_authored,
+        "totalReviewRequests": total_reviews,
+    }
+
+
+def make_event(kind, pr):
+    return {
+        "kind": kind,
+        "repo": pr["repo"],
+        "number": pr["number"],
+        "title": pr["title"],
+        "private": bool(pr.get("isPrivate")),
+        "url": pr["url"],
+    }
+
+
+def compute_events(payload, path):
+    state_path = os.path.join(path, "state.json")
+    previous = read_json_file(state_path, 1024 * 1024)
+    prev_authored = {}
+    prev_review_keys = set()
+    initialized = False
+    if isinstance(previous, dict) and previous.get("initialized") is True:
+        initialized = True
+        raw_authored = previous.get("authored")
+        if isinstance(raw_authored, dict):
+            prev_authored = raw_authored
+        raw_review = previous.get("reviewKeys")
+        if isinstance(raw_review, list):
+            prev_review_keys = set(str(item) for item in raw_review if isinstance(item, str))
+
+    events = []
+    if initialized:
+        for pr in payload["reviewRequests"]:
+            key = "%s#%d" % (pr["repo"], pr["number"])
+            if key not in prev_review_keys:
+                events.append(make_event("review_request", pr))
+        for pr in payload["authored"]:
+            key = "%s#%d" % (pr["repo"], pr["number"])
+            old = prev_authored.get(key)
+            old_checks = old.get("checks") if isinstance(old, dict) else None
+            if pr["checks"]["state"] == "failure" and old_checks != "failure":
+                events.append(make_event("ci_failed", pr))
+            if ready_to_merge(pr) and not (isinstance(old, dict) and old.get("ready") is True):
+                events.append(make_event("ready", pr))
+
+    new_authored = {}
+    for pr in payload["authored"]:
+        key = "%s#%d" % (pr["repo"], pr["number"])
+        new_authored[key] = {
+            "checks": pr["checks"]["state"],
+            "ready": ready_to_merge(pr),
+        }
+    new_review_keys = [
+        "%s#%d" % (pr["repo"], pr["number"]) for pr in payload["reviewRequests"]
+    ]
+    write_json_file(
+        state_path,
+        {
+            "initialized": True,
+            "authored": new_authored,
+            "reviewKeys": sorted(set(new_review_keys)),
+        },
+    )
+
+    more = 0
+    if len(events) > MAX_EVENTS:
+        more = len(events) - MAX_EVENTS
+        events = events[:MAX_EVENTS]
+    return events, more
+
+
+def cmd_list(args):
+    limit = max(1, min(MAX_LIMIT, int(args.limit)))
+    cache_seconds = max(0, min(3600, int(args.cache_seconds)))
+    with locked() as path:
+        now = time.time()
+        cache_path = os.path.join(path, "list-cache.json")
+        cache = read_json_file(cache_path, 8 * 1024 * 1024)
+        if (
+            not args.force
+            and cache_seconds > 0
+            and isinstance(cache, dict)
+            and cache.get("ok") is True
+            and cache.get("limit") == limit
+        ):
+            try:
+                age = now - float(cache.get("ts") or 0)
+            except (TypeError, ValueError):
+                age = cache_seconds + 1
+            data = cache.get("data")
+            if 0 <= age <= cache_seconds and isinstance(data, dict):
+                cached = dict(data)
+                cached["events"] = []
+                cached["eventsMore"] = 0
+                cached["cacheHit"] = True
+                return cached
+
+        payload = fetch_list(limit)
+        events, more = compute_events(payload, path)
+        payload["events"] = events
+        payload["eventsMore"] = more
+        payload["cacheHit"] = False
+        write_json_file(
+            cache_path,
+            {"ok": True, "ts": time.time(), "limit": limit, "data": payload},
+        )
+        return payload
+
+
+def parse_check_items(rollup):
+    items = []
+    if not isinstance(rollup, dict):
+        return items
+    contexts = rollup.get("contexts")
+    nodes = contexts.get("nodes") if isinstance(contexts, dict) else None
+    if not isinstance(nodes, list):
+        return items
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        kind = node.get("__typename")
+        if kind == "CheckRun":
+            name = clean_text(node.get("name"), 200)
+            bucket = context_bucket(node)
+            url = valid_check_url(node.get("detailsUrl")) or ""
+            raw = clean_text(node.get("conclusion") or node.get("status"), 32)
+        elif kind == "StatusContext":
+            name = clean_text(node.get("context"), 200)
+            bucket = context_bucket(node)
+            url = valid_check_url(node.get("targetUrl")) or ""
+            raw = clean_text(node.get("state"), 32)
+        else:
+            continue
+        if not name:
+            continue
+        items.append({"name": name, "state": bucket, "raw": raw, "url": url})
+    order = {"failed": 0, "pending": 1, "passed": 2}
+    items.sort(key=lambda item: order.get(item["state"], 3))
+    return items[:MAX_CHECKS]
+
+
+def cmd_detail(args):
+    repo = valid_repo(args.repo)
+    number = valid_number(args.number)
+    if not repo or not number:
+        raise HelperError("bad_request", "invalid repository or number")
+    owner, name = repo.split("/", 1)
+    data = graphql(DETAIL_QUERY, {"owner": owner, "name": name, "number": number})
+    repo_obj = data.get("repository") if isinstance(data.get("repository"), dict) else {}
+    raw = repo_obj.get("pullRequest")
+    if not isinstance(raw, dict):
+        raise HelperError("not_found", "pull request not found")
+
+    repo_meta = raw.get("repository") if isinstance(raw.get("repository"), dict) else {}
+    full_repo = valid_repo(repo_meta.get("nameWithOwner")) or repo
+    pr_number = valid_number(raw.get("number")) or number
+
+    head_commit = {}
+    commits = raw.get("commits")
+    if isinstance(commits, dict):
+        nodes = commits.get("nodes")
+        if isinstance(nodes, list) and nodes and isinstance(nodes[0], dict):
+            candidate = nodes[0].get("commit")
+            if isinstance(candidate, dict):
+                head_commit = candidate
+    oid = str(raw.get("headRefOid") or head_commit.get("oid") or "").lower()
+    if not SHA_RE.match(oid):
+        oid = ""
+
+    rollup = head_commit.get("statusCheckRollup")
+    checks = parse_rollup(rollup)
+    checks["items"] = parse_check_items(rollup)
+
+    author_obj = raw.get("author") if isinstance(raw.get("author"), dict) else {}
+    labels = []
+    raw_labels = raw.get("labels")
+    if isinstance(raw_labels, dict) and isinstance(raw_labels.get("nodes"), list):
+        for label in raw_labels["nodes"]:
+            if isinstance(label, dict) and label.get("name"):
+                labels.append(clean_text(label.get("name"), 60))
+            if len(labels) >= 10:
+                break
+
+    requested = []
+    raw_requests = raw.get("reviewRequests")
+    if isinstance(raw_requests, dict) and isinstance(raw_requests.get("nodes"), list):
+        for request in raw_requests["nodes"]:
+            if not isinstance(request, dict):
+                continue
+            reviewer = request.get("requestedReviewer")
+            if not isinstance(reviewer, dict):
+                continue
+            kind = reviewer.get("__typename")
+            if kind == "User" and reviewer.get("login"):
+                requested.append(clip_identifier(reviewer.get("login"), 100))
+            elif kind == "Team" and reviewer.get("name"):
+                requested.append("team:" + clean_text(reviewer.get("name"), 100))
+            if len(requested) >= 20:
+                break
+
+    latest_reviews = {}
+    raw_reviews = raw.get("reviews")
+    if isinstance(raw_reviews, dict) and isinstance(raw_reviews.get("nodes"), list):
+        for review in raw_reviews["nodes"]:
+            if not isinstance(review, dict):
+                continue
+            login = ""
+            review_author = review.get("author")
+            if isinstance(review_author, dict):
+                login = clip_identifier(review_author.get("login"), 100)
+            state = clip_identifier(review.get("state"), 32).upper()
+            if not login or state in ("", "PENDING", "COMMENTED"):
+                continue
+            if state == "DISMISSED":
+                latest_reviews.pop(login, None)
+                continue
+            latest_reviews[login] = state
+    reviewers = [
+        {"login": login, "state": state}
+        for login, state in sorted(latest_reviews.items())
+    ]
+
+    comments = 0
+    raw_comments = raw.get("comments")
+    if isinstance(raw_comments, dict):
+        try:
+            comments = max(0, int(raw_comments.get("totalCount") or 0))
+        except (TypeError, ValueError):
+            comments = 0
+
+    methods = []
+    for key, label in (
+        ("squashMergeAllowed", "squash"),
+        ("mergeCommitAllowed", "merge"),
+        ("rebaseMergeAllowed", "rebase"),
+    ):
+        if repo_obj.get(key) is True:
+            methods.append(label)
+    if not methods:
+        methods = ["merge"]
+
+    def int_or_zero(value):
+        try:
+            return max(0, int(value or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    result = {
+        "repo": full_repo,
+        "number": pr_number,
+        "title": clean_text(raw.get("title"), MAX_TITLE) or full_repo,
+        "url": canonical_url(full_repo, pr_number),
+        "body": clean_body(raw.get("body"), MAX_BODY),
+        "isDraft": bool(raw.get("isDraft")),
+        "state": clip_identifier(raw.get("state"), 32),
+        "isPrivate": bool(repo_meta.get("isPrivate")),
+        "author": clip_identifier(author_obj.get("login"), 100),
+        "createdAt": clean_text(raw.get("createdAt"), 40),
+        "updatedAt": clean_text(raw.get("updatedAt"), 40),
+        "headRef": clean_text(raw.get("headRefName"), 200),
+        "baseRef": clean_text(raw.get("baseRefName"), 200),
+        "headSha": oid,
+        "additions": int_or_zero(raw.get("additions")),
+        "deletions": int_or_zero(raw.get("deletions")),
+        "changedFiles": int_or_zero(raw.get("changedFiles")),
+        "mergeable": clip_identifier(raw.get("mergeable"), 32),
+        "mergeStateStatus": clip_identifier(raw.get("mergeStateStatus"), 32),
+        "reviewDecision": clip_identifier(raw.get("reviewDecision"), 32),
+        "checks": checks,
+        "reviewers": reviewers,
+        "reviewRequests": requested,
+        "comments": comments,
+        "labels": labels,
+        "mergeMethods": methods,
+    }
+    return {"ok": True, "pr": result}
+
+
+def run_action(args, timeout=ACTION_TIMEOUT):
+    try:
+        proc = subprocess.run(
+            ["gh"] + list(args),
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+            env=gh_env(),
+        )
+    except FileNotFoundError:
+        raise HelperError("gh_missing", "gh was not found on PATH")
+    except subprocess.TimeoutExpired:
+        raise HelperError("timeout", "gh timed out")
+    combined = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()
+    if proc.returncode != 0:
+        code = classify_message(combined)
+        if code == "api_error":
+            code = "action_failed"
+        last = combined.splitlines()[-1] if combined else ""
+        raise HelperError(code, last)
+    return clean_text(proc.stdout, 240)
+
+
+def valid_method(value):
+    method = str(value or "").strip().lower()
+    return method if method in ("squash", "merge", "rebase") else ""
+
+
+def cmd_merge(args):
+    repo = valid_repo(args.repo)
+    number = valid_number(args.number)
+    method = valid_method(args.method)
+    sha = str(args.head_sha or "").strip().lower()
+    if not repo or not number or not method or not SHA_RE.match(sha):
+        raise HelperError("bad_request", "invalid merge request")
+    gh_args = [
+        "pr",
+        "merge",
+        str(number),
+        "--repo",
+        repo,
+        "--" + method,
+        "--match-head-commit",
+        sha,
+    ]
+    if args.delete_branch:
+        gh_args.append("--delete-branch")
+    message = run_action(gh_args)
+    return {"ok": True, "message": message}
+
+
+def cmd_close(args):
+    repo = valid_repo(args.repo)
+    number = valid_number(args.number)
+    if not repo or not number:
+        raise HelperError("bad_request", "invalid repository or number")
+    gh_args = ["pr", "close", str(number), "--repo", repo]
+    if args.delete_branch:
+        gh_args.append("--delete-branch")
+    message = run_action(gh_args)
+    return {"ok": True, "message": message}
+
+
+def cmd_approve(args):
+    repo = valid_repo(args.repo)
+    number = valid_number(args.number)
+    if not repo or not number:
+        raise HelperError("bad_request", "invalid repository or number")
+    message = run_action(["pr", "review", str(number), "--repo", repo, "--approve"])
+    return {"ok": True, "message": message}
+
+
+def cmd_open(args):
+    url = valid_url(args.url)
+    if not url:
+        raise HelperError("bad_request", "invalid URL")
+    mode = args.mode if args.mode in ("browser", "webapp") else "browser"
+    launcher = ["omarchy-launch-webapp", url] if mode == "webapp" else ["xdg-open", url]
+    try:
+        subprocess.Popen(
+            launcher,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except FileNotFoundError:
+        raise HelperError("action_failed", "%s was not found on PATH" % launcher[0])
+    except OSError as error:
+        raise HelperError("action_failed", str(error))
+    return {"ok": True}
+
+
+def cmd_copy(args):
+    url = valid_url(args.url)
+    if not url:
+        raise HelperError("bad_request", "invalid URL")
+    try:
+        proc = subprocess.run(
+            ["wl-copy"],
+            input=url,
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+    except FileNotFoundError:
+        raise HelperError("action_failed", "wl-copy was not found on PATH")
+    except subprocess.TimeoutExpired:
+        raise HelperError("timeout", "wl-copy timed out")
+    if proc.returncode != 0:
+        raise HelperError("action_failed", "wl-copy failed")
+    return {"ok": True}
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog="prs-helper", add_help=True)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    list_cmd = sub.add_parser("list")
+    list_cmd.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
+    list_cmd.add_argument("--cache-seconds", type=int, default=0)
+    list_cmd.add_argument("--force", action="store_true")
+    list_cmd.set_defaults(handler=cmd_list)
+
+    detail_cmd = sub.add_parser("detail")
+    detail_cmd.add_argument("--repo", required=True)
+    detail_cmd.add_argument("--number", required=True)
+    detail_cmd.set_defaults(handler=cmd_detail)
+
+    merge_cmd = sub.add_parser("merge")
+    merge_cmd.add_argument("--repo", required=True)
+    merge_cmd.add_argument("--number", required=True)
+    merge_cmd.add_argument("--method", required=True)
+    merge_cmd.add_argument("--head-sha", required=True)
+    merge_cmd.add_argument("--delete-branch", action="store_true")
+    merge_cmd.set_defaults(handler=cmd_merge)
+
+    close_cmd = sub.add_parser("close")
+    close_cmd.add_argument("--repo", required=True)
+    close_cmd.add_argument("--number", required=True)
+    close_cmd.add_argument("--delete-branch", action="store_true")
+    close_cmd.set_defaults(handler=cmd_close)
+
+    approve_cmd = sub.add_parser("approve")
+    approve_cmd.add_argument("--repo", required=True)
+    approve_cmd.add_argument("--number", required=True)
+    approve_cmd.set_defaults(handler=cmd_approve)
+
+    open_cmd = sub.add_parser("open")
+    open_cmd.add_argument("--url", required=True)
+    open_cmd.add_argument("--mode", default="browser")
+    open_cmd.set_defaults(handler=cmd_open)
+
+    copy_cmd = sub.add_parser("copy")
+    copy_cmd.add_argument("--url", required=True)
+    copy_cmd.set_defaults(handler=cmd_copy)
+    return parser
+
+
+def main(argv=None):
+    try:
+        args = build_parser().parse_args(argv)
+        result = args.handler(args)
+    except HelperError as error:
+        result = error.payload()
+    except SystemExit:
+        raise
+    except Exception as error:  # keep the panel's JSON contract even on a bug
+        result = {"ok": False, "error": "api_error", "message": clean_text(str(error), 200)}
+    sys.stdout.write(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

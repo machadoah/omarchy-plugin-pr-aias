@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Static checks for manifest, catalogs, QML plain-text sinks and helper safety."""
+
+import json
+import os
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class SourcesTest(unittest.TestCase):
+    def test_manifest_matches_defaults_and_schema(self):
+        manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["schemaVersion"], 1)
+        self.assertEqual(manifest["id"], "io.github.machadoah.prs")
+        self.assertIn("bar-widget", manifest["kinds"])
+        entry = manifest["entryPoints"]["barWidget"]
+        self.assertTrue((ROOT / entry).is_file())
+        bar = manifest["barWidget"]
+        defaults = bar["defaults"]
+        schema = bar["schema"]
+        keys = [item["key"] for item in schema]
+        self.assertEqual(sorted(keys), sorted(defaults.keys()))
+        self.assertEqual(len(keys), len(set(keys)))
+        for item in schema:
+            self.assertIn(item["type"], ("boolean", "integer", "string", "enum", "array"))
+            self.assertIn("defaultValue", item)
+            if item["type"] == "enum":
+                self.assertIn(item["defaultValue"], item["options"])
+                for option in item["options"]:
+                    self.assertIsInstance(option, str)
+            if item["type"] == "integer":
+                self.assertGreaterEqual(item["defaultValue"], item.get("min", item["defaultValue"]))
+                self.assertLessEqual(item["defaultValue"], item.get("max", item["defaultValue"]))
+                self.assertLessEqual(item["min"], item["max"])
+
+    def test_i18n_catalogs_have_matching_keys_and_plurals(self):
+        en = json.loads((ROOT / "i18n" / "en.json").read_text(encoding="utf-8"))
+        pt = json.loads((ROOT / "i18n" / "pt-BR.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(en.keys()), set(pt.keys()))
+        for catalog in (en, pt):
+            for key, value in catalog.items():
+                if isinstance(value, dict):
+                    self.assertIn("one", value, key)
+                    self.assertIn("other", value, key)
+                    for form in value.values():
+                        self.assertIsInstance(form, str)
+                        self.assertTrue(form)
+                else:
+                    self.assertIsInstance(value, str, key)
+                    self.assertTrue(value, key)
+
+    def test_all_plugin_text_sinks_are_plain_text(self):
+        for name in ("Panel.qml", "BarWidget.qml"):
+            source = (ROOT / name).read_text(encoding="utf-8")
+            text_blocks = len(re.findall(r"\bText\s*\{", source))
+            plain = source.count("textFormat: Text.PlainText")
+            self.assertEqual(text_blocks, plain, "%s has Text items without PlainText" % name)
+            self.assertNotIn("Text.AutoText", source)
+            self.assertNotIn("Text.StyledText", source)
+            self.assertNotIn("RichText", source)
+
+    def test_model_does_not_use_html_sinks(self):
+        source = (ROOT / "Model.js").read_text(encoding="utf-8")
+        self.assertNotIn("innerHTML", source)
+        self.assertNotIn("document.", source)
+        self.assertNotIn("eval(", source)
+
+    def test_helper_avoids_shells_tokens_and_unsafe_flags(self):
+        helper = (ROOT / "bin" / "prs-helper").read_text(encoding="utf-8")
+        self.assertNotIn("shell=True", helper)
+        self.assertNotIn("os.system", helper)
+        self.assertNotIn("auth token", helper)
+        self.assertNotIn("--admin", helper)
+        self.assertIn("--match-head-commit", helper)
+        self.assertTrue(os.access(ROOT / "bin" / "prs-helper", os.X_OK))
+
+    def test_panel_has_confirmation_and_head_pin_wiring(self):
+        panel = (ROOT / "Panel.qml").read_text(encoding="utf-8")
+        self.assertIn("startConfirm(\"merge\")", panel)
+        self.assertIn("--head-sha", panel)
+        self.assertIn("--match-head-commit", (ROOT / "bin" / "prs-helper").read_text(encoding="utf-8"))
+        self.assertIn("confirmMode", panel)
+        self.assertIn("Util.execArgv([\"notify-send\"", panel)
+        self.assertIn("notify.private.body", panel)
+        self.assertIn("persistFilter", panel)
+        self.assertIn("updateEntryInline", panel)
+        self.assertIn("syncFilterFromSettings", panel)
+        self.assertIn("filterOwner", (ROOT / "manifest.json").read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

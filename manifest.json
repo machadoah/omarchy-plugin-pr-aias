@@ -1,0 +1,146 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.machadoah.prs",
+  "name": "PRs",
+  "version": "0.1.0",
+  "author": "machadoah",
+  "license": "MIT",
+  "description": "Your GitHub pull requests in the Omarchy bar: authored PRs and review requests with CI, review and merge status, a detail view, notifications, and confirm-first merge, close and approve actions. Uses your existing gh CLI login.",
+  "keywords": [
+    "github",
+    "pull-requests",
+    "prs",
+    "reviews",
+    "ci",
+    "merge"
+  ],
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "PRs",
+    "description": "Open pull requests, review requests, checks and confirm-first actions",
+    "category": "Development",
+    "aliases": [
+      "prs",
+      "pr",
+      "pull requests",
+      "github",
+      "reviews",
+      "ci"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "refreshIntervalSec": 120,
+      "badge": "attention",
+      "countDrafts": false,
+      "showLabel": true,
+      "notify": true,
+      "notifyReviewRequests": true,
+      "notifyFailures": true,
+      "notifyReady": true,
+      "openLinks": "browser",
+      "maxItems": 50,
+      "filterOwner": ""
+    },
+    "schema": [
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Refresh interval (seconds)",
+        "description": "How often to ask GitHub about your pull requests.",
+        "min": 30,
+        "max": 3600,
+        "step": 30,
+        "defaultValue": 120
+      },
+      {
+        "key": "badge",
+        "type": "enum",
+        "label": "Bar badge counts",
+        "description": "What the number next to the icon counts. Attention counts review requests plus your PRs with failing checks or conflicts; failing counts only those; authored counts all your open PRs; none hides the number.",
+        "options": [
+          "attention",
+          "failing",
+          "authored",
+          "none"
+        ],
+        "defaultValue": "attention"
+      },
+      {
+        "key": "countDrafts",
+        "type": "boolean",
+        "label": "Count draft PRs",
+        "description": "Include drafts in the bar badge. Drafts are always listed dimmed in the panel.",
+        "defaultValue": false
+      },
+      {
+        "key": "showLabel",
+        "type": "boolean",
+        "label": "Show count in the bar",
+        "description": "Show the badge number beside the PR icon. Off leaves only the icon, still coloured when something needs attention.",
+        "defaultValue": true
+      },
+      {
+        "key": "notify",
+        "type": "boolean",
+        "label": "Desktop notifications",
+        "description": "Notify on new review requests, new CI failures on your PRs and PRs that become ready to merge. Only transitions are announced, never on startup.",
+        "defaultValue": true
+      },
+      {
+        "key": "notifyReviewRequests",
+        "type": "boolean",
+        "label": "Notify on review requests",
+        "description": "Notify when someone requests your review on a pull request.",
+        "defaultValue": true
+      },
+      {
+        "key": "notifyFailures",
+        "type": "boolean",
+        "label": "Notify on CI failures",
+        "description": "Notify when checks on one of your pull requests start failing.",
+        "defaultValue": true
+      },
+      {
+        "key": "notifyReady",
+        "type": "boolean",
+        "label": "Notify when ready to merge",
+        "description": "Notify when one of your pull requests becomes approved, clean and green.",
+        "defaultValue": true
+      },
+      {
+        "key": "openLinks",
+        "type": "enum",
+        "label": "Open links in",
+        "description": "Open pull requests in a browser tab or in a dedicated web app window (requires a Chromium-based default browser).",
+        "options": [
+          "browser",
+          "webapp"
+        ],
+        "defaultValue": "browser"
+      },
+      {
+        "key": "maxItems",
+        "type": "integer",
+        "label": "Maximum PRs per section",
+        "description": "How many authored PRs and review requests to fetch from GitHub (10 to 100).",
+        "min": 10,
+        "max": 100,
+        "step": 10,
+        "defaultValue": 50
+      },
+      {
+        "key": "filterOwner",
+        "type": "string",
+        "label": "Owner filter",
+        "description": "Repository owner selected with the panel filter. Empty means all owners; the panel updates this when you pick a filter.",
+        "defaultValue": ""
+      }
+    ]
+  }
+}

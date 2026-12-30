@@ -1,0 +1,1857 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+import "Model.js" as Model
+
+// PRs panel: bar data, keyboard-driven list, on-demand PR detail and
+// confirm-first merge / close / approve actions. All GitHub traffic goes
+// through bin/prs-helper using the user's existing gh CLI login.
+Panel {
+  id: root
+  moduleName: "io.github.machadoah.prs"
+  ipcTarget: "io.github.machadoah.prs"
+  manageIpc: false
+
+  property var anchorItem: null
+  property var hostWidget: null
+  readonly property var barIdentity: hostWidget || root
+
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+  readonly property string helperPath: decodeURIComponent(Qt.resolvedUrl("bin/prs-helper").toString().replace(/^file:\/\//, ""))
+  readonly property color contentForeground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property string contentFontFamily: bar ? bar.fontFamily : Style.font.family
+  readonly property color accentColor: Commons.Color.accent
+  readonly property color urgentColor: Commons.Color.urgent
+  readonly property color dimForeground: Util.alpha(contentForeground, 0.62)
+
+  // ---- Settings (shell.json / manifest schema) ---------------------------
+
+  function settingBool(name, fallback) {
+    var value = setting(name, fallback)
+    if (typeof value === "boolean") return value
+    var text = String(value).toLowerCase()
+    if (text === "true" || text === "1" || text === "on") return true
+    if (text === "false" || text === "0" || text === "off") return false
+    return fallback
+  }
+
+  function settingInt(name, fallback) {
+    var value = Number(setting(name, fallback))
+    return isFinite(value) ? Math.round(value) : fallback
+  }
+
+  readonly property int refreshSeconds: Math.max(30, Math.min(3600, settingInt("refreshIntervalSec", 120)))
+  readonly property int maxItems: Math.max(10, Math.min(100, settingInt("maxItems", 50)))
+  readonly property string badgeMode: String(setting("badge", "attention") || "attention")
+  readonly property bool countDrafts: settingBool("countDrafts", false)
+  readonly property bool showLabel: settingBool("showLabel", true)
+  readonly property bool notifyEnabled: settingBool("notify", true)
+  readonly property bool notifyReviewRequests: settingBool("notifyReviewRequests", true)
+  readonly property bool notifyFailures: settingBool("notifyFailures", true)
+  readonly property bool notifyReady: settingBool("notifyReady", true)
+  readonly property string openMode: String(setting("openLinks", "browser")) === "webapp" ? "webapp" : "browser"
+
+  // ---- State -------------------------------------------------------------
+
+  property var data: null
+  property string sortMode: "status"
+  property string filterKey: "all"
+  property bool filterOpen: false
+  property int filterCursor: 0
+  property string selectedId: ""
+  property bool detailOpen: false
+  property bool detailLoading: false
+  property string detailKey: ""
+  property string detailRequestKey: ""
+  property bool detailPending: false
+  property var detail: null
+  property string detailError: ""
+  property string errorCode: ""
+  property string errorDetail: ""
+  property bool loading: false
+  property bool refreshPending: false
+  property double lastSuccessMs: 0
+  property double lastAttemptMs: 0
+  property string toast: ""
+  property bool toastError: false
+  property string confirmMode: ""
+  property int methodIndex: 0
+  property bool deleteBranch: false
+  property bool actionRunning: false
+  property string actionKind: ""
+
+  readonly property var rawAuthored: data && data.authored ? data.authored : []
+  readonly property var rawReviews: data && data.reviewRequests ? data.reviewRequests : []
+  readonly property var filterOptions: Model.filterOptions(data)
+  readonly property string filterLabel: {
+    var options = root.filterOptions
+    for (var i = 0; i < options.length; i++) {
+      if (options[i].key === root.filterKey) {
+        return options[i].labelKey ? strings.t(options[i].labelKey) : options[i].label
+      }
+    }
+    return root.filterKey === "all" ? strings.t("filter.all") : root.filterKey
+  }
+  readonly property var filteredAuthored: Model.filterByOwner(rawAuthored, filterKey)
+  readonly property var filteredReviews: Model.filterByOwner(rawReviews, filterKey)
+  readonly property var authoredSorted: Model.sortPrs(filteredAuthored, sortMode)
+  readonly property var reviewsSorted: Model.sortPrs(filteredReviews, "date")
+  readonly property var rowsData: Model.buildRows(authoredSorted, reviewsSorted)
+  readonly property var summary: Model.summary(
+    { authored: filteredAuthored, reviewRequests: filteredReviews },
+    { badge: badgeMode, countDrafts: countDrafts }
+  )
+  readonly property var selectedPr: Model.findPr(rowsData, detailOpen ? detailKey : selectedId)
+
+  readonly property string barIcon: "󰓂"
+  readonly property string barCountText: {
+    if (!showLabel) return ""
+    if (!summary || summary.count <= 0) return ""
+    return String(Commons.I18n.formatNumber(summary.count))
+  }
+  readonly property bool barActive: errorCode === "" && summary.active
+  readonly property string barTooltip: {
+    if (errorCode !== "" && !data) return "PRs · " + strings.t("bar.error")
+    if (!data) return loading ? strings.t("bar.loading") : strings.t("app.tooltip")
+    var parts = []
+    var s = root.summary
+    if (s.failing > 0) parts.push(strings.t("bar.failing").arg(Commons.I18n.formatNumber(s.failing)))
+    if (s.reviewCount > 0) parts.push(strings.t("bar.review").arg(Commons.I18n.formatNumber(s.reviewCount)))
+    if (s.running > 0) parts.push(strings.t("bar.running").arg(Commons.I18n.formatNumber(s.running)))
+    if (parts.length === 0) parts.push(strings.t("bar.idle"))
+    if (root.filterKey !== "all") {
+      return "PRs · " + strings.t("filter.button").arg(root.filterLabel) + " · " + parts.join(" · ")
+    }
+    return "PRs · " + parts.join(" · ")
+  }
+
+  readonly property var failedChecks: detail && detail.checkItems
+    ? detail.checkItems.filter(function(item) { return item.state === "failed" })
+    : []
+  readonly property var pendingChecks: detail && detail.checkItems
+    ? detail.checkItems.filter(function(item) { return item.state === "pending" })
+    : []
+  readonly property var reviewGroups: Model.detailReviewGroups(detail)
+  readonly property string mergeReason: detail ? Model.mergeBlockReason(detail) : ""
+  readonly property var mergeMethods: detail && detail.mergeMethods && detail.mergeMethods.length > 0
+    ? detail.mergeMethods
+    : ["merge"]
+  readonly property bool isOwnPr: detail && data && data.viewer !== "" && detail.author === data.viewer
+  readonly property bool canApprove: detail && data && data.viewer !== "" && detail.author !== data.viewer
+
+  // ---- Open / close / IPC -------------------------------------------------
+
+  function open() {
+    openFromHotkey()
+  }
+
+  function openFromHotkey() {
+    root.controller.show()
+    if (!root.data && !root.loading) root.refresh(false)
+    else if (Date.now() - root.lastAttemptMs > 15000) root.refresh(false)
+  }
+
+  function close() {
+    root.cancelConfirm()
+    root.filterOpen = false
+    root.toast = ""
+    root.detailOpen = false
+    root.detailKey = ""
+    root.detailRequestKey = ""
+    root.detail = null
+    root.detailError = ""
+    root.detailLoading = false
+    root.controller.hide()
+  }
+
+  function toggle() {
+    if (root.opened) root.close()
+    else root.open()
+  }
+
+  function switchPanel(direction) {
+    if (root.bar && typeof root.bar.switchPanelFrom === "function")
+      return root.bar.switchPanelFrom(root.barIdentity, direction)
+    return false
+  }
+
+  onOpenedChanged: if (!root.opened) {
+    root.cancelConfirm()
+    root.filterOpen = false
+    root.toast = ""
+    if (root.detailOpen) root.closeDetail()
+  }
+
+  Component.onCompleted: root.syncFilterFromSettings()
+
+  onSettingsChanged: root.syncFilterFromSettings()
+
+  // ---- List fetch ---------------------------------------------------------
+
+  function refresh(force) {
+    if (root.loading) {
+      if (force) root.refreshPending = true
+      return
+    }
+    root.loading = true
+    root.lastAttemptMs = Date.now()
+    var forced = force === true
+    var cmd = ["python3", root.helperPath, "list", "--limit", String(root.maxItems), "--cache-seconds", forced ? "0" : "10"]
+    if (forced) cmd.push("--force")
+    listProc.command = cmd
+    listProc.running = true
+    if (forced && root.detailOpen && !root.detailLoading) root.fetchDetail()
+  }
+
+  function handleList(raw) {
+    root.loading = false
+    var result = Model.parseList(raw)
+    if (!result.ok) {
+      root.errorCode = result.error
+      root.errorDetail = result.message
+      if (root.refreshPending) {
+        root.refreshPending = false
+        Qt.callLater(function() { root.refresh(true) })
+      }
+      return
+    }
+    root.data = result.data
+    root.errorCode = ""
+    root.errorDetail = ""
+    root.lastSuccessMs = Date.now()
+    root.ensureFilterValid()
+    root.ensureSelection()
+    if (root.detailOpen && !root.detailLoading && !root.actionRunning) root.fetchDetail()
+    root.handleEvents(result.data.events, result.data.eventsMore)
+    if (root.refreshPending) {
+      root.refreshPending = false
+      Qt.callLater(function() { root.refresh(true) })
+    }
+  }
+
+  function ensureSelection() {
+    var rows = root.rowsData
+    var ids = Model.navIds(rows)
+    if (ids.length === 0) {
+      root.selectedId = ""
+      if (root.detailOpen) root.closeDetail()
+      return
+    }
+    if (root.detailOpen) {
+      if (ids.indexOf(root.detailKey) < 0) root.closeDetail()
+      return
+    }
+    if (ids.indexOf(root.selectedId) < 0) root.selectedId = ids[0]
+  }
+
+  onRowsDataChanged: root.ensureSelection()
+
+  // ---- Notifications ------------------------------------------------------
+
+  function handleEvents(events, more) {
+    if (!root.notifyEnabled) return
+    var allowed = Model.allowedEvents(events, {
+      notifyReviewRequests: root.notifyReviewRequests,
+      notifyFailures: root.notifyFailures,
+      notifyReady: root.notifyReady
+    })
+    if (root.filterKey !== "all") {
+      var scoped = []
+      for (var j = 0; j < allowed.length; j++) {
+        if (Model.ownerOf(allowed[j]) === root.filterKey) scoped.push(allowed[j])
+      }
+      allowed = scoped
+    }
+    var extra = root.filterKey === "all" ? (Number(more) || 0) : 0
+    if (allowed.length === 0 && extra === 0) return
+    if (allowed.length > 3 || extra > 0) {
+      var total = allowed.length + extra
+      root.sendNotification(strings.t("notify.summary.title"), strings.t("notify.summary.body").arg(Commons.I18n.formatNumber(total)))
+      return
+    }
+    for (var i = 0; i < allowed.length; i++) root.sendEventNotification(allowed[i])
+  }
+
+  function sendEventNotification(ev) {
+    var key = "notify." + ev.kind
+    var title = strings.t(key + ".title")
+    var body = ""
+    if (ev.private) {
+      body = strings.t("notify.private.body")
+    } else {
+      var safeTitle = ev.title !== ""
+        && ev.title.indexOf("<") < 0
+        && ev.title.indexOf(">") < 0
+        && ev.title.indexOf("&") < 0
+        && ev.title.indexOf("\\") < 0
+        && ev.title.indexOf("://") < 0
+      if (safeTitle) {
+        body = strings.t(key + ".body").arg(ev.repo).arg(Commons.I18n.formatNumber(ev.number)).arg(ev.title)
+      } else {
+        body = strings.t("notify.plain.body").arg(ev.repo).arg(Commons.I18n.formatNumber(ev.number))
+      }
+    }
+    root.sendNotification(title, body)
+  }
+
+  function sendNotification(title, body) {
+    Util.execArgv(["notify-send", "-a", "PRs", title, body])
+  }
+
+  // ---- Formatting helpers -------------------------------------------------
+
+  function ageText(iso) {
+    var parts = Model.ageParts(iso, Date.now())
+    if (parts.unit === "now") return strings.t("pr.age.now")
+    return strings.t("pr.age." + parts.unit).arg(Commons.I18n.formatNumber(parts.n))
+  }
+
+  function statusText(pr) {
+    if (!pr) return ""
+    if (pr.status === "failing") {
+      var count = pr.checks && pr.checks.failed > 0 ? " " + Commons.I18n.formatNumber(pr.checks.failed) : ""
+      return strings.t("pr.status.failing") + count
+    }
+    if (pr.status === "running") {
+      return strings.t("pr.status.running")
+        .arg(Commons.I18n.formatNumber(pr.checks.passed))
+        .arg(Commons.I18n.formatNumber(pr.checks.total))
+    }
+    if (pr.status === "passing") return strings.t("pr.status.passing")
+    return strings.t("pr.status.none")
+  }
+
+  function statusColor(status) {
+    if (status === "failing") return root.urgentColor
+    if (status === "running") return root.contentForeground
+    if (status === "passing") return root.accentColor
+    return Util.alpha(root.contentForeground, 0.35)
+  }
+
+  function statusTextColor(status) {
+    if (status === "failing") return root.urgentColor
+    if (status === "running") return root.contentForeground
+    return root.dimForeground
+  }
+
+  function prMeta(pr) {
+    if (!pr) return ""
+    var parts = [pr.repo + "#" + Commons.I18n.formatNumber(pr.number)]
+    if (pr.isDraft) parts.push(strings.t("pr.draft"))
+    var rk = Model.reviewKey(pr.reviewDecision)
+    if (rk !== "") parts.push(strings.t("pr.review." + rk))
+    parts.push(strings.t("pr.updated").arg(root.ageText(pr.updatedAt)))
+    return parts.join(" · ")
+  }
+
+  function mergeStateText(status) {
+    var known = ["BEHIND", "BLOCKED", "CLEAN", "DIRTY", "DRAFT", "HAS_HOOKS", "UNKNOWN", "UNSTABLE"]
+    var value = String(status || "")
+    var key = known.indexOf(value) >= 0 ? value : "UNKNOWN"
+    return strings.t("merge_state." + key)
+  }
+
+  function mergeMethod() {
+    var methods = root.mergeMethods
+    var index = Math.max(0, Math.min(root.methodIndex, methods.length - 1))
+    return methods[index]
+  }
+
+  function cycleMethod(delta) {
+    var count = root.mergeMethods.length
+    if (count <= 0) return
+    root.methodIndex = (root.methodIndex + delta + count) % count
+  }
+
+  function checksSummaryLine(checks) {
+    if (!checks) return ""
+    var parts = []
+    if (checks.failed > 0) parts.push(strings.t("checks.state.failed") + " " + Commons.I18n.formatNumber(checks.failed))
+    if (checks.pending > 0) parts.push(strings.t("checks.state.pending") + " " + Commons.I18n.formatNumber(checks.pending))
+    if (checks.passed > 0) parts.push(strings.t("checks.state.passed") + " " + Commons.I18n.formatNumber(checks.passed))
+    return parts.join(" · ")
+  }
+
+  function truncatedText() {
+    if (!root.data) return ""
+    var parts = []
+    if (root.data.totalAuthored > root.rawAuthored.length) {
+      parts.push(strings.t("header.truncated")
+        .arg(Commons.I18n.formatNumber(root.rawAuthored.length))
+        .arg(Commons.I18n.formatNumber(root.data.totalAuthored)))
+    }
+    if (root.data.totalReviewRequests > root.rawReviews.length) {
+      parts.push(strings.t("header.truncated")
+        .arg(Commons.I18n.formatNumber(root.rawReviews.length))
+        .arg(Commons.I18n.formatNumber(root.data.totalReviewRequests)))
+    }
+    return parts.join(" · ")
+  }
+
+  function updatedLine() {
+    if (root.lastSuccessMs <= 0) return ""
+    return strings.t("header.updated").arg(root.ageText(new Date(root.lastSuccessMs).toISOString()))
+  }
+
+  function actionRunningText() {
+    if (root.actionKind === "merge") return strings.t("action.merging")
+    if (root.actionKind === "close") return strings.t("action.closing")
+    if (root.actionKind === "approve") return strings.t("action.approving")
+    return ""
+  }
+
+  function confirmText() {
+    if (!root.detail) return ""
+    var d = root.detail
+    if (root.confirmMode === "merge") {
+      return strings.t("confirm.merge")
+        .arg(d.repo)
+        .arg(Commons.I18n.formatNumber(d.number))
+        .arg(strings.t("merge." + root.mergeMethod()))
+    }
+    if (root.confirmMode === "close") {
+      return strings.t("confirm.close").arg(d.repo).arg(Commons.I18n.formatNumber(d.number))
+    }
+    if (root.confirmMode === "approve") {
+      return strings.t("confirm.approve").arg(d.repo).arg(Commons.I18n.formatNumber(d.number))
+    }
+    return ""
+  }
+
+  function confirmHint() {
+    if (root.confirmMode === "") return ""
+    return strings.t("confirm.hint." + root.confirmMode)
+  }
+
+  // ---- Navigation and actions --------------------------------------------
+
+  function revealRow(id) {
+    var content = panel.loadedContent
+    if (content && content.revealRow) content.revealRow(id)
+  }
+
+  function scrollToTop() {
+    var content = panel.loadedContent
+    if (content && content.scrollToTop) content.scrollToTop()
+  }
+
+  function moveSelection(dy) {
+    if (root.detailOpen || dy === 0) return
+    var next = Model.nextId(root.rowsData, root.selectedId, dy)
+    if (next !== "" && next !== root.selectedId) {
+      root.selectedId = next
+      Qt.callLater(function() { root.revealRow(next) })
+    }
+  }
+
+  function toggleSort() {
+    root.sortMode = root.sortMode === "status" ? "date" : "status"
+  }
+
+  function filterOptionIndex(key) {
+    var options = root.filterOptions
+    for (var i = 0; i < options.length; i++) {
+      if (options[i].key === key) return i
+    }
+    return 0
+  }
+
+  function toggleFilter() {
+    if (root.filterOpen) {
+      root.filterOpen = false
+      return
+    }
+    root.filterCursor = root.filterOptionIndex(root.filterKey)
+    root.filterOpen = true
+  }
+
+  function moveFilter(dy) {
+    if (!root.filterOpen || dy === 0) return
+    var options = root.filterOptions
+    if (options.length === 0) return
+    root.filterCursor = Math.max(0, Math.min(options.length - 1, root.filterCursor + dy))
+  }
+
+  function applyFilter(index) {
+    var options = root.filterOptions
+    if (index < 0 || index >= options.length) return
+    root.filterKey = options[index].key
+    root.filterOpen = false
+    root.filterCursor = index
+    root.toast = ""
+    root.persistFilter()
+  }
+
+  function syncFilterFromSettings() {
+    var saved = String(setting("filterOwner", "") || "")
+    var next = saved !== "" ? saved : "all"
+    if (next !== root.filterKey) {
+      root.filterKey = next
+      root.filterCursor = 0
+    }
+  }
+
+  function persistFilter() {
+    var owner = root.filterKey === "all" ? "" : root.filterKey
+    if (String(setting("filterOwner", "") || "") === owner) return
+    var entry = {}
+    for (var key in root.settings) {
+      if (key !== "id") entry[key] = root.settings[key]
+    }
+    entry.id = root.moduleName
+    entry.filterOwner = owner
+    root.settings = entry
+    if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function")
+      root.bar.shell.updateEntryInline(root.moduleName, entry)
+  }
+
+  function ensureFilterValid() {
+    if (root.filterKey === "all") return
+    var options = Model.filterOptions(root.data)
+    for (var i = 0; i < options.length; i++) {
+      if (options[i].key === root.filterKey) return
+    }
+    root.filterKey = "all"
+    root.filterCursor = 0
+    root.persistFilter()
+  }
+
+  onFilterOptionsChanged: {
+    if (!root.filterOpen) return
+    var count = root.filterOptions.length
+    if (count <= 0) {
+      root.filterOpen = false
+      return
+    }
+    if (root.filterCursor >= count) root.filterCursor = count - 1
+  }
+
+  function selectRow(pr) {
+    if (!pr) return
+    root.filterOpen = false
+    root.openDetailFor(pr)
+  }
+
+  function openDetailFor(pr) {
+    if (!pr) return
+    root.selectedId = pr.id
+    root.detailOpen = true
+    root.detailKey = pr.id
+    root.detailError = ""
+    root.cancelConfirm()
+    root.toast = ""
+    root.methodIndex = 0
+    if (!root.detail || root.detail.repo + "#" + root.detail.number !== pr.id) root.detail = null
+    root.fetchDetail()
+    Qt.callLater(function() { root.scrollToTop() })
+  }
+
+  function closeDetail() {
+    root.detailOpen = false
+    root.detailKey = ""
+    root.detailRequestKey = ""
+    root.detailError = ""
+    root.detailLoading = false
+    root.detailPending = false
+    root.detail = null
+    root.cancelConfirm()
+    Qt.callLater(function() { root.revealRow(root.selectedId) })
+  }
+
+  function fetchDetail() {
+    var parts = String(root.detailKey || "").split("#")
+    if (parts.length !== 2) return
+    if (detailProc.running) {
+      root.detailPending = true
+      return
+    }
+    root.detailLoading = true
+    root.detailError = ""
+    root.detailRequestKey = root.detailKey
+    detailProc.command = ["python3", root.helperPath, "detail", "--repo", parts[0], "--number", parts[1]]
+    detailProc.running = true
+  }
+
+  function handleDetail(raw) {
+    root.detailLoading = false
+    var key = root.detailRequestKey
+    var result = Model.parseDetail(raw)
+    if (root.detailOpen && key === root.detailKey) {
+      if (result.ok) {
+        root.detail = result.pr
+        root.detailError = ""
+        root.methodIndex = 0
+        root.deleteBranch = false
+      } else {
+        root.detailError = result.error
+        if (!root.detail || root.detail.repo + "#" + root.detail.number !== key) root.detail = null
+      }
+    }
+    if (root.detailPending) {
+      root.detailPending = false
+      if (root.detailOpen) Qt.callLater(function() { root.fetchDetail() })
+    }
+  }
+
+  function startConfirm(mode) {
+    if (!root.detail || root.actionRunning) return
+    if (mode === "approve" && !root.canApprove) return
+    if (mode === "merge" && root.mergeReason !== "") {
+      root.showToast(strings.t("merge_blocked." + root.mergeReason), true)
+      return
+    }
+    root.confirmMode = mode
+    root.deleteBranch = false
+  }
+
+  function cancelConfirm() {
+    root.confirmMode = ""
+    root.deleteBranch = false
+  }
+
+  function executeConfirm() {
+    if (!root.detail || root.actionRunning || root.confirmMode === "") return
+    var d = root.detail
+    if (root.confirmMode === "merge") {
+      if (root.mergeReason !== "") {
+        root.showToast(strings.t("merge_blocked." + root.mergeReason), true)
+        root.cancelConfirm()
+        return
+      }
+      var args = ["merge", "--repo", d.repo, "--number", String(d.number), "--method", root.mergeMethod(), "--head-sha", d.headSha]
+      root.runAction("merge", args)
+    } else if (root.confirmMode === "close") {
+      var closeArgs = ["close", "--repo", d.repo, "--number", String(d.number)]
+      if (root.deleteBranch) closeArgs.push("--delete-branch")
+      root.runAction("close", closeArgs)
+    } else if (root.confirmMode === "approve") {
+      root.runAction("approve", ["approve", "--repo", d.repo, "--number", String(d.number)])
+    }
+  }
+
+  function actionPr() {
+    if (root.detailOpen && root.detail) return root.detail
+    return root.selectedPr
+  }
+
+  function actionOpen() {
+    var pr = root.actionPr()
+    if (pr) root.runAction("open", ["open", "--url", pr.url, "--mode", root.openMode])
+  }
+
+  function actionCopy() {
+    var pr = root.actionPr()
+    if (pr) root.runAction("copy", ["copy", "--url", pr.url])
+  }
+
+  function runAction(kind, args) {
+    if (root.actionRunning) return
+    if (kind !== "open" && kind !== "copy") root.confirmMode = ""
+    root.actionRunning = true
+    root.actionKind = kind
+    actionProc.command = ["python3", root.helperPath].concat(args)
+    actionProc.running = true
+  }
+
+  function handleAction(raw) {
+    root.actionRunning = false
+    var kind = root.actionKind
+    var result = Model.parseAction(raw)
+    if (!result.ok) {
+      var message = strings.t("error." + result.error)
+      if (result.message) message += " — " + result.message
+      root.showToast(message, true)
+      return
+    }
+    if (kind === "open") return
+    if (kind === "copy") {
+      root.showToast(strings.t("pr.copied"), false)
+      return
+    }
+    var target = root.detail
+    if (target) {
+      var label = ""
+      if (kind === "merge") label = strings.t("toast.merged").arg(target.repo).arg(Commons.I18n.formatNumber(target.number))
+      else if (kind === "close") label = strings.t("toast.closed").arg(target.repo).arg(Commons.I18n.formatNumber(target.number))
+      else if (kind === "approve") label = strings.t("toast.approved").arg(target.repo).arg(Commons.I18n.formatNumber(target.number))
+      if (label !== "") root.showToast(label, false)
+    }
+    root.cancelConfirm()
+    if (kind === "approve") {
+      root.detailLoading = false
+      root.fetchDetail()
+      root.refresh(true)
+    } else {
+      root.closeDetail()
+      root.refresh(true)
+    }
+  }
+
+  function showToast(message, isError) {
+    root.toast = String(message || "")
+    root.toastError = isError === true
+    toastTimer.restart()
+  }
+
+  // ---- Timers and processes ----------------------------------------------
+
+  Timer {
+    id: refreshTimer
+    interval: root.refreshSeconds * 1000
+    running: true
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.refresh(false)
+  }
+
+  onRefreshSecondsChanged: refreshTimer.restart()
+
+  Timer {
+    id: toastTimer
+    interval: 4500
+    repeat: false
+    onTriggered: root.toast = ""
+  }
+
+  Process {
+    id: listProc
+    running: false
+    stdout: StdioCollector { id: listOut }
+    onExited: function(exitCode) {
+      root.handleList(exitCode === 0 ? listOut.text : "")
+    }
+  }
+
+  Process {
+    id: detailProc
+    running: false
+    stdout: StdioCollector { id: detailOut }
+    onExited: function(exitCode) {
+      root.handleDetail(exitCode === 0 ? detailOut.text : "")
+    }
+  }
+
+  Process {
+    id: actionProc
+    running: false
+    stdout: StdioCollector { id: actionOut }
+    onExited: function(exitCode) {
+      root.handleAction(exitCode === 0 ? actionOut.text : "")
+    }
+  }
+
+  ShellIpc {
+    target: root.ipcTarget
+
+    function open(): void { root.openFromHotkey() }
+    function close(): void { root.close() }
+    function show(): void { root.openFromHotkey() }
+    function hide(): void { root.close() }
+    function toggle(): void { root.toggle() }
+    function refresh(): void { root.refresh(true) }
+  }
+
+  KeyboardPanel {
+    id: panel
+    anchorItem: root.anchorItem
+    owner: root.barIdentity
+    bar: root.bar
+    open: root.opened
+    centerOnBar: false
+    focusTarget: panel.loadedContent
+    contentWidth: panel.fittedContentWidth(Style.space(640))
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(660))
+
+    content: PanelKeyCatcher {
+      id: keyCatcher
+      implicitHeight: mainColumn.implicitHeight
+      anchors.fill: parent
+
+      function scrollToTop() {
+        flick.contentY = 0
+      }
+
+      function revealRow(id) {
+        var index = Model.rowIndex(root.rowsData, id)
+        if (index < 0) return
+        var item = rowsRepeater.itemAt(index)
+        if (!item) return
+        var top = item.y
+        var bottom = item.y + item.height
+        if (top < flick.contentY) flick.contentY = top
+        else if (bottom > flick.contentY + flick.height) flick.contentY = bottom - flick.height
+      }
+
+      onMoveRequested: function(dx, dy) {
+        if (root.filterOpen) {
+          if (dy !== 0) root.moveFilter(dy)
+          return
+        }
+        if (root.detailOpen) {
+          if (root.confirmMode === "merge" && dx !== 0) root.cycleMethod(dx)
+          else if (dx < 0 && root.confirmMode === "") root.closeDetail()
+          return
+        }
+        if (dy !== 0) root.moveSelection(dy)
+      }
+      onActivateRequested: function(modifiers) {
+        if (root.filterOpen) {
+          root.applyFilter(root.filterCursor)
+          return
+        }
+        if (root.detailOpen) {
+          if (root.confirmMode !== "") root.executeConfirm()
+          return
+        }
+        root.openDetailFor(root.selectedPr)
+      }
+      onDeleteRequested: function() {
+        if (root.filterOpen) return
+        if (!root.detailOpen) return
+        if (root.confirmMode === "close") root.executeConfirm()
+        else root.startConfirm("close")
+      }
+      onTextKey: function(t, modifiers) {
+        if (root.filterOpen) return
+        if (root.detailOpen) {
+          if (root.confirmMode !== "") {
+            if (t === "d" || t === "D") {
+              if (root.confirmMode === "close") root.deleteBranch = !root.deleteBranch
+            } else if ((t === "m" || t === "M") && root.confirmMode === "merge") {
+              root.executeConfirm()
+            } else if ((t === "a" || t === "A") && root.confirmMode === "approve") {
+              root.executeConfirm()
+            }
+            return
+          }
+          if (t === "o" || t === "O") root.actionOpen()
+          else if (t === "c" || t === "C") root.actionCopy()
+          else if (t === "a" || t === "A") root.startConfirm("approve")
+          else if (t === "m" || t === "M") root.startConfirm("merge")
+          else if (t === "f" || t === "F") root.toggleFilter()
+          else if (t === "r" || t === "R") root.refresh(true)
+        } else {
+          if (t === "o" || t === "O") root.actionOpen()
+          else if (t === "c" || t === "C") root.actionCopy()
+          else if (t === "f" || t === "F") root.toggleFilter()
+          else if (t === "s" || t === "S") root.toggleSort()
+          else if (t === "r" || t === "R") root.refresh(true)
+        }
+      }
+      onCloseRequested: function() {
+        if (root.filterOpen) { root.filterOpen = false; return }
+        if (root.confirmMode !== "") { root.cancelConfirm(); return }
+        if (root.detailOpen) { root.closeDetail(); return }
+        root.close()
+      }
+      onTabRequested: function(direction) { root.switchPanel(direction) }
+
+      Flickable {
+        id: flick
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: mainColumn.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height
+
+        Column {
+          id: mainColumn
+          width: flick.width
+          spacing: Style.space(12)
+
+          // ---- Header -----------------------------------------------------
+          Item {
+            width: parent.width
+            height: headerRow.implicitHeight
+
+            Row {
+              id: headerRow
+              anchors.left: parent.left
+              anchors.right: headerActions.left
+              anchors.rightMargin: Style.space(10)
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(10)
+
+              Text {
+                textFormat: Text.PlainText
+                text: root.barIcon
+                color: root.contentForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.display
+                anchors.verticalCenter: parent.verticalCenter
+              }
+
+              Column {
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Style.space(1)
+
+                Row {
+                  spacing: Style.space(6)
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: strings.t("header.title")
+                    color: root.contentForeground
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.title
+                    font.bold: true
+                    anchors.baseline: viewerText.baseline
+                  }
+                  Text {
+                    id: viewerText
+                    visible: root.data && root.data.viewer !== ""
+                    textFormat: Text.PlainText
+                    text: visible ? "@" + root.data.viewer : ""
+                    color: root.dimForeground
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.bodySmall
+                  }
+                }
+                Text {
+                  visible: text !== ""
+                  textFormat: Text.PlainText
+                  text: root.updatedLine()
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.caption
+                }
+              }
+            }
+
+            Row {
+              id: headerActions
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(6)
+
+              Button {
+                text: strings.t("filter.button").arg(root.filterLabel)
+                selected: root.filterOpen
+                fontSize: Style.font.bodySmall
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                onClicked: root.toggleFilter()
+              }
+              Button {
+                text: strings.t("sort." + root.sortMode)
+                fontSize: Style.font.bodySmall
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                onClicked: root.toggleSort()
+              }
+              Button {
+                iconText: "󰑓"
+                iconSpinning: root.loading
+                tooltipText: strings.t("header.refresh")
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                onClicked: root.refresh(true)
+              }
+            }
+          }
+
+          // ---- Owner filter menu -------------------------------------------
+          Item {
+            visible: root.filterOpen
+            width: parent.width
+            height: visible ? filterCard.height : 0
+
+            Rectangle {
+              id: filterCard
+              width: Math.min(parent.width, Style.space(340))
+              anchors.right: parent.right
+              height: filterColumn.implicitHeight + Style.space(16)
+              radius: Style.cornerRadius
+              color: Util.alpha(root.contentForeground, 0.05)
+              border.width: 1
+              border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+              Column {
+                id: filterColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: Style.space(8)
+                anchors.rightMargin: Style.space(8)
+                anchors.topMargin: Style.space(8)
+                spacing: Style.space(2)
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  elide: Text.ElideRight
+                  text: strings.t("filter.keys")
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.caption
+                }
+
+                Repeater {
+                  model: root.filterOptions
+                  Rectangle {
+                    required property var modelData
+                    required property int index
+                    width: filterColumn.width
+                    height: Style.space(32)
+                    radius: Style.cornerRadius
+                    color: index === root.filterCursor
+                      ? Style.selectedFillFor(root.contentForeground, root.accentColor)
+                      : (filterMouse.containsMouse ? Style.hoverFillFor(root.contentForeground, root.accentColor) : "transparent")
+
+                    MouseArea {
+                      id: filterMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onEntered: root.filterCursor = index
+                      onClicked: root.applyFilter(index)
+                    }
+
+                    Text {
+                      textFormat: Text.PlainText
+                      anchors.left: parent.left
+                      anchors.right: parent.right
+                      anchors.leftMargin: Style.space(8)
+                      anchors.rightMargin: Style.space(28)
+                      anchors.verticalCenter: parent.verticalCenter
+                      elide: Text.ElideRight
+                      text: modelData.labelKey ? strings.t(modelData.labelKey) : modelData.label
+                      color: root.contentForeground
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.bodySmall
+                      font.bold: modelData.key === root.filterKey
+                    }
+
+                    Text {
+                      visible: modelData.key === root.filterKey
+                      textFormat: Text.PlainText
+                      anchors.right: parent.right
+                      anchors.rightMargin: Style.space(8)
+                      anchors.verticalCenter: parent.verticalCenter
+                      text: "󰄬"
+                      color: root.accentColor
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.bodySmall
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // ---- Toast ------------------------------------------------------
+          Rectangle {
+            visible: root.toast !== ""
+            width: parent.width
+            height: toastText.implicitHeight + Style.space(12)
+            radius: Style.cornerRadius
+            color: Util.alpha(root.toastError ? root.urgentColor : root.accentColor, 0.14)
+
+            Text {
+              id: toastText
+              textFormat: Text.PlainText
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.leftMargin: Style.space(10)
+              anchors.rightMargin: Style.space(10)
+              anchors.verticalCenter: parent.verticalCenter
+              text: root.toast
+              wrapMode: Text.WordWrap
+              color: root.toastError ? root.urgentColor : root.contentForeground
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+          }
+
+          // ---- Error state -------------------------------------------------
+          Rectangle {
+            visible: root.errorCode !== ""
+            width: parent.width
+            height: errorColumn.implicitHeight + Style.space(16)
+            radius: Style.cornerRadius
+            color: Util.alpha(root.urgentColor, 0.12)
+
+            Column {
+              id: errorColumn
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.leftMargin: Style.space(10)
+              anchors.rightMargin: Style.space(10)
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(2)
+
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.errorCode !== "" ? strings.t("error." + root.errorCode) : ""
+                color: root.contentForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                visible: root.data !== null && root.lastSuccessMs > 0
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.lastSuccessMs > 0 ? strings.t("header.updated").arg(root.ageText(new Date(root.lastSuccessMs).toISOString())) : ""
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+              }
+            }
+          }
+
+          // ---- List view ---------------------------------------------------
+          Column {
+            id: listColumn
+            visible: !root.detailOpen
+            width: parent.width
+            spacing: Style.space(4)
+
+            Repeater {
+              id: rowsRepeater
+              model: root.rowsData
+
+              Item {
+                id: rowRoot
+                required property var modelData
+                required property int index
+                width: listColumn.width
+                height: modelData.type === "section" ? Style.space(30) : prCard.implicitHeight
+
+                Item {
+                  visible: modelData.type === "section"
+                  width: parent.width
+                  height: parent.height
+
+                  Row {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Style.space(6)
+
+                    Text {
+                      textFormat: Text.PlainText
+                      text: modelData.type === "section" ? strings.t(modelData.titleKey).toUpperCase() : ""
+                      color: modelData.key === "review" ? Style.selectedStateColor(root.contentForeground, root.accentColor) : root.dimForeground
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                      font.letterSpacing: 1
+                    }
+                  }
+
+                  Rectangle {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: sectionCount.implicitWidth + Style.space(12)
+                    height: sectionCount.implicitHeight + Style.space(4)
+                    radius: height / 2
+                    color: Util.alpha(root.contentForeground, 0.10)
+
+                    Text {
+                      id: sectionCount
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: modelData.type === "section" ? Commons.I18n.formatNumber(modelData.count) : ""
+                      color: root.dimForeground
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.caption
+                    }
+                  }
+                }
+
+                Rectangle {
+                  id: prCard
+                  visible: modelData.type === "pr"
+                  width: parent.width
+                  implicitHeight: prContent.implicitHeight + Style.space(16)
+                  height: implicitHeight
+                  radius: Style.cornerRadius
+                  color: root.selectedId === modelData.key
+                    ? Style.selectedFillFor(root.contentForeground, root.accentColor)
+                    : (rowMouse.containsMouse ? Style.hoverFillFor(root.contentForeground, root.accentColor) : "transparent")
+                  opacity: modelData.pr && modelData.pr.isDraft ? 0.62 : 1
+
+                  MouseArea {
+                    id: rowMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.selectRow(modelData.pr)
+                  }
+
+                  Item {
+                    id: prContent
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: Style.space(10)
+                    anchors.rightMargin: Style.space(10)
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitHeight: innerRow.implicitHeight
+
+                    Rectangle {
+                      id: statusDot
+                      width: Style.space(8)
+                      height: width
+                      radius: width / 2
+                      anchors.left: parent.left
+                      anchors.verticalCenter: parent.verticalCenter
+                      color: root.statusColor(modelData.pr ? modelData.pr.status : "none")
+                    }
+
+                    Column {
+                      id: innerRow
+                      anchors.left: statusDot.right
+                      anchors.leftMargin: Style.space(10)
+                      anchors.right: rightColumn.left
+                      anchors.rightMargin: Style.space(10)
+                      anchors.verticalCenter: parent.verticalCenter
+                      spacing: Style.space(2)
+
+                      Text {
+                        textFormat: Text.PlainText
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: modelData.pr ? modelData.pr.title : ""
+                        color: root.contentForeground
+                        font.family: root.contentFontFamily
+                        font.pixelSize: Style.font.body
+                        font.bold: modelData.section === "review"
+                      }
+                      Text {
+                        textFormat: Text.PlainText
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: modelData.pr ? root.prMeta(modelData.pr) : ""
+                        color: root.dimForeground
+                        font.family: root.contentFontFamily
+                        font.pixelSize: Style.font.bodySmall
+                      }
+                    }
+
+                    Column {
+                      id: rightColumn
+                      width: Math.max(statusValue.implicitWidth, ageValue.implicitWidth)
+                      anchors.right: parent.right
+                      anchors.verticalCenter: parent.verticalCenter
+                      spacing: Style.space(2)
+
+                      Text {
+                        id: statusValue
+                        textFormat: Text.PlainText
+                        width: parent.width
+                        horizontalAlignment: Text.AlignRight
+                        elide: Text.ElideRight
+                        text: modelData.pr ? root.statusText(modelData.pr) : ""
+                        color: root.statusTextColor(modelData.pr ? modelData.pr.status : "none")
+                        font.family: root.contentFontFamily
+                        font.pixelSize: Style.font.bodySmall
+                      }
+                      Text {
+                        id: ageValue
+                        textFormat: Text.PlainText
+                        width: parent.width
+                        horizontalAlignment: Text.AlignRight
+                        text: modelData.pr ? root.ageText(modelData.pr.updatedAt) : ""
+                        color: root.dimForeground
+                        font.family: root.contentFontFamily
+                        font.pixelSize: Style.font.caption
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            Item {
+              visible: !root.detailOpen && root.rowsData.length === 0 && !(root.errorCode !== "" && !root.data)
+              width: parent.width
+              height: emptyColumn.implicitHeight + Style.space(40)
+
+              Column {
+                id: emptyColumn
+                anchors.centerIn: parent
+                spacing: Style.space(6)
+
+                Text {
+                  textFormat: Text.PlainText
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  text: root.loading && !root.data
+                    ? strings.t("bar.loading")
+                    : (root.filterKey !== "all" && root.data !== null
+                      ? strings.t("empty.filtered_title")
+                      : strings.t("empty.title"))
+                  color: root.contentForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.subtitle
+                  font.bold: true
+                }
+                Text {
+                  visible: !root.loading && root.data !== null
+                  textFormat: Text.PlainText
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  text: root.filterKey !== "all"
+                    ? strings.t("empty.filtered_body")
+                    : strings.t("empty.body")
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.bodySmall
+                }
+              }
+            }
+
+            Text {
+              visible: text !== ""
+              textFormat: Text.PlainText
+              width: parent.width
+              horizontalAlignment: Text.AlignHCenter
+              text: root.truncatedText()
+              color: root.dimForeground
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.caption
+            }
+          }
+
+          // ---- Detail view -------------------------------------------------
+          Column {
+            id: detailColumn
+            visible: root.detailOpen
+            width: parent.width
+            spacing: Style.space(10)
+
+            Item {
+              width: parent.width
+              height: backRow.implicitHeight
+
+              Row {
+                id: backRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                spacing: Style.space(8)
+
+                Button {
+                  id: backButton
+                  text: strings.t("pr.back")
+                  iconText: "←"
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  onClicked: root.closeDetail()
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  anchors.verticalCenter: parent.verticalCenter
+                  elide: Text.ElideRight
+                  width: Math.max(0, parent.width - backButton.width - Style.space(8))
+                  text: root.detail
+                    ? root.detail.repo + "#" + Commons.I18n.formatNumber(root.detail.number)
+                    : (root.selectedPr ? root.selectedPr.repo + "#" + Commons.I18n.formatNumber(root.selectedPr.number) : "")
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.bodySmall
+                }
+              }
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: root.detail
+                ? root.detail.title
+                : (root.selectedPr ? root.selectedPr.title : "")
+              color: root.contentForeground
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.heading
+              font.bold: true
+            }
+
+            Text {
+              visible: root.detailLoading && !root.detail
+              textFormat: Text.PlainText
+              width: parent.width
+              text: strings.t("detail.loading")
+              color: root.dimForeground
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+
+            Text {
+              visible: root.detailError !== "" && !root.detail
+              textFormat: Text.PlainText
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: root.detailError !== "" ? strings.t("error." + root.detailError) : ""
+              color: root.urgentColor
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+
+            Column {
+              visible: root.detail !== null
+              width: parent.width
+              spacing: Style.space(6)
+
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.detail ? root.prMeta(root.detail) : ""
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.detail ? strings.t("pr.by").arg(root.detail.author) : ""
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.detail ? strings.t("pr.branches").arg(root.detail.headRef).arg(root.detail.baseRef) : ""
+                color: root.contentForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.detail
+                  ? strings.t("pr.changed")
+                    .arg(Commons.I18n.formatNumber(root.detail.changedFiles))
+                    .arg(Commons.I18n.formatNumber(root.detail.additions))
+                    .arg(Commons.I18n.formatNumber(root.detail.deletions))
+                    + " · " + strings.tn("pr.comments", root.detail.comments).arg(Commons.I18n.formatNumber(root.detail.comments))
+                  : ""
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.detail
+                  ? strings.t("detail.merge_state").arg(root.mergeStateText(root.detail.mergeStateStatus))
+                    + (root.detail.headSha !== "" ? " · " + strings.t("pr.head_commit").arg(root.detail.headSha.slice(0, 7)) : "")
+                  : ""
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                visible: root.detail !== null && root.detail.labels.length > 0
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.detail && root.detail.labels.length > 0
+                  ? strings.t("detail.labels") + ": " + root.detail.labels.join(", ")
+                  : ""
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+            }
+
+            // ---- Description ----------------------------------------------
+            Column {
+              visible: root.detail !== null
+              width: parent.width
+              spacing: Style.space(3)
+
+              Text {
+                textFormat: Text.PlainText
+                text: strings.t("detail.description").toUpperCase()
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                font.letterSpacing: 1
+              }
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.detail && root.detail.body !== "" ? root.detail.body : strings.t("detail.no_body")
+                color: root.detail && root.detail.body !== "" ? root.contentForeground : root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+            }
+
+            // ---- Checks ----------------------------------------------------
+            Column {
+              visible: root.detail !== null
+              width: parent.width
+              spacing: Style.space(4)
+
+              Row {
+                spacing: Style.space(8)
+
+                Text {
+                  textFormat: Text.PlainText
+                  text: strings.t("checks.title").toUpperCase()
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.caption
+                  font.bold: true
+                  font.letterSpacing: 1
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  text: root.detail ? root.checksSummaryLine(root.detail.checks) : ""
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.caption
+                }
+              }
+
+              Text {
+                visible: root.detail !== null && root.detail.checks.total === 0
+                textFormat: Text.PlainText
+                text: strings.t("checks.none")
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+
+              Repeater {
+                model: root.failedChecks.slice(0, 8)
+                Row {
+                  required property var modelData
+                  spacing: Style.space(6)
+                  Rectangle {
+                    width: Style.space(6)
+                    height: width
+                    radius: width / 2
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: root.urgentColor
+                  }
+                  Text {
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    width: detailColumn.width - Style.space(90)
+                    text: modelData.name
+                    color: root.contentForeground
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.bodySmall
+                  }
+                  Text {
+                    textFormat: Text.PlainText
+                    text: strings.t("checks.state.failed")
+                    color: root.urgentColor
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.caption
+                  }
+                }
+              }
+              Text {
+                visible: root.failedChecks.length > 8
+                textFormat: Text.PlainText
+                text: strings.t("checks.more").arg(Commons.I18n.formatNumber(Math.max(0, root.failedChecks.length - 8)))
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+              }
+
+              Repeater {
+                model: root.pendingChecks.slice(0, 5)
+                Row {
+                  required property var modelData
+                  spacing: Style.space(6)
+                  Rectangle {
+                    width: Style.space(6)
+                    height: width
+                    radius: width / 2
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: root.contentForeground
+                  }
+                  Text {
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    width: detailColumn.width - Style.space(90)
+                    text: modelData.name
+                    color: root.contentForeground
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.bodySmall
+                  }
+                  Text {
+                    textFormat: Text.PlainText
+                    text: strings.t("checks.state.pending")
+                    color: root.dimForeground
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.caption
+                  }
+                }
+              }
+              Text {
+                visible: root.pendingChecks.length > 5
+                textFormat: Text.PlainText
+                text: strings.t("checks.more").arg(Commons.I18n.formatNumber(Math.max(0, root.pendingChecks.length - 5)))
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+              }
+            }
+
+            // ---- Reviews ---------------------------------------------------
+            Column {
+              visible: root.detail !== null
+              width: parent.width
+              spacing: Style.space(3)
+
+              Text {
+                textFormat: Text.PlainText
+                text: strings.t("reviews.title").toUpperCase()
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                font.letterSpacing: 1
+              }
+              Text {
+                visible: root.reviewGroups.approved.length > 0
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.reviewGroups.approved.length > 0 ? strings.t("reviews.approved").arg(root.reviewGroups.approved.join(", ")) : ""
+                color: root.contentForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                visible: root.reviewGroups.changes.length > 0
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.reviewGroups.changes.length > 0 ? strings.t("reviews.changes").arg(root.reviewGroups.changes.join(", ")) : ""
+                color: root.urgentColor
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                visible: root.reviewGroups.requested.length > 0
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.reviewGroups.requested.length > 0 ? strings.t("reviews.requested").arg(root.reviewGroups.requested.join(", ")) : ""
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                visible: root.reviewGroups.approved.length === 0
+                  && root.reviewGroups.changes.length === 0
+                  && root.reviewGroups.requested.length === 0
+                  && root.reviewGroups.other.length === 0
+                textFormat: Text.PlainText
+                text: strings.t("reviews.none")
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+            }
+
+            // ---- Confirm strip --------------------------------------------
+            Rectangle {
+              visible: root.confirmMode !== ""
+              width: parent.width
+              height: confirmColumn.implicitHeight + Style.space(20)
+              radius: Style.cornerRadius
+              color: Util.alpha(root.accentColor, 0.12)
+              border.width: 1
+              border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+              Column {
+                id: confirmColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: Style.space(12)
+                anchors.rightMargin: Style.space(12)
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Style.space(8)
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  wrapMode: Text.WordWrap
+                  text: root.confirmText()
+                  color: root.contentForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.body
+                  font.bold: true
+                }
+
+                Flow {
+                  width: parent.width
+                  spacing: Style.space(6)
+
+                  Button {
+                    visible: root.confirmMode === "merge" && root.mergeMethods.length > 1
+                    text: strings.t("pr.method").arg(strings.t("merge." + root.mergeMethod()))
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    onClicked: root.cycleMethod(1)
+                  }
+                  Button {
+                    visible: root.confirmMode === "close"
+                    text: strings.t("pr.delete_branch")
+                    iconText: root.deleteBranch ? "󰄬" : ""
+                    selected: root.deleteBranch
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    onClicked: root.deleteBranch = !root.deleteBranch
+                  }
+                  Button {
+                    text: strings.t("confirm.button")
+                    selected: true
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    enabled: !root.actionRunning
+                    opacity: enabled ? 1 : 0.45
+                    onClicked: root.executeConfirm()
+                  }
+                  Button {
+                    text: strings.t("confirm.cancel")
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    onClicked: root.cancelConfirm()
+                  }
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  wrapMode: Text.WordWrap
+                  text: root.confirmHint()
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.caption
+                }
+              }
+            }
+
+            // ---- Action buttons -------------------------------------------
+            Column {
+              visible: root.detail !== null
+              width: parent.width
+              spacing: Style.space(6)
+
+              Flow {
+                width: parent.width
+                spacing: Style.space(6)
+
+                Button {
+                  text: strings.t("pr.open")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  onClicked: root.actionOpen()
+                }
+                Button {
+                  text: strings.t("pr.copy")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  onClicked: root.actionCopy()
+                }
+                Button {
+                  visible: root.canApprove
+                  text: strings.t("pr.approve")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startConfirm("approve")
+                }
+                Button {
+                  text: strings.t("pr.merge")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: root.mergeReason === "" && !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  tooltipText: root.mergeReason !== "" ? strings.t("merge_blocked." + root.mergeReason) : ""
+                  onClicked: root.startConfirm("merge")
+                }
+                Button {
+                  text: strings.t("pr.close")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startConfirm("close")
+                }
+              }
+
+              Text {
+                visible: root.mergeReason !== "" && root.confirmMode === ""
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.mergeReason !== "" ? strings.t("merge_blocked." + root.mergeReason) : ""
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+              }
+              Text {
+                visible: root.actionRunning
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.actionRunningText()
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+            }
+          }
+
+          // ---- Footer -----------------------------------------------------
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignHCenter
+            text: root.detailOpen ? strings.t("footer.keys_detail") : strings.t("footer.keys_list")
+            color: root.dimForeground
+            font.family: root.contentFontFamily
+            font.pixelSize: Style.font.caption
+          }
+        }
+      }
+    }
+  }
+}

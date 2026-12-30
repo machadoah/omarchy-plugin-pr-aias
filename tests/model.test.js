@@ -1,0 +1,251 @@
+const assert = require("node:assert/strict")
+const test = require("node:test")
+const M = require("../Model.js")
+
+function pr(overrides) {
+  return Object.assign({
+    repo: "acme/app",
+    number: 1,
+    title: "Example PR",
+    url: "https://github.com/acme/app/pull/1",
+    isDraft: false,
+    isPrivate: false,
+    author: "alice",
+    reviewDecision: "",
+    mergeable: "MERGEABLE",
+    mergeStateStatus: "CLEAN",
+    headRef: "feature",
+    baseRef: "main",
+    headSha: "a".repeat(40),
+    createdAt: "2026-12-20T10:00:00Z",
+    updatedAt: "2026-12-29T10:00:00Z",
+    checks: { state: "success", total: 2, passed: 2, failed: 0, pending: 0 }
+  }, overrides || {})
+}
+
+test("parseList validates JSON and drops malformed rows", () => {
+  const bad = M.parseList("not json")
+  assert.equal(bad.ok, false)
+  assert.equal(bad.error, "api_error")
+
+  const refused = M.parseList(JSON.stringify({ ok: false, error: "not_authenticated", message: "run gh auth login" }))
+  assert.deepEqual(refused, { ok: false, error: "not_authenticated", message: "run gh auth login" })
+
+  const result = M.parseList(JSON.stringify({
+    ok: true,
+    viewer: "alice",
+    authored: [
+      pr(),
+      pr({ repo: "acme/app;rm -rf /", number: 2 }),
+      pr({ url: "javascript:alert(1)", number: 3 }),
+      pr({ number: 4, title: "<img src=x onerror=alert(1)>", updatedAt: "2026-12-29T11:00:00Z" })
+    ],
+    reviewRequests: [],
+    events: [{ kind: "review_request", repo: "acme/app", number: 5, title: "x", private: false, url: "https://github.com/acme/app/pull/5" }]
+  }))
+  assert.equal(result.ok, true)
+  assert.equal(result.data.viewer, "alice")
+  assert.deepEqual(result.data.authored.map(item => item.number), [1, 4])
+  assert.equal(result.data.authored[1].title, "<img src=x onerror=alert(1)>")
+  assert.equal(result.data.events.length, 1)
+})
+
+test("summary follows the configured badge and draft setting", () => {
+  const data = {
+    authored: [
+      pr({ number: 1, checks: { state: "failure", failed: 1, passed: 1, pending: 0, total: 2 } }),
+      pr({ number: 2, checks: { state: "pending", failed: 0, passed: 1, pending: 1, total: 2 } }),
+      pr({ number: 3, checks: { state: "success" } }),
+      pr({ number: 4, isDraft: true })
+    ],
+    reviewRequests: [pr({ number: 5 }), pr({ number: 6, isDraft: true })]
+  }
+  const attention = M.summary(data, { badge: "attention", countDrafts: false })
+  assert.equal(attention.authoredCount, 3)
+  assert.equal(attention.reviewCount, 1)
+  assert.equal(attention.failing, 1)
+  assert.equal(attention.running, 1)
+  assert.equal(attention.count, 2)
+  assert.equal(attention.active, true)
+
+  const failing = M.summary(data, { badge: "failing", countDrafts: false })
+  assert.equal(failing.count, 1)
+
+  const authored = M.summary(data, { badge: "authored", countDrafts: true })
+  assert.equal(authored.authoredCount, 4)
+  assert.equal(authored.reviewCount, 2)
+  assert.equal(authored.count, 4)
+
+  const none = M.summary(data, { badge: "none" })
+  assert.equal(none.count, 0)
+  assert.equal(none.active, false)
+})
+
+test("sortPrs orders by status or date and keeps drafts dimmed after others", () => {
+  const list = [
+    pr({ number: 1, checks: { state: "none" }, updatedAt: "2026-12-29T12:00:00Z" }),
+    pr({ number: 2, checks: { state: "pending" }, updatedAt: "2026-12-29T09:00:00Z" }),
+    pr({ number: 3, checks: { state: "failure" }, updatedAt: "2026-12-28T09:00:00Z" }),
+    pr({ number: 4, checks: { state: "success" }, updatedAt: "2026-12-29T13:00:00Z" }),
+    pr({ number: 5, isDraft: true, checks: { state: "success" }, updatedAt: "2026-12-29T14:00:00Z" })
+  ]
+  assert.deepEqual(M.sortPrs(list, "status").map(item => item.number), [3, 2, 4, 1, 5])
+  assert.deepEqual(M.sortPrs(list, "date").map(item => item.number), [5, 4, 1, 2, 3])
+  assert.equal(M.sortPrs(list, "status")[0].status, "failing")
+})
+
+test("buildRows puts review requests first and navigation stays inside PR rows", () => {
+  const reviews = [M.decoratePr(pr({ number: 10 }))]
+  const authored = [M.decoratePr(pr({ number: 1 })), M.decoratePr(pr({ number: 2 }))]
+  const rows = M.buildRows(authored, reviews)
+  assert.deepEqual(rows.map(row => row.type), ["section", "pr", "section", "pr", "pr"])
+  assert.deepEqual(M.navIds(rows), ["acme/app#10", "acme/app#1", "acme/app#2"])
+  assert.equal(M.nextId(rows, "", 1), "acme/app#10")
+  assert.equal(M.nextId(rows, "acme/app#10", 1), "acme/app#1")
+  assert.equal(M.nextId(rows, "acme/app#2", 1), "acme/app#2")
+  assert.equal(M.nextId(rows, "acme/app#1", -1), "acme/app#10")
+  assert.equal(M.nextId(rows, "unknown", -1), "acme/app#2")
+  assert.equal(M.rowIndex(rows, "acme/app#2"), 4)
+  assert.equal(M.findPr(rows, "acme/app#1").number, 1)
+  assert.deepEqual(M.buildRows([], []), [])
+})
+
+test("mergeBlockReason reports every blocking state", () => {
+  assert.equal(M.mergeBlockReason(pr()), "")
+  assert.equal(M.mergeBlockReason(pr({ isDraft: true })), "draft")
+  assert.equal(M.mergeBlockReason(pr({ mergeable: "CONFLICTING" })), "conflicts")
+  assert.equal(M.mergeBlockReason(pr({ mergeable: "UNKNOWN" })), "unknown")
+  assert.equal(M.mergeBlockReason(pr({ checks: { state: "failure" } })), "checks_failing")
+  assert.equal(M.mergeBlockReason(pr({ checks: { state: "pending" } })), "checks_running")
+  assert.equal(M.mergeBlockReason(pr({ reviewDecision: "CHANGES_REQUESTED" })), "changes_requested")
+  assert.equal(M.mergeBlockReason(pr({ reviewDecision: "REVIEW_REQUIRED" })), "review_required")
+  assert.equal(M.mergeBlockReason(pr({ mergeStateStatus: "DIRTY" })), "conflicts")
+  assert.equal(M.mergeBlockReason(pr({ mergeStateStatus: "BEHIND" })), "behind")
+  assert.equal(M.mergeBlockReason(pr({ mergeStateStatus: "BLOCKED" })), "blocked")
+  assert.equal(M.mergeBlockReason(pr({ mergeStateStatus: "UNSTABLE" })), "checks_failing")
+  assert.equal(M.mergeBlockReason(pr({ mergeStateStatus: "UNKNOWN" })), "blocked")
+  assert.equal(M.mergeBlockReason(null), "unknown")
+})
+
+test("isMergeReady does not treat no checks or unknown merge state as ready", () => {
+  assert.equal(M.isMergeReady(pr()), true)
+  assert.equal(M.isMergeReady(pr({ checks: { state: "none" } })), false)
+  assert.equal(M.isMergeReady(pr({ reviewDecision: "REVIEW_REQUIRED" })), false)
+  assert.equal(M.isMergeReady(pr({ isDraft: true })), false)
+  assert.equal(M.isMergeReady(pr({ mergeStateStatus: "UNKNOWN" })), false)
+})
+
+test("ageParts returns compact localized units", () => {
+  const now = Date.parse("2026-12-29T12:00:00Z")
+  assert.deepEqual(M.ageParts("2026-12-29T11:59:30Z", now), { n: 0, unit: "now" })
+  assert.deepEqual(M.ageParts("2026-12-29T11:40:00Z", now), { n: 20, unit: "m" })
+  assert.deepEqual(M.ageParts("2026-12-29T07:00:00Z", now), { n: 5, unit: "h" })
+  assert.deepEqual(M.ageParts("2026-12-26T12:00:00Z", now), { n: 3, unit: "d" })
+  assert.deepEqual(M.ageParts("2026-12-10T12:00:00Z", now), { n: 2, unit: "w" })
+})
+
+test("parseDetail validates, clips and normalizes the detail payload", () => {
+  const detail = {
+    ok: true,
+    pr: {
+      repo: "acme/app",
+      number: 7,
+      title: "Detail",
+      url: "https://github.com/acme/app/pull/7",
+      body: "hello",
+      author: "alice",
+      mergeStateStatus: "CLEAN",
+      mergeMethods: ["squash", "nope", "squash", "rebase"],
+      checks: { state: "failure", passed: 1, failed: 1, pending: 0, items: [
+        { name: "lint", state: "failed", raw: "FAILURE", url: "javascript:alert(1)" },
+        { name: "skip", state: "weird" },
+        { name: "test", state: "passed", raw: "SUCCESS", url: "https://github.com/acme/app/runs/1" }
+      ] },
+      reviewers: [{ login: "bob", state: "APPROVED" }],
+      reviewRequests: ["carol", "team:core"],
+      labels: ["bug"],
+      comments: 2,
+      additions: 5,
+      deletions: 1,
+      changedFiles: 2
+    }
+  }
+  const parsed = M.parseDetail(JSON.stringify(detail))
+  assert.equal(parsed.ok, true)
+  assert.deepEqual(parsed.pr.mergeMethods, ["squash", "rebase"])
+  assert.deepEqual(parsed.pr.checkItems.map(item => item.name), ["lint", "test"])
+  assert.equal(parsed.pr.checkItems[0].url, "")
+  assert.equal(parsed.pr.checkItems[1].url, "https://github.com/acme/app/runs/1")
+  const groups = M.detailReviewGroups(parsed.pr)
+  assert.deepEqual(groups.approved, ["bob"])
+  assert.deepEqual(groups.requested, ["carol", "team:core"])
+  assert.equal(M.parseDetail("{oops").ok, false)
+  assert.equal(M.parseDetail(JSON.stringify({ ok: false, error: "rate_limited" })).error, "rate_limited")
+})
+
+test("parseAction normalizes success and failures", () => {
+  assert.deepEqual(M.parseAction('{"ok":true,"message":"done"}'), { ok: true, message: "done" })
+  assert.equal(M.parseAction('{"ok":false,"error":"action_failed","message":"blocked"}').error, "action_failed")
+  assert.equal(M.parseAction("").error, "action_failed")
+  assert.equal(M.parseAction('{"ok":false,"error":"weird"}').error, "api_error")
+})
+
+test("allowedEvents and eventCounts filter by kind", () => {
+  const events = [
+    { kind: "review_request" },
+    { kind: "ci_failed" },
+    { kind: "ready" }
+  ]
+  assert.equal(M.allowedEvents(events, { notifyReviewRequests: false }).length, 2)
+  assert.equal(M.allowedEvents(events, { notifyFailures: false, notifyReady: false }).length, 1)
+  assert.deepEqual(M.eventCounts(events), { review_request: 1, ci_failed: 1, ready: 1 })
+})
+
+test("filterOptions lists all, the viewer and org owners, and filterByOwner filters both ways", () => {
+  const data = {
+    viewer: "machadoah",
+    authored: [
+      pr({ repo: "machadoah/personal", number: 1 }),
+      pr({ repo: "northwind/app", number: 2 }),
+      pr({ repo: "northwind/terraform", number: 3 })
+    ],
+    reviewRequests: [
+      pr({ repo: "acme/web", number: 4 }),
+      pr({ repo: "northwind/other", number: 5 })
+    ]
+  }
+  const options = M.filterOptions(data)
+  assert.deepEqual(options.map(item => item.key), ["all", "machadoah", "acme", "northwind"])
+  assert.equal(options[0].labelKey, "filter.all")
+  assert.equal(options[1].label, "@machadoah")
+  assert.equal(options[1].isViewer, true)
+  assert.equal(options[3].label, "northwind")
+
+  assert.equal(M.ownerOf(pr({ repo: "northwind/app" })), "northwind")
+  assert.equal(M.ownerOf(pr({ repo: "no-slash" })), "")
+
+  assert.equal(M.filterByOwner(data.authored, "all").length, 3)
+  assert.deepEqual(M.filterByOwner(data.authored, "machadoah").map(item => item.number), [1])
+  assert.deepEqual(M.filterByOwner(data.authored, "northwind").map(item => item.number), [2, 3])
+  assert.deepEqual(M.filterByOwner(data.reviewRequests, "northwind").map(item => item.number), [5])
+  assert.deepEqual(M.filterByOwner(data.authored, "acme"), [])
+})
+
+test("filterOptions without a viewer keeps only all plus owners", () => {
+  const options = M.filterOptions({
+    viewer: "",
+    authored: [pr({ repo: "acme/app", number: 1 })],
+    reviewRequests: []
+  })
+  assert.deepEqual(options.map(item => item.key), ["all", "acme"])
+  assert.deepEqual(M.filterOptions(null).map(item => item.key), ["all"])
+})
+
+test("validRepo and validUrl reject unsafe shapes", () => {
+  assert.equal(M.validRepo("acme/app"), "acme/app")
+  assert.equal(M.validRepo("acme/../app"), "")
+  assert.equal(M.validRepo("acme/app;rm"), "")
+  assert.equal(M.validUrl("https://github.com/acme/app/pull/1"), "https://github.com/acme/app/pull/1")
+  assert.equal(M.validUrl("http://github.com/acme/app/pull/1"), "")
+  assert.equal(M.validUrl("https://github.com.evil/acme/app/pull/1"), "")
+})
