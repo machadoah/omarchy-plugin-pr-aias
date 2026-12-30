@@ -12,8 +12,8 @@ import "Model.js" as Model
 // through bin/prs-helper using the user's existing gh CLI login.
 Panel {
   id: root
-  moduleName: "io.github.machadoah.prs"
-  ipcTarget: "io.github.machadoah.prs"
+  moduleName: "io.github.machadoah.omarchy-plugin-pr-aias"
+  ipcTarget: "io.github.machadoah.omarchy-plugin-pr-aias"
   manageIpc: false
 
   property var anchorItem: null

@@ -123,15 +123,15 @@ omarchy plugin add https://github.com/machadoah/omarchy-plugin-pr-aias.git --ena
 Or from a local checkout:
 
 ```bash
-ln -s "$PWD" ~/.config/omarchy/plugins/io.github.machadoah.prs
+ln -s "$PWD" ~/.config/omarchy/plugins/io.github.machadoah.omarchy-plugin-pr-aias
 omarchy-shell shell rescanPlugins
-omarchy bar put io.github.machadoah.prs --section right
+omarchy bar put io.github.machadoah.omarchy-plugin-pr-aias --section right
 ```
 
 Update:
 
 ```bash
-omarchy plugin update io.github.machadoah.prs
+omarchy plugin update io.github.machadoah.omarchy-plugin-pr-aias
 ```
 
 ## Usage
@@ -201,10 +201,10 @@ Settings > Plugins:
 Examples:
 
 ```bash
-omarchy bar set io.github.machadoah.prs hidden '["acme", "!acme/keep"]' --json
-omarchy bar set io.github.machadoah.prs focusMode true --json
-omarchy bar set io.github.machadoah.prs focusOwners '["acme", "beta/repo"]' --json
-omarchy bar set io.github.machadoah.prs authoredQuery "is:pr is:open author:@me label:bug" --json
+omarchy bar set io.github.machadoah.omarchy-plugin-pr-aias hidden '["acme", "!acme/keep"]' --json
+omarchy bar set io.github.machadoah.omarchy-plugin-pr-aias focusMode true --json
+omarchy bar set io.github.machadoah.omarchy-plugin-pr-aias focusOwners '["acme", "beta/repo"]' --json
+omarchy bar set io.github.machadoah.omarchy-plugin-pr-aias authoredQuery "is:pr is:open author:@me label:bug" --json
 ```
 
 ## Demo mode
@@ -216,7 +216,7 @@ and private review requests. Every action (`merge`, `close`, `approve`, `open`,
 `copy`) is refused in demo mode and no cache, state or `gh` call is made.
 
 ```bash
-omarchy bar set io.github.machadoah.prs demoMode true --json
+omarchy bar set io.github.machadoah.omarchy-plugin-pr-aias demoMode true --json
 bin/prs-helper --demo list --limit 50
 ```
 
@@ -286,7 +286,7 @@ pure model tests in Node, and static source/i18n/manifest checks. CI runs the
 same script on GitHub Actions.
 
 ```text
-manifest.json          id io.github.machadoah.prs, schema and defaults
+manifest.json          id io.github.machadoah.omarchy-plugin-pr-aias, schema and defaults
 BarWidget.qml          bar entry (BarIconButton) and panel loader
 Panel.qml              panel state, search/filter/focus, detail, confirmations, notifications
 Model.js               pure logic (parsing, sorting, grouping, filters/rules, merge rules)
@@ -302,7 +302,7 @@ README.pt-BR.md        Portuguese README
 ## Remove
 
 ```bash
-omarchy plugin remove io.github.machadoah.prs
+omarchy plugin remove io.github.machadoah.omarchy-plugin-pr-aias
 rm -rf ~/.cache/omarchy-prs
 ```
 

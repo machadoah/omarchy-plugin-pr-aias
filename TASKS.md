@@ -1,7 +1,7 @@
 # TASKS — PRs rumo ao top 1
 
 Backlog acionável derivado do [CHALLENGE.md](CHALLENGE.md). O objetivo é
-transformar o PRs (`io.github.machadoah.prs`) no plugin de referência para
+transformar o PRs (`io.github.machadoah.omarchy-plugin-pr-aias`) no plugin de referência para
 pull requests/GitHub no Omarchy, fechando os eixos em que `robzolkos.github`,
 `karamble.omagihu`, `halmylyseas.github-status` e `viniciusfnery.github-inbox`
 estão à frente hoje.
@@ -22,8 +22,8 @@ estão à frente hoje.
 | --- | --- | --- | --- |
 | P0 | Paridade mínima com os líderes | 12 | 12 |
 | P1 | Review e ciclo completo do PR | 9 | 9 |
-| P2 | Paridade estrutural e expansão | 8 | 0 |
-| **Total** | | **29** | **21** |
+| P2 | Paridade estrutural e expansão | 7 | 0 |
+| **Total** | | **28** | **21** |
 
 ---
 
@@ -345,14 +345,7 @@ estão à frente hoje.
   - Aceite: relatório escapa/neutraliza markup e limites; nenhuma ação de
     escrita exposta; toggle claro nas settings; testes de sanitização/payload.
 
-- [ ] **P2.6 — Publicação no marketplace, verified, release e CHANGELOG** (`M`)
-  - Fazer: submeter ao `plugins.omarchy.org`, corrigir o que o validador/
-    revisor pedir, buscar snapshot `verified`, manter tags/releases e
-    CHANGELOG; atualizar página no `machadoah-io`.
-  - Aceite: plugin listado e instalável via `omarchy plugin add`, status
-    verificado quando possível, README/preview refletindo a versão publicada.
-
-- [ ] **P2.7 — i18n ampliado e RTL** (`M`)
+- [ ] **P2.6 — i18n ampliado e RTL** (`M`)
   - Fazer: ampliar catálogos (pelo menos es/pt-BR além de en, idealmente os
     principais locales do Omarchy), espelhar setas/“voltar” e confirm hints com
     `Commons.I18n.rightToLeft`/`Util.readingKey`, formatar números/datas via
@@ -360,7 +353,7 @@ estão à frente hoje.
   - Aceite: teste de paridade de chaves en/pt-BR/es; fallback seguro; layout
     RTL sem sobreposição; QA com catálogos de exemplo.
 
-- [ ] **P2.8 — Polimento de UI/UX e acessibilidade** (`P`)
+- [ ] **P2.7 — Polimento de UI/UX e acessibilidade** (`P`)
   - Fazer: fechar dropdown de filtro ao clicar fora dele dentro do painel,
     linhas de filtro com alvo ≥ 44px, settings in-panel (refresh, badge, notify,
     filtro), opção de pinçar painel, foco/teclado/`aria` equivalentes QML,
@@ -382,12 +375,12 @@ estão à frente hoje.
    permitir.
 4. **Sprint 4 (P1.3):** inbox mínima + mark-read + merged/closed recentes.
 5. **Sprint 5+ (P2):** multi-conta/Enterprise, GitLab, fila Docket, local/
-   agentes, marketplace/verified, i18n/RTL e polimento final.
+   agentes, i18n/RTL e polimento final.
 
 ## Critério de pronto para “top 1”
 
 - [ ] Todos os itens **P0** e **P1** concluídos com testes verdes e CI.
-- [ ] README EN + previews reais + release + marketplace/verified.
+- [ ] README EN + previews reais + release + CHANGELOG.
 - [ ] Paridade de recursos com `robzolkos.github`, `github-status` e
       `github-inbox` no fluxo diário (inbox, PRs, review, ações, busca/filtro),
       mantendo a confiabilidade e privacidade já entregues.

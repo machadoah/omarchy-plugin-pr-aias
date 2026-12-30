@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Helper contract tests for io.github.machadoah.prs.
+"""Helper contract tests for io.github.machadoah.omarchy-plugin-pr-aias.
 
 Runs bin/prs-helper against a fake `gh` on PATH and an isolated state dir.
 No network, no real GitHub account, no real PR is touched.

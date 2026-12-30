@@ -8,7 +8,7 @@ import qs.Ui
 // shell uses for summon/hide/toggle routing.
 BarWidget {
   id: root
-  moduleName: "io.github.machadoah.prs"
+  moduleName: "io.github.machadoah.omarchy-plugin-pr-aias"
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 

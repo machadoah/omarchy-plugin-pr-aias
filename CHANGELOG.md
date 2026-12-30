@@ -1,9 +1,14 @@
 # Changelog
 
-All notable changes to `io.github.machadoah.prs` (repository
+All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
 ## [Unreleased]
+
+### Changed
+
+- Plugin id is now `io.github.machadoah.omarchy-plugin-pr-aias` (matches the
+  repository name).
 
 ### Added
 

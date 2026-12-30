@@ -14,7 +14,7 @@ class SourcesTest(unittest.TestCase):
     def test_manifest_matches_defaults_and_schema(self):
         manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["schemaVersion"], 1)
-        self.assertEqual(manifest["id"], "io.github.machadoah.prs")
+        self.assertEqual(manifest["id"], "io.github.machadoah.omarchy-plugin-pr-aias")
         self.assertIn("bar-widget", manifest["kinds"])
         entry = manifest["entryPoints"]["barWidget"]
         self.assertTrue((ROOT / entry).is_file())

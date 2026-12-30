@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PRs helper for the Omarchy shell plugin io.github.machadoah.prs.
+"""PRs helper for the Omarchy shell plugin io.github.machadoah.omarchy-plugin-pr-aias.
 
 Everything that touches GitHub goes through the user's existing `gh` CLI login.
 No token is read, stored or passed in a process argument.

@@ -1,6 +1,6 @@
 # CHALLENGE — onde o PRs ainda perde
 
-Análise comparativa do plugin **PRs** (`io.github.machadoah.prs`) contra os
+Análise comparativa do plugin **PRs** (`io.github.machadoah.omarchy-plugin-pr-aias`) contra os
 plugins destacados do marketplace e do ecossistema GitHub/PR do Omarchy.
 Complementa o [CONTEXT.md](CONTEXT.md), que levanta o mercado; aqui o recorte é
 competitivo e acionável.
@@ -116,7 +116,7 @@ Resumindo os gaps que aparecem em vários concorrentes:
    no editor/agente, Ask agent/MCP.
 9. **Distribuição e qualidade**: README em inglês, screenshots do painel/detalhe,
    demo mode, CI no GitHub Actions, testes QML de UI/teclado, i18n além de
-   en/pt-BR, RTL, submissão ao marketplace/release/CHANGELOG.
+   en/pt-BR, RTL, release/CHANGELOG.
 10. **Detalhes de UI**: dropdown de filtro sem fechar ao clicar fora dele,
     linhas de filtro com 32px (alvo 44px), sem settings in-panel, sem “pin”.
 
@@ -146,8 +146,7 @@ Resumindo os gaps que aparecem em vários concorrentes:
 9. **Priorização/fila** (modelo Docket: review clock, snooze/drain).
 10. **Local/agentes**: checkout/worktree do PR, abrir no editor/agente,
     relatório para agente (e MCP depois, se fizer sentido).
-11. **Marketplace**: publicar, verificar snapshot, release/tags, CHANGELOG,
-    ampliar i18n e tratar RTL.
+11. **Qualidade e i18n**: release/tags, CHANGELOG, ampliar i18n e tratar RTL.
 
 ---
 
@@ -163,7 +162,7 @@ ganham hoje:
   coerente (já começamos por aqui).
 - **Confiança**: read-only por padrão, ações em dois passos, head pin, sem token,
   texto sempre plain, privacidade em notificação.
-- **Entrega**: README claro, preview real, CI, release e marketplace.
+- **Entrega**: README claro, preview real, CI, release e CHANGELOG.
 
 Quando os itens P0 + P1 estiverem prontos, o PRs deixa de ser “um widget de PR
 muito bom” e passa a disputar diretamente com `robzolkos.github`,
