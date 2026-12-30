@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as Controls
 import Quickshell
 import Quickshell.Io
 import qs.Commons
@@ -93,6 +94,7 @@ Panel {
   property string composeMode: ""
   property string composeText: ""
   property bool composeEditing: false
+  property bool autoMerge: false
   property int methodIndex: 0
   property bool deleteBranch: false
   property bool actionRunning: false
@@ -664,19 +666,26 @@ Panel {
     var args = [root.detail.repo, String(root.detail.number)]
     if (root.composeMode === "comment") return strings.t("compose.comment").arg(args[0]).arg(args[1])
     if (root.composeMode === "request-changes") return strings.t("compose.changes").arg(args[0]).arg(args[1])
+    if (root.composeMode === "edit-title") return strings.t("compose.edit_title").arg(args[0]).arg(args[1])
+    if (root.composeMode === "edit-body") return strings.t("compose.edit_body").arg(args[0]).arg(args[1])
     return ""
   }
 
   function composePlaceholder() {
+    if (root.composeMode === "edit-title") return strings.t("compose.title_placeholder")
+    if (root.composeMode === "edit-body") return strings.t("compose.body_placeholder")
     return strings.t(root.composeMode === "comment" ? "compose.comment_placeholder" : "compose.changes_placeholder")
   }
 
   function startCompose(mode) {
-    if (!root.detail || root.actionRunning || !root.canApprove) return
-    if (mode !== "comment" && mode !== "request-changes") return
+    if (!root.detail || root.actionRunning) return
+    if (mode !== "comment" && mode !== "request-changes" && mode !== "edit-title" && mode !== "edit-body") return
+    if ((mode === "comment" || mode === "request-changes") && !root.canApprove) return
     root.cancelConfirm()
     root.composeMode = mode
-    root.composeText = ""
+    root.composeText = mode === "edit-title"
+      ? root.detail.title
+      : (mode === "edit-body" ? root.detail.body : "")
     root.composeEditing = true
     root.toast = ""
     root.focusComposeField()
@@ -712,11 +721,32 @@ Panel {
     if (!root.detail || root.actionRunning || root.composeMode === "") return
     var mode = root.composeMode
     var body = root.composeText.trim()
-    if (mode === "comment" && body === "") {
-      root.showToast(strings.t("compose.empty"), true)
+    var args = []
+    if (mode === "comment" || mode === "request-changes") {
+      if (mode === "comment" && body === "") {
+        root.showToast(strings.t("compose.empty"), true)
+        return
+      }
+      args = [mode, "--repo", root.detail.repo, "--number", String(root.detail.number), "--body", body]
+    } else if (mode === "edit-title") {
+      if (body === "") {
+        root.showToast(strings.t("compose.empty_title"), true)
+        return
+      }
+      if (body.length > 256) {
+        root.showToast(strings.t("compose.title_long"), true)
+        return
+      }
+      args = ["edit", "--repo", root.detail.repo, "--number", String(root.detail.number), "--title", body]
+    } else if (mode === "edit-body") {
+      if (root.composeText.length > 2000) {
+        root.showToast(strings.t("compose.body_long"), true)
+        return
+      }
+      args = ["edit", "--repo", root.detail.repo, "--number", String(root.detail.number), "--body", root.composeText]
+    } else {
       return
     }
-    var args = [mode, "--repo", root.detail.repo, "--number", String(root.detail.number), "--body", body]
     root.runAction(mode, args)
     root.finishCompose()
   }
@@ -894,12 +924,14 @@ Panel {
     }
     root.confirmMode = mode
     root.deleteBranch = false
+    root.autoMerge = false
     Qt.callLater(function() { root.scrollToBottom() })
   }
 
   function cancelConfirm() {
     root.confirmMode = ""
     root.deleteBranch = false
+    root.autoMerge = false
   }
 
   function executeConfirm() {
@@ -912,6 +944,8 @@ Panel {
         return
       }
       var args = ["merge", "--repo", d.repo, "--number", String(d.number), "--method", root.mergeMethod(), "--head-sha", d.headSha]
+      if (root.autoMerge) args.push("--auto")
+      if (root.deleteBranch) args.push("--delete-branch")
       root.runAction("merge", args)
     } else if (root.confirmMode === "close") {
       var closeArgs = ["close", "--repo", d.repo, "--number", String(d.number)]
@@ -978,10 +1012,30 @@ Panel {
       root.refresh(true)
       return
     }
+    if (kind === "edit-title" || kind === "edit-body" || kind === "reopen" || kind === "ready" || kind === "draft") {
+      var quickTarget = root.detail
+      if (quickTarget) {
+        var quickKey = "title_edited"
+        if (kind === "edit-body") quickKey = "body_edited"
+        else if (kind === "reopen") quickKey = "reopened"
+        else if (kind === "ready") quickKey = "ready"
+        else if (kind === "draft") quickKey = "drafted"
+        root.showToast(strings.t("toast." + quickKey).arg(quickTarget.repo).arg(Commons.I18n.formatNumber(quickTarget.number)), false)
+      }
+      root.cancelConfirm()
+      root.resetComposeState()
+      root.detailLoading = false
+      root.fetchDetail()
+      root.refresh(true)
+      return
+    }
     var target = root.detail
     if (target) {
       var label = ""
-      if (kind === "merge") label = strings.t("toast.merged").arg(target.repo).arg(Commons.I18n.formatNumber(target.number))
+      if (kind === "merge") {
+        var mergeKey = result.queued === true ? "toast.merge_queued" : "toast.merged"
+        label = strings.t(mergeKey).arg(target.repo).arg(Commons.I18n.formatNumber(target.number))
+      }
       else if (kind === "close") label = strings.t("toast.closed").arg(target.repo).arg(Commons.I18n.formatNumber(target.number))
       else if (kind === "approve") label = strings.t("toast.approved").arg(target.repo).arg(Commons.I18n.formatNumber(target.number))
       if (label !== "") root.showToast(label, false)
@@ -1107,12 +1161,19 @@ Panel {
       }
 
       function focusComposeField() {
-        composeField.forceActiveFocus()
-        composeField.selectAll()
+        if (root.composeMode === "edit-body") {
+          composeArea.text = root.composeText
+          composeArea.forceActiveFocus()
+        } else {
+          composeField.text = root.composeText
+          composeField.forceActiveFocus()
+          composeField.selectAll()
+        }
       }
 
       function resetComposeField() {
         composeField.text = ""
+        composeArea.text = ""
       }
 
       function revealRow(id) {
@@ -1163,7 +1224,9 @@ Panel {
         if (root.detailOpen) {
           if (root.confirmMode !== "") {
             if (t === "d" || t === "D") {
-              if (root.confirmMode === "close") root.deleteBranch = !root.deleteBranch
+              if (root.confirmMode === "close" || root.confirmMode === "merge") root.deleteBranch = !root.deleteBranch
+            } else if (t === "t" || t === "T") {
+              if (root.confirmMode === "merge") root.autoMerge = !root.autoMerge
             } else if ((t === "m" || t === "M") && root.confirmMode === "merge") {
               root.executeConfirm()
             } else if ((t === "a" || t === "A") && root.confirmMode === "approve") {
@@ -1176,6 +1239,8 @@ Panel {
           else if (t === "a" || t === "A") root.startConfirm("approve")
           else if (t === "C") root.startCompose("comment")
           else if (t === "R") root.startCompose("request-changes")
+          else if (t === "T") root.startCompose("edit-title")
+          else if (t === "B") root.startCompose("edit-body")
           else if (t === "m" || t === "M") root.startConfirm("merge")
           else if (t === "f") root.toggleFilter()
           else if (t === "F") root.toggleFocusMode()
@@ -2046,6 +2111,12 @@ Panel {
                 text: root.detail
                   ? strings.t("detail.merge_state").arg(root.mergeStateText(root.detail.mergeStateStatus))
                     + (root.detail.headSha !== "" ? " · " + strings.t("pr.head_commit").arg(root.detail.headSha.slice(0, 7)) : "")
+                    + (root.detail.autoMerge ? " · " + strings.t("detail.auto_merge") : "")
+                    + (root.detail.queued
+                      ? " · " + (root.detail.queuePosition > 0
+                        ? strings.t("detail.queued").arg(Commons.I18n.formatNumber(root.detail.queuePosition))
+                        : strings.t("detail.queued_generic"))
+                      : "")
                   : ""
                 color: root.dimForeground
                 font.family: root.contentFontFamily
@@ -2364,11 +2435,12 @@ Panel {
 
                 TextField {
                   id: composeField
+                  visible: root.composeMode !== "edit-body"
                   width: parent.width
                   placeholderText: root.composePlaceholder()
                   foreground: root.contentForeground
                   font.family: root.contentFontFamily
-                  maximumLength: 2000
+                  maximumLength: root.composeMode === "edit-title" ? 256 : 2000
                   onTextChanged: {
                     if (root.composeText !== text) root.composeText = text
                   }
@@ -2377,6 +2449,38 @@ Panel {
                       root.cancelCompose()
                       event.accepted = true
                     } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                      root.submitCompose()
+                      event.accepted = true
+                    }
+                  }
+                }
+
+                Controls.TextArea {
+                  id: composeArea
+                  visible: root.composeMode === "edit-body"
+                  width: parent.width
+                  height: Style.space(84)
+                  placeholderText: root.composePlaceholder()
+                  placeholderTextColor: Util.alpha(root.contentForeground, 0.5)
+                  color: root.contentForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.body
+                  wrapMode: TextEdit.Wrap
+                  background: Rectangle {
+                    color: Util.alpha(root.contentForeground, 0.04)
+                    border.width: 1
+                    border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+                    radius: Style.cornerRadius
+                  }
+                  onTextChanged: {
+                    if (root.composeText !== text) root.composeText = text
+                  }
+                  Keys.onPressed: function(event) {
+                    if (event.key === Qt.Key_Escape) {
+                      root.cancelCompose()
+                      event.accepted = true
+                    } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                        && (event.modifiers & Qt.ControlModifier)) {
                       root.submitCompose()
                       event.accepted = true
                     }
@@ -2395,7 +2499,8 @@ Panel {
                     foreground: root.contentForeground
                     fontFamily: root.contentFontFamily
                     enabled: !root.actionRunning
-                      && (root.composeMode !== "comment" || root.composeText.trim() !== "")
+                      && (!(root.composeMode === "comment" || root.composeMode === "edit-title")
+                        || root.composeText.trim() !== "")
                     opacity: enabled ? 1 : 0.45
                     onClicked: root.submitCompose()
                   }
@@ -2413,7 +2518,9 @@ Panel {
                   textFormat: Text.PlainText
                   width: parent.width
                   wrapMode: Text.WordWrap
-                  text: strings.t("compose.hint")
+                  text: root.composeMode === "edit-body"
+                    ? strings.t("compose.hint_multiline")
+                    : strings.t("compose.hint")
                   color: root.dimForeground
                   font.family: root.contentFontFamily
                   font.pixelSize: Style.font.caption
@@ -2465,7 +2572,18 @@ Panel {
                     onClicked: root.cycleMethod(1)
                   }
                   Button {
-                    visible: root.confirmMode === "close"
+                    visible: root.confirmMode === "merge"
+                    text: strings.t("pr.auto_merge")
+                    iconText: root.autoMerge ? "󰄬" : ""
+                    selected: root.autoMerge
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    onClicked: root.autoMerge = !root.autoMerge
+                  }
+                  Button {
+                    visible: root.confirmMode === "close" || root.confirmMode === "merge"
                     text: strings.t("pr.delete_branch")
                     iconText: root.deleteBranch ? "󰄬" : ""
                     selected: root.deleteBranch
@@ -2535,7 +2653,7 @@ Panel {
                   onClicked: root.actionCopy()
                 }
                 Button {
-                  visible: root.canApprove
+                  visible: root.canApprove && root.detail !== null && root.detail.state !== "CLOSED"
                   text: strings.t("pr.approve")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -2546,7 +2664,7 @@ Panel {
                   onClicked: root.startConfirm("approve")
                 }
                 Button {
-                  visible: root.canApprove
+                  visible: root.canApprove && root.detail !== null && root.detail.state !== "CLOSED"
                   text: strings.t("pr.comment")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -2557,7 +2675,7 @@ Panel {
                   onClicked: root.startCompose("comment")
                 }
                 Button {
-                  visible: root.canApprove
+                  visible: root.canApprove && root.detail !== null && root.detail.state !== "CLOSED"
                   text: strings.t("pr.request_changes")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -2568,6 +2686,7 @@ Panel {
                   onClicked: root.startCompose("request-changes")
                 }
                 Button {
+                  visible: root.detail !== null && root.detail.state !== "CLOSED"
                   text: strings.t("pr.merge")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -2579,6 +2698,7 @@ Panel {
                   onClicked: root.startConfirm("merge")
                 }
                 Button {
+                  visible: root.detail !== null && root.detail.state !== "CLOSED"
                   text: strings.t("pr.close")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -2588,10 +2708,70 @@ Panel {
                   opacity: enabled ? 1 : 0.45
                   onClicked: root.startConfirm("close")
                 }
+                Button {
+                  visible: root.detail !== null && root.detail.state === "CLOSED"
+                  text: strings.t("pr.reopen")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.runAction("reopen", [
+                    "reopen", "--repo", root.detail.repo, "--number", String(root.detail.number)
+                  ])
+                }
+                Button {
+                  visible: root.detail !== null && root.detail.state !== "CLOSED"
+                  text: root.detail && root.detail.isDraft
+                    ? strings.t("pr.mark_ready")
+                    : strings.t("pr.convert_draft")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: {
+                    if (!root.detail) return
+                    if (root.detail.isDraft) {
+                      root.runAction("ready", [
+                        "ready", "--repo", root.detail.repo, "--number", String(root.detail.number)
+                      ])
+                    } else {
+                      root.runAction("draft", [
+                        "ready", "--repo", root.detail.repo, "--number", String(root.detail.number), "--undo"
+                      ])
+                    }
+                  }
+                }
+                Button {
+                  visible: root.detail !== null
+                  text: strings.t("pr.edit_title")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startCompose("edit-title")
+                }
+                Button {
+                  visible: root.detail !== null
+                  text: strings.t("pr.edit_body")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startCompose("edit-body")
+                }
               }
 
               Text {
                 visible: root.mergeReason !== "" && root.confirmMode === ""
+                  && root.detail !== null && root.detail.state !== "CLOSED"
                 textFormat: Text.PlainText
                 width: parent.width
                 wrapMode: Text.WordWrap

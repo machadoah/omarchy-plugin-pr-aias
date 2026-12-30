@@ -17,7 +17,15 @@ All notable changes to `io.github.machadoah.prs` (repository
   files from the first 100) and separate discussion vs inline comment counts
   (`inlineComments`, `inlineThreads`, `inlinePartial`) rendered in the panel.
 - Auto-scroll to the composer and confirmation strip in long detail views.
-- 45 tests (new helper/model tests for review actions, files and inline counts).
+- Merge queue/auto-merge support: merge confirmation toggles auto-merge (`t`)
+  and delete branch (`d`), helper falls back to queueing when GitHub requires a
+  merge queue (`--auto` and retry without merge method), detail shows queue
+  position and auto-merge state.
+- PR lifecycle actions: reopen closed PRs, mark ready / convert to draft and
+  edit title/description through validated composers (`T`/`B`, multiline
+  description with `Ctrl+Enter`).
+- 47 tests (new helper/model tests for merge queue, auto-merge, reopen/ready/
+  edit and validation).
 
 ## [0.2.0] - 2026-12-30
 

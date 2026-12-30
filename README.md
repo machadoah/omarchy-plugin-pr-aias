@@ -50,7 +50,13 @@ configured, read, stored or passed as an argument.
   both validated and capped at 2000 chars), merge (`m`, only repository-allowed
   methods, pinned to the displayed head commit with `--match-head-commit`,
   never `--admin`) and close (`x`, optional delete branch `d`). Review actions
-  only appear on other people's PRs.
+  only appear on other people's PRs. The merge confirmation also offers
+  **auto-merge** (`t`) and **delete branch**, and a repository that requires a
+  merge queue falls back to queueing instead of failing; the detail header
+  shows auto-merge/queue state.
+- **PR lifecycle**: **reopen** closed PRs, **mark ready** / **convert to draft**
+  (plan-dependent on GitHub), and edit **title** (`T`) or **description** (`B`)
+  with validation (title ≤256, description ≤2000) and confirmation composer.
 - **Transition notifications**: new review request, CI starting to fail, and
   PR becoming ready to merge. Never replayed on restart; private PRs never
   expose repository, number or title in a notification.
@@ -112,10 +118,16 @@ Keyboard in the panel:
 | `Esc` | Clear search, close filter, go back from detail or close the panel |
 
 In the detail view: `o`, `c`, `a` (approve), `C` (comment), `R` (request
-changes), `m` (merge), `x` (close PR), `d` (toggle delete-branch in the close
-confirmation), `←`/`→` cycle merge method in the confirmation, `Esc` goes back.
-Comment/request-changes open a composer (`Enter` submits, `Esc` cancels);
-comment requires text, request-changes accepts an optional comment.
+changes), `T` (edit title), `B` (edit description), `m` (merge), `x` (close
+PR), `d` (toggle delete-branch in the close/merge confirmation), `t` (toggle
+auto-merge in the merge confirmation), `←`/`→` cycle merge method in the
+confirmation, `Esc` goes back. Comment/request-changes open a composer
+(`Enter` submits, `Esc` cancels); comment requires text, request-changes
+accepts an optional comment. Edit title uses a single-line field (`Enter`
+submits); edit description uses a multiline field (`Ctrl+Enter` submits).
+Buttons in the detail also expose reopen (when closed), mark ready / convert to
+draft, edit title and edit description. When a repository requires a merge
+queue, merge falls back to queueing; auto-merge can also be toggled explicitly.
 
 Right-clicking the bar icon forces a refresh. The filter menu lists owner
 filters, a focus-mode toggle and checkboxes to pick focus owners/repos.
@@ -183,8 +195,10 @@ by argv without a shell:
 - `detail`: description, reviewers, individual checks, labels, files summary
   (bounded to 50 entries from the first 100), discussion/inline comment counts
   and repository merge methods, fetched only when a PR is opened.
-- `merge` / `close` / `approve` / `comment` / `request-changes`: validated,
-  confirm-first, no shell; merge is pinned with `--match-head-commit`.
+- `merge` / `close` / `approve` / `comment` / `request-changes` / `reopen` /
+  `ready` / `edit`: validated, confirm-first, no shell; merge is pinned with
+  `--match-head-commit`, supports `--auto` / `--delete-branch` and retries
+  without a method when GitHub requires a merge queue.
 - `open` / `copy`: launch/copy only validated `https://github.com/...` URLs.
 
 Cache, event state and backoff policy live in `~/.cache/omarchy-prs/`
@@ -210,7 +224,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 45 tests: helper contract tests against a fake `gh` on `PATH`,
+The suite has 47 tests: helper contract tests against a fake `gh` on `PATH`,
 pure model tests in Node, and static source/i18n/manifest checks. CI runs the
 same script on GitHub Actions.
 

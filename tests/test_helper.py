@@ -97,10 +97,34 @@ if args[:2] == ["api", "graphql"]:
     sys.exit(0)
 
 if args[:2] == ["pr", "merge"]:
+    if scenario.get("merge_queue_error") and any(flag in args for flag in ("--merge", "--squash", "--rebase")):
+        sys.stderr.write("This branch requires a merge queue\n")
+        sys.exit(1)
     if scenario.get("action_error"):
         sys.stderr.write(scenario["action_error"] + "\n")
         sys.exit(1)
     print("Merged pull request #1")
+    sys.exit(0)
+
+if args[:2] == ["pr", "reopen"]:
+    if scenario.get("action_error"):
+        sys.stderr.write(scenario["action_error"] + "\n")
+        sys.exit(1)
+    print("Reopened pull request #1")
+    sys.exit(0)
+
+if args[:2] == ["pr", "ready"]:
+    if scenario.get("action_error"):
+        sys.stderr.write(scenario["action_error"] + "\n")
+        sys.exit(1)
+    print("Pull request ready for review")
+    sys.exit(0)
+
+if args[:2] == ["pr", "edit"]:
+    if scenario.get("action_error"):
+        sys.stderr.write(scenario["action_error"] + "\n")
+        sys.exit(1)
+    print("Edited pull request #1")
     sys.exit(0)
 
 if args[:2] == ["pr", "close"]:
@@ -319,6 +343,8 @@ class HelperTest(unittest.TestCase):
                     "mergeable": "MERGEABLE",
                     "mergeStateStatus": "CLEAN",
                     "reviewDecision": "REVIEW_REQUIRED",
+                    "mergeQueueEntry": {"state": "AWAITING_CHECKS", "position": 2},
+                    "autoMergeRequest": {"enabledAt": "2026-12-30T20:00:00Z", "mergeMethod": "SQUASH"},
                     "additions": 10,
                     "deletions": 2,
                     "changedFiles": 3,
@@ -372,6 +398,11 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(pr["comments"], 4)
         self.assertEqual(pr["reviewRequests"], ["bob", "team:core"])
         self.assertEqual(pr["reviewers"], [{"login": "carol", "state": "APPROVED"}, {"login": "dave", "state": "APPROVED"}])
+        self.assertTrue(pr["queued"])
+        self.assertEqual(pr["queueState"], "AWAITING_CHECKS")
+        self.assertEqual(pr["queuePosition"], 2)
+        self.assertTrue(pr["autoMerge"])
+        self.assertEqual(pr["autoMergeAt"], "2026-12-30T20:00:00Z")
         self.assertEqual(pr["files"], [
             {"path": "src/a.py", "additions": 5, "deletions": 2, "changeType": "MODIFIED"},
             {"path": "docs/b.md", "additions": 0, "deletions": 3, "changeType": "DELETED"},
@@ -533,6 +564,104 @@ class HelperTest(unittest.TestCase):
         )
         self.assertTrue(control["ok"])
         self.assertEqual(control["queryWarning"], "invalid_query")
+
+    def test_merge_auto_and_queue_fallback_and_branch_delete(self):
+        self.set_scenario({})
+        auto = self.run_helper(
+            "merge", "--repo", "acme/app", "--number", "9",
+            "--method", "squash", "--head-sha", "d" * 40, "--auto", "--delete-branch",
+        )
+        self.assertTrue(auto["ok"])
+        self.assertTrue(auto["queued"])
+        argv = self.gh_calls()[-1]["argv"]
+        self.assertIn("--auto", argv)
+        self.assertIn("--delete-branch", argv)
+        self.assertIn("--match-head-commit", argv)
+
+        self.log_path.unlink(missing_ok=True)
+        self.set_scenario({"merge_queue_error": True})
+        queued = self.run_helper(
+            "merge", "--repo", "acme/app", "--number", "9",
+            "--method", "squash", "--head-sha", "e" * 40,
+        )
+        self.assertTrue(queued["ok"])
+        self.assertTrue(queued["queued"])
+        merge_calls = [call["argv"] for call in self.gh_calls() if call["argv"][:2] == ["pr", "merge"]]
+        self.assertEqual(len(merge_calls), 2)
+        self.assertIn("--squash", merge_calls[-2])
+        self.assertNotIn("--squash", merge_calls[-1])
+        self.assertNotIn("--merge", merge_calls[-1])
+        self.assertNotIn("--rebase", merge_calls[-1])
+        self.assertIn("--match-head-commit", merge_calls[-1])
+        self.assertIn("e" * 40, merge_calls[-1])
+
+        self.set_scenario({"action_error": "Pull request is not mergeable: conflicts"})
+        failed = self.run_helper(
+            "merge", "--repo", "acme/app", "--number", "9",
+            "--method", "squash", "--head-sha", "e" * 40,
+        )
+        self.assertFalse(failed["ok"])
+        self.assertEqual(failed["error"], "action_failed")
+
+    def test_reopen_ready_edit_and_validation(self):
+        self.set_scenario({})
+        reopened = self.run_helper("reopen", "--repo", "acme/app", "--number", "4")
+        self.assertTrue(reopened["ok"])
+        self.assertEqual(self.gh_calls()[-1]["argv"], ["pr", "reopen", "4", "--repo", "acme/app"])
+
+        ready = self.run_helper("ready", "--repo", "acme/app", "--number", "4")
+        self.assertTrue(ready["ok"])
+        self.assertEqual(self.gh_calls()[-1]["argv"], ["pr", "ready", "4", "--repo", "acme/app"])
+
+        draft = self.run_helper("ready", "--repo", "acme/app", "--number", "4", "--undo")
+        self.assertTrue(draft["ok"])
+        argv = self.gh_calls()[-1]["argv"]
+        self.assertEqual(argv[:4], ["pr", "ready", "4", "--repo"])
+        self.assertIn("--undo", argv)
+
+        edit_title = self.run_helper("edit", "--repo", "acme/app", "--number", "4", "--title", "New title")
+        self.assertTrue(edit_title["ok"])
+        argv = self.gh_calls()[-1]["argv"]
+        self.assertEqual(argv[:4], ["pr", "edit", "4", "--repo"])
+        self.assertEqual(argv[argv.index("--title") + 1], "New title")
+        self.assertNotIn("--body", argv)
+
+        edit_body = self.run_helper("edit", "--repo", "acme/app", "--number", "4", "--body", "Line1\nLine2")
+        self.assertTrue(edit_body["ok"])
+        argv = self.gh_calls()[-1]["argv"]
+        self.assertEqual(argv[argv.index("--body") + 1], "Line1\nLine2")
+        self.assertNotIn("--title", argv)
+
+        both = self.run_helper("edit", "--repo", "acme/app", "--number", "4", "--title", "T", "--body", "")
+        self.assertTrue(both["ok"])
+        argv = self.gh_calls()[-1]["argv"]
+        self.assertEqual(argv[argv.index("--title") + 1], "T")
+        self.assertEqual(argv[argv.index("--body") + 1], "")
+
+        calls_before = len(self.gh_calls())
+        for args in (
+            ("edit", "--repo", "acme/app", "--number", "4"),
+            ("edit", "--repo", "acme/app", "--number", "4", "--title", "   "),
+            ("edit", "--repo", "acme/app", "--number", "4", "--title", "x" * 257),
+            ("edit", "--repo", "acme/app", "--number", "4", "--title", "bad\x01title"),
+            ("edit", "--repo", "acme/app", "--number", "4", "--body", "x" * 2001),
+            ("reopen", "--repo", "acme/app;rm", "--number", "4"),
+            ("ready", "--repo", "acme/app", "--number", "0"),
+        ):
+            res = self.run_helper(*args)
+            self.assertEqual(res["error"], "bad_request", args)
+        self.assertEqual(len(self.gh_calls()), calls_before)
+
+        for args in (
+            ("--demo", "reopen", "--repo", "acme/app", "--number", "4"),
+            ("--demo", "ready", "--repo", "acme/app", "--number", "4"),
+            ("--demo", "edit", "--repo", "acme/app", "--number", "4", "--title", "T"),
+        ):
+            blocked = self.run_helper(*args)
+            self.assertFalse(blocked["ok"])
+            self.assertEqual(blocked["error"], "action_failed")
+            self.assertIn("Demo mode", blocked["message"])
+        self.assertEqual(len(self.gh_calls()), calls_before)
 
     def test_demo_mode_serves_fixture_and_blocks_actions_without_gh(self):
         self.set_scenario({})

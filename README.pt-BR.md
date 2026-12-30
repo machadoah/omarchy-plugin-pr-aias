@@ -49,7 +49,14 @@ configurado, lido, guardado ou passado em argumentos.
   corpo opcional; ambos validados e limitados a 2000 chars), merge (`m`, só
   métodos permitidos pelo repositório, fixado ao head commit exibido com
   `--match-head-commit`, sem `--admin`) e fechar (`x`, opcional apagar branch
-  com `d`). Ações de review só aparecem em PRs de outra pessoa.
+  com `d`). Ações de review só aparecem em PRs de outra pessoa. A confirmação de
+  merge também oferece **auto-merge** (`t`) e **apagar branch**, e repositório
+  que exige merge queue cai na fila em vez de falhar; o detalhe mostra
+  auto-merge/fila.
+- **Ciclo do PR**: **reabrir** PRs fechados, **marcar pronto** / **converter em
+  rascunho** (depende do plano no GitHub) e editar **título** (`T`) ou
+  **descrição** (`B`) com validação (título ≤256, descrição ≤2000) e compositor
+  de confirmação.
 - **Notificações em transições**: novo pedido de revisão, CI começando a falhar
   e PR pronto para merge. Nunca repete no restart; PR privado não expõe repo,
   número ou título.
@@ -110,11 +117,17 @@ Teclado no painel:
 | `r` | atualizar agora |
 | `Esc` | limpar busca, fechar filtro, voltar do detalhe ou fechar o painel |
 
-No detalhe: `o`, `c`, `a` (aprovar), `C` (comentar), `R` (pedir mudanças), `m`
-(merge), `x` (fechar PR), `d` (alternar apagar branch na confirmação de fechar),
-`←`/`→` alternam o método de merge na confirmação, `Esc` volta. Comentar/pedir
-mudanças abre um compositor (`Enter` envia, `Esc` cancela); comentário exige
-texto, pedir mudanças aceita comentário opcional.
+No detalhe: `o`, `c`, `a` (aprovar), `C` (comentar), `R` (pedir mudanças), `T`
+(editar título), `B` (editar descrição), `m` (merge), `x` (fechar PR), `d`
+(alternar apagar branch na confirmação de fechar/merge), `t` (alternar
+auto-merge na confirmação de merge), `←`/`→` alternam o método de merge na
+confirmação, `Esc` volta. Comentar/pedir mudanças abre um compositor (`Enter`
+envia, `Esc` cancela); comentário exige texto, pedir mudanças aceita comentário
+opcional. Editar título usa campo de uma linha (`Enter` envia); editar descrição
+usa campo multilinha (`Ctrl+Enter` envia). Botões no detalhe também expõem
+reabrir (quando fechado), marcar pronto / converter em rascunho, editar título e
+editar descrição. Quando o repositório exige merge queue, o merge cai na fila;
+auto-merge também pode ser ligado explicitamente.
 
 Clique direito no ícone da barra força a atualização. O menu de filtro lista os
 donos, o toggle de modo foco e checkboxes para marcar donos/repos do foco.
@@ -182,9 +195,10 @@ shell:
   arquivos (limitado a 50 entradas das primeiras 100) e contagens de
   comentários de discussão/inline e métodos de merge do repositório, buscados
   só ao abrir o PR.
-- `merge` / `close` / `approve` / `comment` / `request-changes`: validados,
-  com confirmação em dois passos, sem shell; merge fixado com
-  `--match-head-commit`.
+- `merge` / `close` / `approve` / `comment` / `request-changes` / `reopen` /
+  `ready` / `edit`: validados, com confirmação em dois passos, sem shell; merge
+  fixado com `--match-head-commit`, com `--auto`/`--delete-branch` e retry sem
+  método quando o GitHub exige merge queue.
 - `open` / `copy`: abrem/copiam apenas URLs `https://github.com/...` validadas.
 
 Cache, estado de eventos e política de backoff ficam em `~/.cache/omarchy-prs/`
@@ -209,7 +223,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 45 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
+A suíte tem 47 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
 em Node e checagens estáticas de fontes/i18n/manifest. O CI roda o mesmo script
 no GitHub Actions.
 

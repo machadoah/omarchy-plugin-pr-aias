@@ -129,6 +129,8 @@ query($owner: String!, $name: String!, $number: Int!) {
       body
       isDraft
       state
+      mergeQueueEntry { state position }
+      autoMergeRequest { enabledAt mergeMethod }
       createdAt
       updatedAt
       headRefName
@@ -1128,6 +1130,11 @@ def demo_detail(repo, number):
             "body": body,
             "isDraft": pr["isDraft"],
             "state": pr["state"],
+            "queued": pr["number"] == 202,
+            "queueState": "AWAITING_CHECKS" if pr["number"] == 202 else "",
+            "queuePosition": 2 if pr["number"] == 202 else 0,
+            "autoMerge": pr["number"] == 103,
+            "autoMergeAt": demo_time(1) if pr["number"] == 103 else "",
             "isPrivate": pr["isPrivate"],
             "author": pr["author"],
             "createdAt": pr["createdAt"],
@@ -1470,6 +1477,22 @@ def cmd_detail(args):
         "body": clean_body(raw.get("body"), MAX_BODY),
         "isDraft": bool(raw.get("isDraft")),
         "state": clip_identifier(raw.get("state"), 32),
+        "queued": isinstance(raw.get("mergeQueueEntry"), dict),
+        "queueState": clip_identifier(
+            raw.get("mergeQueueEntry", {}).get("state")
+            if isinstance(raw.get("mergeQueueEntry"), dict) else "",
+            32,
+        ),
+        "queuePosition": int_or_zero(
+            raw.get("mergeQueueEntry", {}).get("position")
+            if isinstance(raw.get("mergeQueueEntry"), dict) else 0,
+        ),
+        "autoMerge": isinstance(raw.get("autoMergeRequest"), dict),
+        "autoMergeAt": clean_text(
+            raw.get("autoMergeRequest", {}).get("enabledAt")
+            if isinstance(raw.get("autoMergeRequest"), dict) else "",
+            40,
+        ),
         "isPrivate": bool(repo_meta.get("isPrivate")),
         "author": clip_identifier(author_obj.get("login"), 100),
         "createdAt": clean_text(raw.get("createdAt"), 40),
@@ -1540,6 +1563,7 @@ def cmd_merge(args):
     sha = str(args.head_sha or "").strip().lower()
     if not repo or not number or not method or not SHA_RE.match(sha):
         raise HelperError("bad_request", "invalid merge request")
+    auto = bool(getattr(args, "auto", False))
     gh_args = [
         "pr",
         "merge",
@@ -1550,10 +1574,32 @@ def cmd_merge(args):
         "--match-head-commit",
         sha,
     ]
+    if auto:
+        gh_args.append("--auto")
     if args.delete_branch:
         gh_args.append("--delete-branch")
-    message = run_action(gh_args)
-    return {"ok": True, "message": message}
+    try:
+        message = run_action(gh_args)
+        return {"ok": True, "message": message, "queued": auto}
+    except HelperError as error:
+        lowered = (error.message or "").lower()
+        if "merge queue" in lowered or "merge_queue" in lowered:
+            queued_args = [
+                "pr",
+                "merge",
+                str(number),
+                "--repo",
+                repo,
+                "--match-head-commit",
+                sha,
+            ]
+            if auto:
+                queued_args.append("--auto")
+            if args.delete_branch:
+                queued_args.append("--delete-branch")
+            message = run_action(queued_args)
+            return {"ok": True, "message": message, "queued": True}
+        raise
 
 
 def cmd_close(args):
@@ -1609,6 +1655,57 @@ def cmd_comment(args):
 
 def cmd_request_changes(args):
     return submit_review(args, "--request-changes", False)
+
+
+def cmd_reopen(args):
+    demo_block(args)
+    repo = valid_repo(args.repo)
+    number = valid_number(args.number)
+    if not repo or not number:
+        raise HelperError("bad_request", "invalid repository or number")
+    message = run_action(["pr", "reopen", str(number), "--repo", repo])
+    return {"ok": True, "message": message}
+
+
+def cmd_ready(args):
+    demo_block(args)
+    repo = valid_repo(args.repo)
+    number = valid_number(args.number)
+    if not repo or not number:
+        raise HelperError("bad_request", "invalid repository or number")
+    gh_args = ["pr", "ready", str(number), "--repo", repo]
+    if getattr(args, "undo", False):
+        gh_args.append("--undo")
+    message = run_action(gh_args)
+    return {"ok": True, "message": message}
+
+
+def cmd_edit(args):
+    demo_block(args)
+    repo = valid_repo(args.repo)
+    number = valid_number(args.number)
+    if not repo or not number:
+        raise HelperError("bad_request", "invalid repository or number")
+    title = getattr(args, "title", None)
+    body = getattr(args, "body", None)
+    if title is None and body is None:
+        raise HelperError("bad_request", "nothing to edit")
+    gh_args = ["pr", "edit", str(number), "--repo", repo]
+    if title is not None:
+        raw_title = str(title)
+        if re.search(r"[\x00-\x1f\x7f]", raw_title):
+            raise HelperError("bad_request", "invalid characters in title")
+        clean_title = raw_title.strip()
+        if clean_title == "":
+            raise HelperError("bad_request", "empty title")
+        if len(clean_title) > 256:
+            raise HelperError("bad_request", "title too long")
+        gh_args.extend(["--title", clean_title])
+    if body is not None:
+        clean_description = review_body(body, False)
+        gh_args.extend(["--body", clean_description])
+    message = run_action(gh_args)
+    return {"ok": True, "message": message}
 
 
 def cmd_open(args):
@@ -1678,6 +1775,7 @@ def build_parser():
     merge_cmd.add_argument("--method", required=True)
     merge_cmd.add_argument("--head-sha", required=True)
     merge_cmd.add_argument("--delete-branch", action="store_true")
+    merge_cmd.add_argument("--auto", action="store_true")
     merge_cmd.set_defaults(handler=cmd_merge)
 
     close_cmd = sub.add_parser("close")
@@ -1702,6 +1800,24 @@ def build_parser():
     changes_cmd.add_argument("--number", required=True)
     changes_cmd.add_argument("--body", default="")
     changes_cmd.set_defaults(handler=cmd_request_changes)
+
+    reopen_cmd = sub.add_parser("reopen")
+    reopen_cmd.add_argument("--repo", required=True)
+    reopen_cmd.add_argument("--number", required=True)
+    reopen_cmd.set_defaults(handler=cmd_reopen)
+
+    ready_cmd = sub.add_parser("ready")
+    ready_cmd.add_argument("--repo", required=True)
+    ready_cmd.add_argument("--number", required=True)
+    ready_cmd.add_argument("--undo", action="store_true")
+    ready_cmd.set_defaults(handler=cmd_ready)
+
+    edit_cmd = sub.add_parser("edit")
+    edit_cmd.add_argument("--repo", required=True)
+    edit_cmd.add_argument("--number", required=True)
+    edit_cmd.add_argument("--title", default=None)
+    edit_cmd.add_argument("--body", default=None)
+    edit_cmd.set_defaults(handler=cmd_edit)
 
     open_cmd = sub.add_parser("open")
     open_cmd.add_argument("--url", required=True)

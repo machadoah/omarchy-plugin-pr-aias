@@ -21,9 +21,9 @@ estão à frente hoje.
 | Fase | Foco | Tasks | Feitas |
 | --- | --- | --- | --- |
 | P0 | Paridade mínima com os líderes | 12 | 11 |
-| P1 | Review e ciclo completo do PR | 9 | 2 |
+| P1 | Review e ciclo completo do PR | 9 | 4 |
 | P2 | Paridade estrutural e expansão | 8 | 0 |
-| **Total** | | **29** | **13** |
+| **Total** | | **29** | **15** |
 
 ---
 
@@ -201,20 +201,27 @@ estão à frente hoje.
 
 ### P1.2 Ciclo completo do PR
 
-- [ ] **P1.2.1 — Merge queue / auto-merge e delete-branch no merge** (`M`)
+- [x] **P1.2.1 — Merge queue / auto-merge e delete-branch no merge** (`M`)
   - Depende: P0.1.1.
-  - Fazer: quando o repo exigir merge queue, usar `gh pr merge --auto`/enfileirar
-    em vez de falhar; expor “auto-merge” como ação confirmada; oferecer toggle
-    “apagar branch” também no merge; mostrar estado “na fila/auto-merge
-    habilitado”.
-  - Aceite: testes com repo permitindo/não permitindo métodos e com erro de
-    merge queue; `--match-head-commit` continua sendo usado; nunca `--admin`.
+  - Feito: helper `merge --auto` e `--delete-branch`; quando `gh pr merge`
+    falha com “merge queue”, refaz sem flag de método (mantendo
+    `--match-head-commit` e opcionais) e devolve `queued: true`; painel ganhou
+    toggles Auto-merge (`t`) e Delete branch (`d`) na confirmação de merge e
+    toast `Queued merge`; detalhe busca `mergeQueueEntry`/`autoMergeRequest` e
+    mostra “in merge queue #N”/“auto-merge on”; testes de `--auto`, retry de
+    fila, delete-branch e erro de merge.
+  - Aceite atendido.
 
-- [ ] **P1.2.2 — Reabrir, draft ↔ ready e editar título/descrição** (`M`)
-  - Fazer: comandos `gh pr reopen`, `gh pr ready`, `gh pr edit --title/--body`
-    (com input limitado e confirmação); estados e botões coerentes no detalhe.
-  - Aceite: ações indisponíveis quando não fazem sentido (ex.: ready em PR já
-    pronto); validação de tamanho; testes de argv e erros.
+- [x] **P1.2.2 — Reabrir, draft ↔ ready e editar título/descrição** (`M`)
+  - Feito: comandos `reopen`, `ready` (com `--undo` para draft) e `edit`
+    (`--title`/`--body`, validação título ≤256 sem controle, descrição ≤2000
+    via `review_body`, recusa sem campos); botões no detalhe condicionais ao
+    estado (Reopen só fechado; Mark ready/Convert to draft só aberto; Merge/
+    Close/review ocultos em fechado); compositor de título (TextField,
+    `Enter` envia) e descrição (TextArea, `Ctrl+Enter` envia) com scroll
+    automático; toasts, refresh de detalhe/lista, demo bloqueado e testes de
+    argv/validação.
+  - Aceite atendido.
 
 - [ ] **P1.2.3 — Labels, assignees e gerenciar reviewers** (`M`)
   - Fazer: listar labels/assignees/reviewers no detalhe, adicionar/remover com

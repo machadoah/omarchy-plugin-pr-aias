@@ -219,6 +219,12 @@ test("parseDetail validates, clips and normalizes the detail payload", () => {
       inlineComments: 4,
       inlineThreads: 3,
       inlinePartial: true,
+      reviewDecision: "REVIEW_REQUIRED",
+      queued: true,
+      queueState: "AWAITING_CHECKS",
+      queuePosition: 2,
+      autoMerge: true,
+      autoMergeAt: "2026-12-30T20:00:00Z",
       files: [
         { path: "src/a.ts", additions: 5, deletions: 1, changeType: "MODIFIED" },
         { path: "", additions: 99, deletions: 99, changeType: "ADDED" },
@@ -244,6 +250,11 @@ test("parseDetail validates, clips and normalizes the detail payload", () => {
   assert.equal(parsed.pr.inlineComments, 4)
   assert.equal(parsed.pr.inlineThreads, 3)
   assert.equal(parsed.pr.inlinePartial, true)
+  assert.equal(parsed.pr.queued, true)
+  assert.equal(parsed.pr.queueState, "AWAITING_CHECKS")
+  assert.equal(parsed.pr.queuePosition, 2)
+  assert.equal(parsed.pr.autoMerge, true)
+  assert.equal(parsed.pr.autoMergeAt, "2026-12-30T20:00:00Z")
 
   const manyFiles = {
     ok: true,
@@ -269,6 +280,7 @@ test("parseDetail validates, clips and normalizes the detail payload", () => {
 
 test("parseAction normalizes success and failures", () => {
   assert.deepEqual(M.parseAction('{"ok":true,"message":"done"}'), { ok: true, message: "done" })
+  assert.deepEqual(M.parseAction('{"ok":true,"message":"queued","queued":true}'), { ok: true, message: "queued", queued: true })
   assert.equal(M.parseAction('{"ok":false,"error":"action_failed","message":"blocked"}').error, "action_failed")
   assert.equal(M.parseAction("").error, "action_failed")
   assert.equal(M.parseAction('{"ok":false,"error":"weird"}').error, "api_error")

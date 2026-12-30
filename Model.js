@@ -308,6 +308,11 @@ function normalizeDetail(raw) {
     inlineComments: toInt(raw.inlineComments, 0),
     inlineThreads: toInt(raw.inlineThreads, 0),
     inlinePartial: raw.inlinePartial === true,
+    queued: raw.queued === true,
+    queueState: clip(raw.queueState, 32),
+    queuePosition: toInt(raw.queuePosition, 0),
+    autoMerge: raw.autoMerge === true,
+    autoMergeAt: clip(raw.autoMergeAt, 40),
     files: files,
     totalFiles: totalFiles,
     filesTruncated: filesTruncated,
@@ -345,7 +350,11 @@ function parseAction(raw) {
     return { ok: false, error: "action_failed", message: "" }
   }
   if (!doc || typeof doc !== "object") return { ok: false, error: "action_failed", message: "" }
-  if (doc.ok === true) return { ok: true, message: clip(doc.message, 240) }
+  if (doc.ok === true) {
+    var action = { ok: true, message: clip(doc.message, 240) }
+    if (doc.queued === true) action.queued = true
+    return action
+  }
   return {
     ok: false,
     error: normalizedError(doc.error || "action_failed"),

@@ -93,6 +93,11 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("request-changes", panel)
         self.assertIn("detail.files", panel)
         self.assertIn("inline_comments", panel)
+        self.assertIn("autoMerge", panel)
+        self.assertIn("pr.reopen", panel)
+        self.assertIn("pr.mark_ready", panel)
+        self.assertIn("edit-title", panel)
+        self.assertIn("edit-body", panel)
         self.assertIn("filterOwner", (ROOT / "manifest.json").read_text(encoding="utf-8"))
 
 
