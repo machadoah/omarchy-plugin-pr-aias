@@ -56,6 +56,9 @@ Panel {
   readonly property string openMode: String(setting("openLinks", "browser")) === "webapp" ? "webapp" : "browser"
   readonly property string authoredQuerySetting: String(setting("authoredQuery", "") || "").trim()
   readonly property string reviewQuerySetting: String(setting("reviewQuery", "") || "").trim()
+  readonly property var hiddenRules: Model.parseRuleList(setting("hidden", []))
+  readonly property var focusRules: Model.parseRuleList(setting("focusOwners", []))
+  readonly property bool focusMode: settingBool("focusMode", false)
 
   // ---- State -------------------------------------------------------------
 
@@ -105,16 +108,37 @@ Panel {
   }
   readonly property var ownerAuthored: Model.filterByOwner(rawAuthored, filterKey)
   readonly property var ownerReviews: Model.filterByOwner(rawReviews, filterKey)
-  readonly property var filteredAuthored: Model.filterByQuery(ownerAuthored, searchQuery)
-  readonly property var filteredReviews: Model.filterByQuery(ownerReviews, searchQuery)
+  readonly property var scopedAuthored: Model.filterVisible(ownerAuthored, {
+    hidden: hiddenRules,
+    focusMode: focusMode,
+    focusOwners: focusRules
+  })
+  readonly property var scopedReviews: Model.filterVisible(ownerReviews, {
+    hidden: hiddenRules,
+    focusMode: focusMode,
+    focusOwners: focusRules
+  })
+  readonly property var filteredAuthored: Model.filterByQuery(scopedAuthored, searchQuery)
+  readonly property var filteredReviews: Model.filterByQuery(scopedReviews, searchQuery)
   readonly property var authoredSorted: Model.sortPrs(filteredAuthored, sortMode)
   readonly property var reviewsSorted: Model.sortPrs(filteredReviews, sortMode)
   readonly property var rowsData: Model.buildRows(authoredSorted, reviewsSorted, { groupBy: groupBy })
   readonly property var summary: Model.summary(
-    { authored: ownerAuthored, reviewRequests: ownerReviews },
+    { authored: scopedAuthored, reviewRequests: scopedReviews },
     { badge: badgeMode, countDrafts: countDrafts }
   )
+  readonly property bool scopeRestricted: filterKey !== "all"
+    || (focusMode && focusRules.length > 0)
+    || hiddenRules.length > 0
   readonly property var selectedPr: Model.findPr(rowsData, detailOpen ? detailKey : selectedId)
+  readonly property var focusMenuOptions: {
+    var out = []
+    var options = root.filterOptions
+    for (var i = 0; i < options.length; i++) {
+      if (options[i].key !== "all") out.push(options[i])
+    }
+    return out
+  }
 
   readonly property string barIcon: "󰓂"
   readonly property string barCountText: {
@@ -133,9 +157,10 @@ Panel {
     if (s.running > 0) parts.push(strings.t("bar.running").arg(Commons.I18n.formatNumber(s.running)))
     if (parts.length === 0) parts.push(strings.t("bar.idle"))
     var line = "PRs · "
-    if (root.filterKey !== "all") {
-      line += strings.t("filter.button").arg(root.filterLabel) + " · "
-    }
+    var prefix = []
+    if (root.filterKey !== "all") prefix.push(strings.t("filter.button").arg(root.filterLabel))
+    if (root.focusMode) prefix.push(strings.t("focus.badge"))
+    if (prefix.length > 0) line += prefix.join(" · ") + " · "
     line += parts.join(" · ")
     if (root.errorCode !== "") line += " · " + strings.t("error." + root.errorCode)
     return line
@@ -166,6 +191,12 @@ Panel {
     var parts = []
     if (root.rateLimitText !== "") parts.push(root.rateLimitText)
     parts.push(strings.t("group.button").arg(strings.t("group." + root.groupBy)))
+    if (root.focusMode || root.focusRules.length > 0 || root.hiddenRules.length > 0) {
+      parts.push(strings.t("focus.meta")
+        .arg(root.focusMode ? strings.t("focus.on") : strings.t("focus.off"))
+        .arg(Commons.I18n.formatNumber(root.focusRules.length))
+        .arg(Commons.I18n.formatNumber(root.hiddenRules.length)))
+    }
     if (root.data && root.data.queryWarning === "invalid_query") parts.push(strings.t("query.invalid"))
     if (root.queryFooterText !== "") parts.push(root.queryFooterText)
     return parts.join(" · ")
@@ -314,14 +345,20 @@ Panel {
       notifyFailures: root.notifyFailures,
       notifyReady: root.notifyReady
     })
-    if (root.filterKey !== "all") {
-      var scoped = []
-      for (var j = 0; j < allowed.length; j++) {
-        if (Model.ownerOf(allowed[j]) === root.filterKey) scoped.push(allowed[j])
-      }
-      allowed = scoped
+    var scoped = []
+    for (var j = 0; j < allowed.length; j++) {
+      if (root.filterKey !== "all" && Model.ownerOf(allowed[j]) !== root.filterKey) continue
+      if (!Model.isPrVisible(allowed[j], {
+        hidden: root.hiddenRules,
+        focusMode: root.focusMode,
+        focusOwners: root.focusRules
+      })) continue
+      scoped.push(allowed[j])
     }
-    var extra = root.filterKey === "all" ? (Number(more) || 0) : 0
+    allowed = scoped
+    var extra = (root.filterKey === "all" && !root.focusMode && root.hiddenRules.length === 0)
+      ? (Number(more) || 0)
+      : 0
     if (allowed.length === 0 && extra === 0) return
     if (allowed.length > 3 || extra > 0) {
       var total = allowed.length + extra
@@ -532,6 +569,44 @@ Panel {
     root.persistSetting("groupBy", root.groupBy)
   }
 
+  function toggleFocusMode() {
+    root.persistSetting("focusMode", !root.focusMode)
+  }
+
+  function focusOwnerSelected(owner) {
+    var rules = root.focusRules
+    var wanted = String(owner || "").toLowerCase()
+    if (wanted === "") return false
+    for (var i = 0; i < rules.length; i++) {
+      var rule = String(rules[i] || "")
+      if (rule.charAt(0) === "!") continue
+      var value = rule.toLowerCase()
+      if (value === wanted || value.indexOf(wanted + "/") === 0) return true
+    }
+    return false
+  }
+
+  function toggleFocusOwner(owner) {
+    var wantedKey = String(owner || "")
+    if (wantedKey === "") return
+    var wanted = wantedKey.toLowerCase()
+    var rules = root.focusRules.slice()
+    var kept = []
+    var had = false
+    for (var i = 0; i < rules.length; i++) {
+      var rule = String(rules[i] || "")
+      var raw = rule.charAt(0) === "!" ? rule.slice(1) : rule
+      var value = raw.toLowerCase()
+      if (value === wanted || value.indexOf(wanted + "/") === 0) {
+        had = true
+        continue
+      }
+      kept.push(rule)
+    }
+    if (!had) kept.push(wantedKey)
+    root.persistSetting("focusOwners", kept)
+  }
+
   function openSearch() {
     if (root.detailOpen) root.closeDetail()
     root.filterOpen = false
@@ -621,7 +696,11 @@ Panel {
   }
 
   function persistSetting(key, value) {
-    if (String(setting(key, "") || "") === String(value)) return
+    var current = setting(key, "")
+    var same = (Array.isArray(current) || Array.isArray(value))
+      ? JSON.stringify(current) === JSON.stringify(value)
+      : String(current) === String(value)
+    if (same) return
     var entry = {}
     for (var name in root.settings) {
       if (name !== "id") entry[name] = root.settings[name]
@@ -966,7 +1045,10 @@ Panel {
         else root.startConfirm("close")
       }
       onTextKey: function(t, modifiers) {
-        if (root.filterOpen) return
+        if (root.filterOpen) {
+          if (t === "F") root.toggleFocusMode()
+          return
+        }
         if (root.detailOpen) {
           if (root.confirmMode !== "") {
             if (t === "d" || t === "D") {
@@ -982,14 +1064,16 @@ Panel {
           else if (t === "c" || t === "C") root.actionCopy()
           else if (t === "a" || t === "A") root.startConfirm("approve")
           else if (t === "m" || t === "M") root.startConfirm("merge")
-          else if (t === "f" || t === "F") root.toggleFilter()
+          else if (t === "f") root.toggleFilter()
+          else if (t === "F") root.toggleFocusMode()
           else if (t === "/") root.openSearch()
           else if (t === "r" || t === "R") root.refresh(true)
         } else {
           if (t === "o" || t === "O") root.actionOpen()
           else if (t === "c" || t === "C") root.actionCopy()
           else if (t === "/") root.openSearch()
-          else if (t === "f" || t === "F") root.toggleFilter()
+          else if (t === "f") root.toggleFilter()
+          else if (t === "F") root.toggleFocusMode()
           else if (t === "s" || t === "S") root.toggleSort()
           else if (t === "g" || t === "G") root.toggleGroup()
           else if (t === "r" || t === "R") root.refresh(true)
@@ -1196,6 +1280,117 @@ Panel {
 
                     Text {
                       visible: modelData.key === root.filterKey
+                      textFormat: Text.PlainText
+                      anchors.right: parent.right
+                      anchors.rightMargin: Style.space(8)
+                      anchors.verticalCenter: parent.verticalCenter
+                      text: "󰄬"
+                      color: root.accentColor
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.bodySmall
+                    }
+                  }
+                }
+
+                Rectangle {
+                  width: filterColumn.width
+                  height: 1
+                  color: Util.alpha(root.contentForeground, 0.12)
+                }
+
+                Rectangle {
+                  width: filterColumn.width
+                  height: Style.space(32)
+                  radius: Style.cornerRadius
+                  color: focusToggleMouse.containsMouse
+                    ? Style.hoverFillFor(root.contentForeground, root.accentColor)
+                    : "transparent"
+
+                  MouseArea {
+                    id: focusToggleMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.toggleFocusMode()
+                  }
+
+                  Text {
+                    textFormat: Text.PlainText
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: Style.space(8)
+                    anchors.rightMargin: Style.space(28)
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    text: strings.t("focus.mode").arg(root.focusMode ? strings.t("focus.on") : strings.t("focus.off"))
+                    color: root.contentForeground
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.bodySmall
+                    font.bold: root.focusMode
+                  }
+
+                  Text {
+                    visible: root.focusMode
+                    textFormat: Text.PlainText
+                    anchors.right: parent.right
+                    anchors.rightMargin: Style.space(8)
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "󰄬"
+                    color: root.accentColor
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.bodySmall
+                  }
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  elide: Text.ElideRight
+                  topPadding: Style.space(4)
+                  text: strings.t("focus.owners").toUpperCase()
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.caption
+                  font.bold: true
+                  font.letterSpacing: 1
+                }
+
+                Repeater {
+                  model: root.focusMenuOptions
+                  Rectangle {
+                    required property var modelData
+                    required property int index
+                    width: filterColumn.width
+                    height: Style.space(32)
+                    radius: Style.cornerRadius
+                    color: focusRowMouse.containsMouse
+                      ? Style.hoverFillFor(root.contentForeground, root.accentColor)
+                      : "transparent"
+
+                    MouseArea {
+                      id: focusRowMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.toggleFocusOwner(modelData.key)
+                    }
+
+                    Text {
+                      textFormat: Text.PlainText
+                      anchors.left: parent.left
+                      anchors.right: parent.right
+                      anchors.leftMargin: Style.space(8)
+                      anchors.rightMargin: Style.space(28)
+                      anchors.verticalCenter: parent.verticalCenter
+                      elide: Text.ElideRight
+                      text: modelData.labelKey ? strings.t(modelData.labelKey) : modelData.label
+                      color: root.contentForeground
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.bodySmall
+                    }
+
+                    Text {
+                      visible: root.focusOwnerSelected(modelData.key)
                       textFormat: Text.PlainText
                       anchors.right: parent.right
                       anchors.rightMargin: Style.space(8)
@@ -1559,7 +1754,7 @@ Panel {
                     ? strings.t("bar.loading")
                     : (root.searchQuery.trim() !== "" && root.data !== null
                       ? strings.t("empty.search_title")
-                      : (root.filterKey !== "all" && root.data !== null
+                      : (root.scopeRestricted && root.data !== null
                         ? strings.t("empty.filtered_title")
                         : strings.t("empty.title")))
                   color: root.contentForeground
@@ -1573,7 +1768,7 @@ Panel {
                   anchors.horizontalCenter: parent.horizontalCenter
                   text: root.searchQuery.trim() !== ""
                     ? strings.t("empty.search_body")
-                    : (root.filterKey !== "all"
+                    : (root.scopeRestricted
                       ? strings.t("empty.filtered_body")
                       : strings.t("empty.body"))
                   color: root.dimForeground

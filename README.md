@@ -77,6 +77,7 @@ Teclado no painel:
 | `f` | abrir/fechar filtro por dono |
 | `s` | alternar ordenação (status → data → atualização → mais antigos) |
 | `g` | alternar agrupamento (dono → repositório → desligado) |
+| `F` | ligar/desligar modo foco (multi-dono/repo definido em `focusOwners`) |
 | `r` | atualizar agora |
 | `Esc` | limpar busca, fechar filtro, voltar do detalhe ou fechar o painel |
 
@@ -106,6 +107,9 @@ Settings > Plugins):
 | `filterOwner` | `""` | Dono selecionado no filtro; vazio = todos. Atualizado pelo painel. |
 | `sortBy` | `status` | Ordenação do painel: `status`, `date` (criação mais recente), `updated` ou `age` (mais antigos primeiro). |
 | `groupBy` | `owner` | Agrupar linhas por `owner`, `repo` ou `none` (desligado). |
+| `focusMode` | `false` | Modo foco: restringe painel, barra, tooltip e notificações aos itens de `focusOwners`. Lista vazia não altera nada. |
+| `focusOwners` | `[]` | Donos/repos do modo foco: `["acme", "beta/repo", "!acme/secret"]` (positivos exigem match; `!` exclui). Pode ser marcado no menu de filtro (linhas de dono) ou via `omarchy bar set ... --json`. |
+| `hidden` | `[]` | Donos/repos ocultos em tudo: `["acme", "!acme/keep"]` oculta a org exceto `acme/keep`; `acme/secret` oculta um repo explícito. |
 | `authoredQuery` | `""` | Query de busca do GitHub para seus PRs abertos. Vazio usa o padrão; precisa conter `is:pr` (ganha `archived:false` e `sort:updated-desc` se faltarem). Query inválida cai no padrão com aviso. |
 | `reviewQuery` | `""` | Idem para pedidos de revisão (`review-requested:@me` por padrão). |
 

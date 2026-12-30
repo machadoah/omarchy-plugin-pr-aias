@@ -430,6 +430,111 @@ function filterByQuery(list, query) {
   return items.filter(function(pr) { return prMatchesQuery(pr, query) })
 }
 
+function parseRuleList(value) {
+  var raw = []
+  if (Array.isArray(value)) raw = value
+  else if (typeof value === "string") raw = value.split(/[,\n]+/)
+  else return []
+  var out = []
+  var seen = {}
+  for (var i = 0; i < raw.length; i++) {
+    if (out.length >= 100) break
+    if (typeof raw[i] !== "string") continue
+    var text = raw[i].trim()
+    if (text === "" || text.length > 140) continue
+    var negated = text.charAt(0) === "!"
+    if (negated) text = text.slice(1).trim()
+    if (text === "" || text.indexOf("..") >= 0) continue
+    var valid = false
+    if (text.indexOf("/") >= 0) {
+      var parts = text.split("/")
+      if (parts.length === 2) {
+        valid = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(parts[0]) && /^[A-Za-z0-9._-]{1,100}$/.test(parts[1])
+      }
+    } else {
+      valid = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(text)
+    }
+    if (!valid) continue
+    var rule = (negated ? "!" : "") + text
+    var dedupe = rule.toLowerCase()
+    if (seen[dedupe]) continue
+    seen[dedupe] = true
+    out.push(rule)
+  }
+  return out
+}
+
+function ruleMatchesPr(rule, pr) {
+  var text = String(rule || "")
+  if (text.charAt(0) === "!") text = text.slice(1)
+  var lower = text.toLowerCase()
+  var repo = String(pr && pr.repo ? pr.repo : "").toLowerCase()
+  if (repo === "") return false
+  var owner = repo.indexOf("/") >= 0 ? repo.slice(0, repo.indexOf("/")) : repo
+  if (lower.indexOf("/") >= 0) return lower === repo
+  return lower === owner
+}
+
+function isHiddenPr(pr, hiddenRules) {
+  var rules = Array.isArray(hiddenRules) ? hiddenRules : parseRuleList(hiddenRules)
+  if (rules.length === 0 || !pr) return false
+  var repo = String(pr.repo || "").toLowerCase()
+  var owner = ownerOf(pr).toLowerCase()
+  var allowedByException = false
+  var explicitHiddenRepo = false
+  var hiddenByOwner = false
+  for (var i = 0; i < rules.length; i++) {
+    var rule = String(rules[i] || "")
+    var negated = rule.charAt(0) === "!"
+    var value = (negated ? rule.slice(1) : rule).toLowerCase()
+    if (value.indexOf("/") >= 0) {
+      if (value === repo) {
+        if (negated) allowedByException = true
+        else explicitHiddenRepo = true
+      }
+    } else if (value === owner) {
+      if (negated) allowedByException = true
+      else hiddenByOwner = true
+    }
+  }
+  if (explicitHiddenRepo) return true
+  if (!hiddenByOwner) return false
+  return !allowedByException
+}
+
+function isInFocus(pr, focusMode, focusRules) {
+  if (focusMode !== true) return true
+  var rules = Array.isArray(focusRules) ? focusRules : parseRuleList(focusRules)
+  if (rules.length === 0 || !pr) return true
+  var hasPositive = false
+  var positiveMatch = false
+  for (var i = 0; i < rules.length; i++) {
+    var rule = String(rules[i] || "")
+    var negated = rule.charAt(0) === "!"
+    var matches = ruleMatchesPr(rule, pr)
+    if (negated) {
+      if (matches) return false
+    } else {
+      hasPositive = true
+      if (matches) positiveMatch = true
+    }
+  }
+  if (!hasPositive) return true
+  return positiveMatch
+}
+
+function isPrVisible(pr, options) {
+  var opts = options && typeof options === "object" ? options : {}
+  if (isHiddenPr(pr, opts.hidden)) return false
+  if (!isInFocus(pr, opts.focusMode === true, opts.focusOwners)) return false
+  return true
+}
+
+function filterVisible(list, options) {
+  var items = toArray(list)
+  return items.filter(function(pr) { return isPrVisible(pr, options) })
+}
+
 function filterByOwner(list, owner) {
   var items = decorateList(list)
   if (!owner || owner === "all") return items
@@ -729,6 +834,12 @@ if (typeof module !== "undefined" && module.exports) {
     filterByOwner: filterByOwner,
     prMatchesQuery: prMatchesQuery,
     filterByQuery: filterByQuery,
+    parseRuleList: parseRuleList,
+    ruleMatchesPr: ruleMatchesPr,
+    isHiddenPr: isHiddenPr,
+    isInFocus: isInFocus,
+    isPrVisible: isPrVisible,
+    filterVisible: filterVisible,
     sortPrs: sortPrs,
     summary: summary,
     buildRows: buildRows,

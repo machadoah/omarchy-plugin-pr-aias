@@ -20,10 +20,10 @@ estão à frente hoje.
 
 | Fase | Foco | Tasks | Feitas |
 | --- | --- | --- | --- |
-| P0 | Paridade mínima com os líderes | 12 | 7 |
+| P0 | Paridade mínima com os líderes | 12 | 8 |
 | P1 | Review e ciclo completo do PR | 9 | 0 |
 | P2 | Paridade estrutural e expansão | 8 | 0 |
-| **Total** | | **29** | **7** |
+| **Total** | | **29** | **8** |
 
 ---
 
@@ -95,17 +95,22 @@ estão à frente hoje.
   - Aceite atendido: testes de `filterByQuery`/`prMatchesQuery` e teste de
     QML sem AutoText (fontes estáticas).
 
-- [ ] **P0.2.2 — Focus mode multi-dono e ocultar/mutar repos** (`M`)
+- [x] **P0.2.2 — Focus mode multi-dono e ocultar/mutar repos** (`M`)
   - Depende: P0.2.1 (opcional para layout).
   - Área: `Panel.qml`, `Model.js`, `manifest.json` (schema/defaults),
     `shell.json`.
-  - Fazer: permitir selecionar vários donos/repos no filtro (multi-select) e
-    configurar `hidden`/`muted` (org ou `owner/repo`, com exceções `!owner/repo`)
-    que somem do painel/barra/notificações; persistir como `focusOwners`,
-    `hidden`/`focus` no entry do widget; indicar “modo foco” na barra/tooltip.
-  - Aceite: filtro existente de um dono continua compatível; ocultar org não
-    esconde repositório explicitamente permitido; notificações e badge nunca
-    contam itens ocultos; testes de parsing/validação dos padrões e migração.
+  - Feito: `Model.parseRuleList` valida `owner`, `owner/repo` e exceções `!`
+    (dedupe, limite 100); `hidden` oculta org/repo com exceção explícita
+    (`["acme","!acme/keep"]`) e repo explícito vence exceção; `focusMode`
+    restringe por múltiplos `focusOwners` com regras negativas; pipeline do
+    painel aplica dono → ocultos/foco → busca; barra, tooltip, contadores e
+    notificações respeitam o escopo; menu de filtro ganhou toggle de foco e
+    checkboxes de donos (multi-select); `F` alterna foco; rodapé mostra
+    `Focus: on/off (n rules) · hidden: n`; settings `focusMode`, `focusOwners`
+    e `hidden` no manifest/schema/README.
+  - Aceite atendido: testes de parsing/validação, exceções de ocultação, foco
+    multi-dono/negativo, `filterVisible` em linhas/eventos e troca de conta;
+    verificado ao vivo (foco em `machadoah`, menu com checkboxes).
 
 - [x] **P0.2.3 — Query customizável** (`P`)
   - Depende: P0.1.1/P0.1.3 para respeitar orçamento.

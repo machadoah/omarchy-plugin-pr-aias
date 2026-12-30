@@ -337,6 +337,80 @@ test("filterByQuery matches title, repo, number, author and multiple tokens", ()
   assert.deepEqual(M.filterByQuery(owners, "api").map(item => item.number), [99])
 })
 
+test("parseRuleList validates, normalizes and dedupes hidden/focus rules", () => {
+  assert.deepEqual(
+    M.parseRuleList(["acme", "!acme/keep", " acme ", "acme/app", "bad name", "a/b/c", "acme/../x", "!bad;", "", null, 42]),
+    ["acme", "!acme/keep", "acme/app"]
+  )
+  assert.deepEqual(M.parseRuleList("acme, !acme/keep\nbeta/repo"), ["acme", "!acme/keep", "beta/repo"])
+  assert.deepEqual(M.parseRuleList(""), [])
+  assert.deepEqual(M.parseRuleList({}), [])
+  assert.deepEqual(M.parseRuleList(null), [])
+  assert.deepEqual(M.parseRuleList(Array.from({ length: 150 }, (_, index) => `org${index}`)).length, 100)
+})
+
+test("hidden rules honor orgs, repo overrides and explicit exceptions", () => {
+  const app = pr({ repo: "acme/app" })
+  const keep = pr({ repo: "acme/keep" })
+  const secret = pr({ repo: "acme/secret" })
+  const other = pr({ repo: "beta/app" })
+
+  assert.equal(M.isHiddenPr(app, ["acme"]), true)
+  assert.equal(M.isHiddenPr(keep, ["acme", "!acme/keep"]), false)
+  assert.equal(M.isHiddenPr(app, ["acme", "!acme/keep"]), true)
+  assert.equal(M.isHiddenPr(other, ["acme", "!acme/keep"]), false)
+  assert.equal(M.isHiddenPr(pr({ repo: "ACME/App" }), ["acme"]), true)
+  assert.equal(M.isHiddenPr(secret, ["acme", "acme/secret", "!acme/keep"]), true)
+  assert.equal(M.isHiddenPr(keep, ["acme", "acme/keep", "!acme/keep"]), true)
+  assert.equal(M.isHiddenPr(keep, ["!acme/keep"]), false)
+  assert.equal(M.isHiddenPr(keep, []), false)
+  assert.equal(M.isHiddenPr(keep, M.parseRuleList("acme, !acme/keep")), false)
+})
+
+test("focus mode filters by multiple owners/repos and negative rules", () => {
+  const app = pr({ repo: "acme/app" })
+  const secret = pr({ repo: "acme/secret" })
+  const betaRepo = pr({ repo: "beta/repo" })
+  const betaOther = pr({ repo: "beta/other" })
+
+  assert.equal(M.isInFocus(app, false, ["acme"]), true)
+  assert.equal(M.isInFocus(app, true, []), true)
+  assert.equal(M.isInFocus(app, true, ["acme"]), true)
+  assert.equal(M.isInFocus(betaOther, true, ["acme"]), false)
+  assert.equal(M.isInFocus(app, true, ["acme", "beta/repo", "!acme/secret"]), true)
+  assert.equal(M.isInFocus(secret, true, ["acme", "beta/repo", "!acme/secret"]), false)
+  assert.equal(M.isInFocus(betaRepo, true, ["acme", "beta/repo", "!acme/secret"]), true)
+  assert.equal(M.isInFocus(betaOther, true, ["acme", "beta/repo", "!acme/secret"]), false)
+  assert.equal(M.isInFocus(app, true, ["!acme"]), false)
+  assert.equal(M.isInFocus(betaOther, true, ["!acme"]), true)
+})
+
+test("filterVisible combines hidden rules, focus mode and event-shaped rows", () => {
+  const list = [
+    pr({ repo: "acme/app", number: 1 }),
+    pr({ repo: "acme/keep", number: 2 }),
+    pr({ repo: "acme/secret", number: 3 }),
+    pr({ repo: "beta/app", number: 4 }),
+    pr({ repo: "beta/repo", number: 5 })
+  ]
+  const visible = M.filterVisible(list, {
+    hidden: ["acme", "!acme/keep", "acme/secret"],
+    focusMode: true,
+    focusOwners: ["acme", "beta/repo"]
+  })
+  assert.deepEqual(visible.map(item => item.number), [2, 5])
+  assert.equal(M.isPrVisible({ repo: "acme/app", kind: "review_request" }, {
+    hidden: ["acme"],
+    focusMode: false,
+    focusOwners: []
+  }), false)
+  assert.equal(M.isPrVisible({ repo: "acme/keep" }, {
+    hidden: ["acme", "!acme/keep"],
+    focusMode: false,
+    focusOwners: []
+  }), true)
+})
+
 test("validRepo and validUrl reject unsafe shapes", () => {
   assert.equal(M.validRepo("acme/app"), "acme/app")
   assert.equal(M.validRepo("acme/../app"), "")

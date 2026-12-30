@@ -50,6 +50,9 @@
       "filterOwner": "",
       "sortBy": "status",
       "groupBy": "owner",
+      "focusMode": false,
+      "focusOwners": [],
+      "hidden": [],
       "authoredQuery": "",
       "reviewQuery": ""
     },
@@ -171,6 +174,27 @@
           "none"
         ],
         "defaultValue": "owner"
+      },
+      {
+        "key": "focusMode",
+        "type": "boolean",
+        "label": "Focus mode",
+        "description": "Restrict the panel, bar summary and notifications to the owners/repos in the focus owners list. With an empty list focus mode changes nothing.",
+        "defaultValue": false
+      },
+      {
+        "key": "focusOwners",
+        "type": "array",
+        "label": "Focus owners",
+        "description": "Owners or repositories kept in focus mode: acme, acme/repo or !acme/repo to exclude. Editable in the filter menu (owner rows) or with omarchy bar set --json.",
+        "defaultValue": []
+      },
+      {
+        "key": "hidden",
+        "type": "array",
+        "label": "Hidden owners or repositories",
+        "description": "Owners or repositories hidden everywhere: acme hides the whole org, acme/secret hides one repo, and !acme/keep explicitly keeps a repo visible under a hidden org. Example: [\"acme\", \"!acme/keep\"].",
+        "defaultValue": []
       },
       {
         "key": "authoredQuery",
