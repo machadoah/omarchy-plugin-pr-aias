@@ -57,6 +57,12 @@ Panel {
   readonly property string openMode: String(setting("openLinks", "browser")) === "webapp" ? "webapp" : "browser"
   readonly property string authoredQuerySetting: String(setting("authoredQuery", "") || "").trim()
   readonly property string reviewQuerySetting: String(setting("reviewQuery", "") || "").trim()
+  readonly property string hostSetting: {
+    var host = Model.validHost(String(setting("host", "github.com") || ""))
+    return host !== "" ? host : "github.com"
+  }
+  readonly property string accountSetting: String(setting("account", "") || "").trim()
+  readonly property var availableAccounts: data && Array.isArray(data.accounts) ? data.accounts : []
   readonly property var hiddenRules: Model.parseRuleList(setting("hidden", []))
   readonly property var focusRules: Model.parseRuleList(setting("focusOwners", []))
   readonly property bool focusMode: settingBool("focusMode", false)
@@ -393,7 +399,9 @@ Panel {
       "--limit", String(root.maxItems),
       "--cache-seconds", forced ? "0" : "10",
       "--authored-query", root.authoredQuerySetting,
-      "--review-query", root.reviewQuerySetting
+      "--review-query", root.reviewQuerySetting,
+      "--host", root.hostSetting,
+      "--account", root.accountSetting
     ])
     if (forced) cmd.push("--force")
     listProc.command = cmd
@@ -1221,6 +1229,69 @@ Panel {
     root.runAction("undo-read", ["undo-read", "--thread-id", root.undoThreadId])
   }
 
+  function identityLogin() {
+    if (root.data && root.data.account) return root.data.account
+    return root.accountSetting
+  }
+
+  function identityShortLabel() {
+    var login = root.identityLogin()
+    var host = root.hostSetting
+    if (login === "") return host
+    return host === "github.com" ? "@" + login : "@" + login + "@" + host
+  }
+
+  function identityList() {
+    var list = root.availableAccounts
+    if (Array.isArray(list) && list.length > 0) return list
+    return [{ host: root.hostSetting, login: root.identityLogin(), active: true }]
+  }
+
+  function currentIdentityIndex(list) {
+    var host = root.hostSetting
+    var login = root.identityLogin()
+    var fallback = -1
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].host !== host) continue
+      if (root.accountSetting !== ""
+          && String(list[i].login).toLowerCase() === root.accountSetting.toLowerCase()) return i
+      if (root.accountSetting === "" && list[i].active === true) return i
+      if (list[i].login === login && fallback < 0) fallback = i
+    }
+    return fallback >= 0 ? fallback : 0
+  }
+
+  function persistIdentity(host, login) {
+    var validHost = Model.validHost(host) || "github.com"
+    var entry = {}
+    for (var name in root.settings) {
+      if (name !== "id") entry[name] = root.settings[name]
+    }
+    entry.id = root.moduleName
+    entry.host = validHost
+    entry.account = String(login || "")
+    root.settings = entry
+    if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function")
+      root.bar.shell.updateEntryInline(root.moduleName, entry)
+    root.closeDetail()
+    root.data = null
+    root.errorCode = ""
+    root.errorDetail = ""
+    root.selectedId = ""
+    root.toast = ""
+    root.refresh(true)
+  }
+
+  function cycleIdentity() {
+    var list = root.identityList()
+    if (list.length <= 1) {
+      root.showToast(strings.t("account.none"), false)
+      return
+    }
+    var next = list[(root.currentIdentityIndex(list) + 1) % list.length]
+    root.persistIdentity(next.host, next.login)
+  }
+
   function openDetailFor(pr) {
     if (!pr) return
     if (pr.inbox === true || pr.recent === true) {
@@ -1267,7 +1338,10 @@ Panel {
     root.detailRequestKey = root.detailKey
     var detailCmd = ["python3", root.helperPath]
     if (root.demoMode) detailCmd.push("--demo")
-    detailCmd = detailCmd.concat(["detail", "--repo", parts[0], "--number", parts[1]])
+    detailCmd = detailCmd.concat([
+      "detail", "--repo", parts[0], "--number", parts[1],
+      "--host", root.hostSetting, "--account", root.accountSetting
+    ])
     detailProc.command = detailCmd
     detailProc.running = true
   }
@@ -1385,7 +1459,9 @@ Panel {
     root.actionKind = kind
     var actionCmd = ["python3", root.helperPath]
     if (root.demoMode) actionCmd.push("--demo")
-    actionProc.command = actionCmd.concat(args)
+    actionProc.command = actionCmd.concat(args).concat([
+      "--host", root.hostSetting, "--account", root.accountSetting
+    ])
     actionProc.running = true
   }
 
@@ -1831,6 +1907,17 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(6)
 
+              Button {
+                text: root.identityShortLabel()
+                tooltipText: strings.t("account.tooltip").arg(root.identityShortLabel())
+                fontSize: Style.font.bodySmall
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                enabled: root.identityList().length > 1
+                opacity: enabled ? 1 : 0.78
+                onClicked: root.cycleIdentity()
+              }
               Button {
                 iconText: "󰍉"
                 tooltipText: strings.t("search.button")

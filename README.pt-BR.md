@@ -25,6 +25,15 @@ configurado, lido, guardado ou passado em argumentos.
 - **Painel** com duas seções — pedidos de revisão e seus PRs abertos —
   ordenáveis por status, data de criação, atualização recente ou mais antigos,
   e agrupáveis por dono, repositório ou sem agrupamento.
+- **Multi-conta e GitHub Enterprise**: configure `host` (hostname HTTPS sem
+  scheme/path/porta; padrão `github.com`) e `account` (vazio = conta ativa do
+  `gh` no host), ou clique no botão de conta no cabeçalho do painel para
+  alternar entre todas as identidades de `gh auth status --json hosts` e
+  persistir a escolha. Autentique hosts/contas adicionais com
+  `gh auth login --hostname <host>`. Chamadas GraphQL/REST usam o host
+  selecionado, ações usam `HOST/OWNER/REPO`, e links canônicos, checks,
+  notificações e `open`/`copy` são validados por host. Cache, estado de eventos,
+  política e undo da inbox ficam isolados por host+conta.
 - **Filtro persistente por dono** (`f`): todos, `@você` ou uma organização
   presente nos PRs; salvo em `shell.json` (`filterOwner`) e aplicado
   globalmente.
@@ -189,6 +198,8 @@ Settings > Plugins:
 | `openLinks` | `browser` | `browser` (xdg-open) ou `webapp` (omarchy-launch-webapp). |
 | `maxItems` | `50` | Máximo de PRs por seção (10–300, paginado em lotes de 100). |
 | `filterOwner` | `""` | Dono selecionado no filtro; vazio = todos. Atualizado pelo painel. |
+| `host` | `github.com` | Hostname do GitHub (HTTPS, sem scheme/path/porta), ex. `ghe.example.com`. Autentique antes com `gh auth login --hostname <host>`. |
+| `account` | `""` | Login no host selecionado; vazio usa a conta ativa do `gh`. Atualizado pelo seletor de conta/host do painel. |
 | `sortBy` | `status` | `status`, `date`, `updated` ou `age`. Alternar com `s`. |
 | `groupBy` | `owner` | `owner`, `repo` ou `none`. Alternar com `g`. |
 | `focusMode` | `false` | Restringe painel/barra/notificações a `focusOwners`. Lista vazia não altera nada. |
@@ -256,15 +267,29 @@ shell:
   `PATCH /notifications/threads/{id}` / `PUT /notifications`, nunca sem
   confirmação; `undo-read --thread-id ID|all` só restaura localmente pelo
   snapshot de undo por conta (sem mutation no GitHub).
-- `open` / `copy`: abrem/copiam apenas URLs `https://github.com/...` validadas.
+- `open` / `copy`: abrem/copiam apenas URLs validadas contra o host selecionado
+  (`https://<host>/...`).
+- `--host HOST` / `--account LOGIN`: todo comando aceita essas flags de
+  identidade (padrão `github.com`, conta ativa). GraphQL e REST recebem
+  `--hostname HOST`; ações usam `--repo HOST/OWNER/REPO` (omitido em
+  github.com para manter o argv existente); selecionar conta não ativa de um
+  host roda `gh auth switch --hostname HOST --user LOGIN` antes.
 
-Cache, estado de eventos e política de backoff ficam em `~/.cache/omarchy-prs/`
-(diretório `700`, arquivos `600`) separados pela conta ativa do `gh`
-(`cache-<login>.json`, `state-<login>.json`, `policy-<login>.json`,
-`inbox-<login>.json`); a conta é
-resolvida com `gh auth status --json hosts` e nenhum token é lido ou salvo. Um
-cache curto evita requisições duplicadas entre monitores. Eventos saem só na
+Cache, estado de eventos, undo da inbox e política de backoff ficam em
+`~/.cache/omarchy-prs/` (diretório `700`, arquivos `600`) separados por host e
+conta do `gh` (`cache-<login>.json`, `state-<login>.json`, `policy-<login>.json`,
+`inbox-<login>.json` em github.com; `cache-<host>_<login>.json` e arquivos
+`state-`/`policy-`/`inbox-` equivalentes em hosts Enterprise). A lista de contas
+vem de `gh auth status --json hosts`; nenhum token é lido ou salvo. Um cache
+curto evita requisições duplicadas entre monitores. Eventos saem só na
 requisição que avança o estado, então notificações não repetem.
+
+**Limitações:** `host` deve ser um hostname (HTTPS é sempre usado; scheme,
+path e porta são rejeitados). O `gh` guarda uma conta ativa por host, então
+trocar entre contas do mesmo host altera a conta ativa global do `gh`
+(`gh auth switch`); hosts diferentes ficam independentes. Notificações aceitam
+assuntos issue/PR; assuntos não suportados são descartados do payload. Modo
+demo sempre usa `github.com`.
 
 Falhas e rate limit usam backoff progressivo (1m → 2m → 4m… teto 15m) e leem
 `Retry-After`/`X-RateLimit-Reset` do `gh api --include` mais o campo `rateLimit`
@@ -281,7 +306,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 62 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
+A suíte tem 64 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
 em Node e checagens estáticas de fontes/i18n/manifest. O CI roda o mesmo script
 no GitHub Actions.
 

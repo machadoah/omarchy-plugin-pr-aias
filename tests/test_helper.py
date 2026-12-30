@@ -47,12 +47,22 @@ if args[:2] == ["auth", "status"]:
     if scenario.get("auth_error"):
         sys.stderr.write(scenario["auth_error"] + "\n")
         sys.exit(1)
-    print(json.dumps({"hosts": {"github.com": [{
-        "state": "success",
-        "active": True,
-        "host": "github.com",
-        "login": scenario.get("login", "tester"),
-    }]}}))
+    hosts = scenario.get("hosts")
+    if hosts is None:
+        hosts = {"github.com": [{
+            "state": "success",
+            "active": True,
+            "host": "github.com",
+            "login": scenario.get("login", "tester"),
+        }]}
+    print(json.dumps({"hosts": hosts}))
+    sys.exit(0)
+
+if args[:2] == ["auth", "switch"]:
+    if scenario.get("auth_switch_error"):
+        sys.stderr.write(scenario["auth_switch_error"] + "\n")
+        sys.exit(1)
+    print("Switched account")
     sys.exit(0)
 
 if args and args[0] == "api" and any(a.startswith("notifications") for a in args):
@@ -1516,6 +1526,239 @@ class HelperTest(unittest.TestCase):
         headers = [latest[i + 1] for i, value in enumerate(latest[:-1]) if value == "-H"]
         self.assertIn('If-None-Match: "etag-two"', headers)
         self.assertIn("If-Modified-Since: Wed, 30 Dec 2026 21:00:00 GMT", headers)
+
+    def test_multi_host_accounts_cache_urls_and_actions(self):
+        hosts = {
+            "github.com": [
+                {"state": "success", "active": True, "host": "github.com", "login": "alice"},
+                {"state": "success", "active": False, "host": "github.com", "login": "bob"},
+            ],
+            "ghe.example.com": [
+                {"state": "success", "active": True, "host": "ghe.example.com", "login": "bob"},
+            ],
+            "ghe.other.com": [
+                {"state": "success", "active": True, "host": "ghe.other.com", "login": "alice"},
+            ],
+        }
+        enterprise_list = self.list_response(
+            [pr_node(1, "Enterprise PR", "acme/app")],
+            [],
+            mentions=[inbox_node(7, "Enterprise mention", "acme/app", kind="Issue")],
+            recent=[recent_node(8, "Enterprise merged", "acme/app", merged=True)],
+        )
+        enterprise_list["viewer"] = {"login": "bob"}
+        notifications = [
+            {
+                "id": "9201", "unread": True, "reason": "mention",
+                "updated_at": "2026-12-29T12:00:00Z",
+                "subject": {
+                    "title": "Enterprise notification",
+                    "url": "https://ghe.example.com/api/v3/repos/acme/app/issues/9",
+                    "type": "Issue",
+                },
+                "repository": {"full_name": "acme/app", "private": False},
+            }
+        ]
+        scenario = {
+            "hosts": hosts,
+            "list": enterprise_list,
+            "notifications": notifications,
+        }
+        self.set_scenario(scenario)
+        enterprise = self.run_helper(
+            "list", "--limit", "10", "--cache-seconds", "0",
+            "--host", "ghe.example.com",
+        )
+        self.assertTrue(enterprise["ok"])
+        self.assertEqual(enterprise["host"], "ghe.example.com")
+        self.assertEqual(enterprise["account"], "bob")
+        self.assertEqual(enterprise["viewer"], "bob")
+        self.assertEqual(
+            [(entry["host"], entry["login"]) for entry in enterprise["accounts"]],
+            [("github.com", "alice"), ("github.com", "bob"),
+             ("ghe.example.com", "bob"), ("ghe.other.com", "alice")],
+        )
+        self.assertEqual(enterprise["authored"][0]["url"], "https://ghe.example.com/acme/app/pull/1")
+        self.assertEqual(
+            enterprise["inbox"]["mentions"][0]["url"],
+            "https://ghe.example.com/acme/app/issues/7",
+        )
+        self.assertEqual(enterprise["recent"][0]["url"], "https://ghe.example.com/acme/app/pull/8")
+        self.assertEqual(enterprise["inbox"]["notifications"][0]["url"], "https://ghe.example.com/acme/app/issues/9")
+        self.assertTrue((self.state_dir / "cache-ghe.example.com_bob.json").exists())
+        self.assertTrue((self.state_dir / "state-ghe.example.com_bob.json").exists())
+        self.assertTrue((self.state_dir / "policy-ghe.example.com_bob.json").exists())
+        gql_call = self.graphql_calls()[-1]
+        self.assertEqual(gql_call["argv"][:2], ["api", "graphql"])
+        self.assertIn("--hostname", gql_call["argv"])
+        self.assertEqual(gql_call["argv"][gql_call["argv"].index("--hostname") + 1], "ghe.example.com")
+        notification_call = [
+            call["argv"] for call in self.gh_calls()
+            if call["argv"] and call["argv"][0] == "api"
+            and any(arg.startswith("notifications") for arg in call["argv"])
+        ][-1]
+        self.assertIn("--hostname", notification_call)
+        self.assertEqual(
+            notification_call[notification_call.index("--hostname") + 1], "ghe.example.com"
+        )
+        enterprise_cache = json.loads(
+            (self.state_dir / "cache-ghe.example.com_bob.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(enterprise_cache["host"], "ghe.example.com")
+        self.assertEqual(enterprise_cache["login"], "bob")
+
+        # Same login on a different Enterprise host has its own cache key.
+        other_list = self.list_response([pr_node(2, "Other host", "acme/app")], [])
+        other_list["viewer"] = {"login": "alice"}
+        scenario["list"] = other_list
+        self.set_scenario(scenario)
+        other = self.run_helper(
+            "list", "--limit", "10", "--cache-seconds", "0",
+            "--host", "ghe.other.com",
+        )
+        self.assertTrue(other["ok"])
+        self.assertEqual(other["authored"][0]["url"], "https://ghe.other.com/acme/app/pull/2")
+        self.assertTrue((self.state_dir / "cache-ghe.other.com_alice.json").exists())
+        self.assertFalse((self.state_dir / "cache-alice.json").exists())
+
+        # github.com account keeps the legacy cache name and github.com URLs.
+        github_list = self.list_response([pr_node(3, "GitHub PR", "acme/app")], [])
+        github_list["viewer"] = {"login": "alice"}
+        scenario["list"] = github_list
+        self.set_scenario(scenario)
+        github = self.run_helper(
+            "list", "--limit", "10", "--cache-seconds", "0",
+            "--host", "github.com",
+        )
+        self.assertEqual(github["host"], "github.com")
+        self.assertEqual(github["account"], "alice")
+        self.assertEqual(github["authored"][0]["url"], "https://github.com/acme/app/pull/3")
+        self.assertTrue((self.state_dir / "cache-alice.json").exists())
+        self.assertEqual(
+            [
+                call["argv"] for call in self.graphql_calls()
+                if "--hostname" in call["argv"] and "github.com" in call["argv"]
+            ],
+            [],
+        )
+
+        # Explicit non-active account selects it and switches gh's active account.
+        self.log_path.unlink(missing_ok=True)
+        scenario["list"] = github_list
+        scenario["hosts"] = hosts
+        self.set_scenario(scenario)
+        bob = self.run_helper(
+            "list", "--limit", "10", "--cache-seconds", "0",
+            "--host", "github.com", "--account", "bob",
+        )
+        self.assertTrue(bob["ok"])
+        self.assertEqual(bob["account"], "bob")
+        switch_calls = [
+            call["argv"] for call in self.gh_calls() if call["argv"][:2] == ["auth", "switch"]
+        ]
+        self.assertEqual(switch_calls, [["auth", "switch", "--hostname", "github.com", "--user", "bob"]])
+        self.assertTrue((self.state_dir / "cache-bob.json").exists())
+
+        # Enterprise detail URLs and check links use the selected host, wrong-host links drop.
+        detail = {
+            "repository": {
+                "squashMergeAllowed": True,
+                "pullRequest": {
+                    "number": 12,
+                    "title": "Enterprise detail",
+                    "url": "https://evil.invalid/x",
+                    "body": "body",
+                    "state": "OPEN",
+                    "author": {"login": "alice"},
+                    "repository": {"nameWithOwner": "acme/app", "isPrivate": False},
+                    "commits": {"nodes": [{"commit": {
+                        "oid": "b" * 40,
+                        "statusCheckRollup": {"contexts": {"nodes": [
+                            {"__typename": "CheckRun", "name": "ci", "status": "COMPLETED",
+                             "conclusion": "SUCCESS", "detailsUrl": "https://ghe.example.com/acme/app/runs/1"},
+                            {"__typename": "CheckRun", "name": "bad", "status": "COMPLETED",
+                             "conclusion": "SUCCESS", "detailsUrl": "https://github.com/acme/app/runs/2"},
+                        ]}},
+                    }}]},
+                },
+            }
+        }
+        scenario["detail"] = detail
+        self.set_scenario(scenario)
+        detail_result = self.run_helper(
+            "detail", "--repo", "acme/app", "--number", "12",
+            "--host", "ghe.example.com", "--account", "bob",
+        )
+        self.assertTrue(detail_result["ok"])
+        pr = detail_result["pr"]
+        self.assertEqual(pr["host"], "ghe.example.com")
+        self.assertEqual(pr["url"], "https://ghe.example.com/acme/app/pull/12")
+        self.assertEqual(pr["checks"]["items"][0]["url"], "https://ghe.example.com/acme/app/runs/1")
+        self.assertEqual(pr["checks"]["items"][1]["url"], "")
+
+        # Actions target the host-qualified repo; enterprise notification mutations use --hostname.
+        closed = self.run_helper(
+            "close", "--repo", "acme/app", "--number", "4",
+            "--host", "ghe.example.com", "--account", "bob",
+        )
+        self.assertTrue(closed["ok"])
+        close_call = [
+            call["argv"] for call in self.gh_calls() if call["argv"][:2] == ["pr", "close"]
+        ][-1]
+        self.assertEqual(close_call, ["pr", "close", "4", "--repo", "ghe.example.com/acme/app"])
+
+        listed_enterprise = self.run_helper(
+            "list", "--limit", "10", "--cache-seconds", "60",
+            "--host", "ghe.example.com",
+        )
+        self.assertTrue(listed_enterprise["cacheHit"])
+        marked = self.run_helper(
+            "mark-read", "--thread-id", "9201", "--confirm",
+            "--host", "ghe.example.com", "--account", "bob",
+        )
+        self.assertTrue(marked["ok"])
+        patch_call = [
+            call["argv"] for call in self.gh_calls()
+            if call["argv"][:4] == ["api", "--hostname", "ghe.example.com", "--method"]
+        ][-1]
+        self.assertEqual(patch_call[4:], ["PATCH", "notifications/threads/9201"])
+        self.assertTrue((self.state_dir / "inbox-ghe.example.com_bob.json").exists())
+
+        # URL validation is per host for open/copy.
+        good_copy = self.run_helper(
+            "copy", "--url", "https://ghe.example.com/acme/app/pull/12",
+            "--host", "ghe.example.com",
+        )
+        self.assertTrue(good_copy["ok"])
+        wrong_host = self.run_helper(
+            "copy", "--url", "https://github.com/acme/app/pull/12",
+            "--host", "ghe.example.com",
+        )
+        self.assertEqual(wrong_host["error"], "bad_request")
+        wrong_default = self.run_helper(
+            "copy", "--url", "https://ghe.example.com/acme/app/pull/12",
+        )
+        self.assertEqual(wrong_default["error"], "bad_request")
+
+        # Host/account validation.
+        calls_before = len(self.gh_calls())
+        for args in (
+            ("list", "--host", "https://ghe.example.com"),
+            ("list", "--host", "ghe.example.com/path"),
+            ("list", "--host", "ghe.example.com:443"),
+            ("list", "--host", "ghe.example.com", "--account", "bad login"),
+            ("list", "--host", "unknown.example.com"),
+            ("list", "--host", "ghe.example.com", "--account", "missing"),
+        ):
+            result = self.run_helper(*args, "--limit", "10", "--cache-seconds", "0")
+            expected = "bad_request" if args[1] == "--host" and (
+                "://" in args[2] or "/" in args[2] or ":" in args[2]
+            ) or args[-1] in ("bad login",) else "not_authenticated"
+            self.assertEqual(result["error"], expected, args)
+        self.assertFalse(any(
+            call["argv"][:2] == ["api", "graphql"]
+            for call in self.gh_calls()[calls_before:]
+        ))
 
     def test_demo_mode_serves_fixture_and_blocks_actions_without_gh(self):
         self.set_scenario({})

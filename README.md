@@ -24,6 +24,15 @@ configured, read, stored or passed as an argument.
 - **Panel** with two sections — review requests and your open PRs — sortable by
   status, creation date, recently updated or oldest first, and groupable by
   owner, repository or not grouped.
+- **Multi-account & GitHub Enterprise**: configure `host` (HTTPS hostname
+  without scheme/path/port; default `github.com`) and `account` (empty = active
+  `gh` account on that host), or click the account button in the panel header
+  to cycle all identities returned by `gh auth status --json hosts` and persist
+  the choice. Authenticate extra hosts/accounts with
+  `gh auth login --hostname <host>`. GraphQL/REST calls target the selected
+  host, PR actions use `HOST/OWNER/REPO`, and canonical links, check links,
+  notification subjects and `open`/`copy` URLs are validated per host.
+  Cache, event state, policy and inbox undo files are isolated per host+account.
 - **Persistent owner filter** (`f`): all, `@you` or an organization in your
   PRs. Stored in `shell.json` (`filterOwner`) and applied globally to the bar,
   tooltip and notifications.
@@ -189,6 +198,8 @@ Settings > Plugins:
 | `openLinks` | `browser` | `browser` (xdg-open) or `webapp` (omarchy-launch-webapp). |
 | `maxItems` | `50` | Max PRs fetched per section (10–300, paginated in batches of 100). |
 | `filterOwner` | `""` | Selected owner filter; empty means all. Updated by the panel. |
+| `host` | `github.com` | GitHub hostname (HTTPS, no scheme/path/port), e.g. `ghe.example.com`. Sign in with `gh auth login --hostname <host>` first. |
+| `account` | `""` | Login to use on the selected host; empty uses the active `gh` account. Updated by the panel account/host selector. |
 | `sortBy` | `status` | `status`, `date`, `updated` or `age`. Cycle with `s`. |
 | `groupBy` | `owner` | `owner`, `repo` or `none`. Cycle with `g`. |
 | `focusMode` | `false` | Restrict panel/bar/notifications to `focusOwners`. Empty list is a no-op. |
@@ -255,16 +266,30 @@ by argv without a shell:
   `PATCH /notifications/threads/{id}` / `PUT /notifications`, never without
   confirmation; `undo-read --thread-id ID|all` only restores locally from the
   per-account undo snapshot (no GitHub mutation).
-- `open` / `copy`: launch/copy only validated `https://github.com/...` URLs.
+- `open` / `copy`: launch/copy only URLs validated against the selected host
+  (`https://<host>/...`).
+- `--host HOST` / `--account LOGIN`: every command accepts these identity flags
+  (defaults: `github.com`, active account). GraphQL and REST calls receive
+  `--hostname HOST`; PR actions receive `--repo HOST/OWNER/REPO` (omitted for
+  github.com to keep existing argv); selecting a non-active account on a host
+  runs `gh auth switch --hostname HOST --user LOGIN` first.
 
-Cache, event state and backoff policy live in `~/.cache/omarchy-prs/`
-(directory `700`, files `600`) separated by the active `gh` account
-(`cache-<login>.json`, `state-<login>.json`, `policy-<login>.json`,
-`inbox-<login>.json`); the account
-is resolved with `gh auth status --json hosts` and no token is read or stored.
-A short fresh cache avoids duplicate requests across monitors. Events are
-emitted only by the request that advances the state, so notifications do not
-repeat.
+Cache, event state, inbox undo and backoff policy live in
+`~/.cache/omarchy-prs/` (directory `700`, files `600`) separated by host and
+`gh` account (`cache-<login>.json`, `state-<login>.json`,
+`policy-<login>.json`, `inbox-<login>.json` on github.com;
+`cache-<host>_<login>.json` and matching `state-`/`policy-`/`inbox-` files on
+Enterprise hosts). The account list comes from
+`gh auth status --json hosts`; no token is read or stored. A short fresh cache
+avoids duplicate requests across monitors. Events are emitted only by the
+request that advances the state, so notifications do not repeat.
+
+**Limitations:** `host` must be a hostname (HTTPS is always used; schemes,
+paths and ports are rejected). `gh` stores one active account per host, so
+switching between accounts on the same host changes the active `gh` account
+globally (`gh auth switch`); different hosts stay independent. Notifications
+support issue/PR subjects; unsupported subjects are dropped from the inbox
+payload. Demo mode always uses `github.com`.
 
 Failures and rate limits use progressive backoff (1m → 2m → 4m… capped at 15m)
 and read `Retry-After`/`X-RateLimit-Reset` from `gh api --include` plus the
@@ -281,7 +306,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 62 tests: helper contract tests against a fake `gh` on `PATH`,
+The suite has 64 tests: helper contract tests against a fake `gh` on `PATH`,
 pure model tests in Node, and static source/i18n/manifest checks. CI runs the
 same script on GitHub Actions.
 

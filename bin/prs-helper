@@ -52,6 +52,8 @@ REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$")
 THREAD_ID_RE = re.compile(r"^[A-Za-z0-9_=+/-]{3,200}$")
+HOST_RE = re.compile(r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+AUTH_LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,100}$")
 CHECK_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9._/-]{1,400}$")
 ITEM_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/(?:pull|issues)/[0-9]+$")
 API_SUBJECT_RE = re.compile(r"^https://api\.github\.com/repos/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/(issues|pulls)/([0-9]+)$")
@@ -339,28 +341,48 @@ def int_or_zero(value):
         return 0
 
 
-def valid_url(value):
+def valid_host(value):
+    text = str(value or "").strip().lower()
+    if not text or "://" in text or "/" in text or ":" in text or any(ch.isspace() for ch in text):
+        return ""
+    return text if HOST_RE.match(text) else ""
+
+
+def valid_url(value, host="github.com"):
+    clean_host = valid_host(host) or "github.com"
     url = str(value or "").strip()
-    return url if URL_RE.match(url) else ""
+    pattern = r"^https://%s/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$" % re.escape(clean_host)
+    return url if re.match(pattern, url) else ""
 
 
-def valid_item_url(value):
+def valid_item_url(value, host="github.com"):
+    clean_host = valid_host(host) or "github.com"
     url = str(value or "").strip()
-    return url if ITEM_URL_RE.match(url) else ""
+    pattern = r"^https://%s/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/(?:pull|issues)/[0-9]+$" % re.escape(clean_host)
+    return url if re.match(pattern, url) else ""
 
 
-def canonical_item_url(repo, number, item_type):
+def canonical_item_url(repo, number, item_type, host="github.com"):
+    clean_host = valid_host(host) or "github.com"
     kind = "pull" if item_type == "pr" else "issues"
-    return "https://github.com/%s/%s/%d" % (repo, kind, number)
+    return "https://%s/%s/%s/%d" % (clean_host, repo, kind, number)
 
 
-def valid_check_url(value):
+def valid_check_url(value, host="github.com"):
+    clean_host = valid_host(host) or "github.com"
     url = str(value or "").strip()
-    return url if CHECK_URL_RE.match(url) else ""
+    pattern = r"^https://%s/[A-Za-z0-9._/-]{1,400}$" % re.escape(clean_host)
+    return url if re.match(pattern, url) else ""
 
 
-def canonical_url(repo, number):
-    return "https://github.com/%s/pull/%d" % (repo, number)
+def canonical_url(repo, number, host="github.com"):
+    clean_host = valid_host(host) or "github.com"
+    return "https://%s/%s/pull/%d" % (clean_host, repo, number)
+
+
+def repo_for_host(repo, host):
+    clean_host = valid_host(host) or "github.com"
+    return repo if clean_host == "github.com" else "%s/%s" % (clean_host, repo)
 
 
 def iso_now():
@@ -473,9 +495,14 @@ def run_gh(args, payload=None, timeout=GH_TIMEOUT):
     return proc.stdout or ""
 
 
-def graphql_with_meta(query, variables):
+def graphql_with_meta(query, variables, host="github.com"):
     payload = json.dumps({"query": query, "variables": variables}, separators=(",", ":"))
-    raw = run_gh(["api", "graphql", "--include", "--input", "-"], payload=payload)
+    clean_host = valid_host(host) or "github.com"
+    args = ["api", "graphql"]
+    if clean_host != "github.com":
+        args.extend(["--hostname", clean_host])
+    args.extend(["--include", "--input", "-"])
+    raw = run_gh(args, payload=payload)
     body, headers = parse_http_response(raw)
     try:
         doc = json.loads(body)
@@ -497,8 +524,8 @@ def graphql_with_meta(query, variables):
     return data, headers
 
 
-def graphql(query, variables):
-    data, _headers = graphql_with_meta(query, variables)
+def graphql(query, variables, host="github.com"):
+    data, _headers = graphql_with_meta(query, variables, host)
     return data
 
 
@@ -563,7 +590,7 @@ def parse_rollup(rollup):
     }
 
 
-def parse_pr(node):
+def parse_pr(node, host="github.com"):
     if not isinstance(node, dict):
         return None
     repo_obj = node.get("repository") if isinstance(node.get("repository"), dict) else {}
@@ -590,7 +617,7 @@ def parse_pr(node):
         "repo": repo,
         "number": number,
         "title": clean_text(node.get("title"), MAX_TITLE) or repo,
-        "url": canonical_url(repo, number),
+        "url": canonical_url(repo, number, host),
         "isDraft": bool(node.get("isDraft")),
         "state": clip_identifier(node.get("state"), 32),
         "isPrivate": bool(repo_obj.get("isPrivate")),
@@ -719,12 +746,12 @@ def page_info_of(container):
     return bool(info.get("hasNextPage")) and cursor != "", cursor
 
 
-def extend_items(nodes, items, seen):
+def extend_items(nodes, items, seen, host="github.com"):
     if not isinstance(nodes, list):
         return 0
     added = 0
     for node in nodes:
-        pr = parse_pr(node)
+        pr = parse_pr(node, host)
         if not pr:
             continue
         key = "%s#%d" % (pr["repo"], pr["number"])
@@ -762,7 +789,7 @@ def sanitize_search_query(value, default_query):
     return text, False
 
 
-def parse_inbox_item(node, item_kind):
+def parse_inbox_item(node, item_kind, host="github.com"):
     if not isinstance(node, dict):
         return None
     repo_obj = node.get("repository") if isinstance(node.get("repository"), dict) else {}
@@ -780,7 +807,7 @@ def parse_inbox_item(node, item_kind):
         "repo": repo,
         "number": number,
         "title": clean_text(node.get("title"), MAX_TITLE) or "%s#%d" % (repo, number),
-        "url": canonical_item_url(repo, number, item_type),
+        "url": canonical_item_url(repo, number, item_type, host),
         "kind": item_kind,
         "type": item_type,
         "reason": "mention" if item_kind == "mention" else "assigned",
@@ -793,7 +820,7 @@ def parse_inbox_item(node, item_kind):
     }
 
 
-def parse_inbox_section(container, item_kind, limit):
+def parse_inbox_section(container, item_kind, limit, host="github.com"):
     if not isinstance(container, dict):
         return [], 0, False
     nodes = container.get("nodes") if isinstance(container.get("nodes"), list) else []
@@ -801,7 +828,7 @@ def parse_inbox_section(container, item_kind, limit):
     items = []
     seen = set()
     for node in nodes:
-        item = parse_inbox_item(node, item_kind)
+        item = parse_inbox_item(node, item_kind, host)
         if not item:
             continue
         key = "%s#%d" % (item["repo"], item["number"])
@@ -817,7 +844,7 @@ def parse_inbox_section(container, item_kind, limit):
     return items, max(total, len(items)), truncated
 
 
-def parse_recent_item(node):
+def parse_recent_item(node, host="github.com"):
     if not isinstance(node, dict):
         return None
     repo_obj = node.get("repository") if isinstance(node.get("repository"), dict) else {}
@@ -833,7 +860,7 @@ def parse_recent_item(node):
         "repo": repo,
         "number": number,
         "title": clean_text(node.get("title"), MAX_TITLE) or "%s#%d" % (repo, number),
-        "url": canonical_url(repo, number),
+        "url": canonical_url(repo, number, host),
         "kind": "recent",
         "type": "pr",
         "state": clip_identifier(node.get("state"), 32),
@@ -848,7 +875,7 @@ def parse_recent_item(node):
     }
 
 
-def parse_recent_section(container, limit):
+def parse_recent_section(container, limit, host="github.com"):
     if not isinstance(container, dict):
         return [], 0, False
     nodes = container.get("nodes") if isinstance(container.get("nodes"), list) else []
@@ -856,7 +883,7 @@ def parse_recent_section(container, limit):
     items = []
     seen = set()
     for node in nodes:
-        item = parse_recent_item(node)
+        item = parse_recent_item(node, host)
         if not item:
             continue
         key = "%s#%d" % (item["repo"], item["number"])
@@ -872,7 +899,17 @@ def parse_recent_section(container, limit):
     return items, max(total, len(items)), truncated
 
 
-def parse_notification(thread):
+def match_notification_subject(url, host):
+    clean_host = valid_host(host) or "github.com"
+    text = str(url or "").strip()
+    if clean_host == "github.com":
+        prefix = r"https://api\.github\.com/repos/"
+    else:
+        prefix = r"https://%s/(?:api/v3/)?repos/" % re.escape(clean_host)
+    return re.match(r"^" + prefix + r"([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/(issues|pulls)/([0-9]+)$", text)
+
+
+def parse_notification(thread, host="github.com"):
     if not isinstance(thread, dict):
         return None
     if thread.get("unread") is False:
@@ -882,7 +919,7 @@ def parse_notification(thread):
         return None
     subject = thread.get("subject") if isinstance(thread.get("subject"), dict) else {}
     repo_obj = thread.get("repository") if isinstance(thread.get("repository"), dict) else {}
-    match = API_SUBJECT_RE.match(str(subject.get("url") or "").strip())
+    match = match_notification_subject(subject.get("url"), host)
     repo = valid_repo(repo_obj.get("full_name"))
     if not repo and match:
         repo = valid_repo(match.group(1))
@@ -904,7 +941,7 @@ def parse_notification(thread):
         "repo": repo,
         "number": number,
         "title": clean_text(subject.get("title"), MAX_TITLE) or "%s#%d" % (repo, number),
-        "url": canonical_item_url(repo, number, item_type),
+        "url": canonical_item_url(repo, number, item_type, host),
         "kind": "notification",
         "type": item_type,
         "reason": clip_identifier(thread.get("reason"), 40),
@@ -917,7 +954,8 @@ def parse_notification(thread):
     }
 
 
-def fetch_notifications(cache):
+def fetch_notifications(cache, host="github.com"):
+    clean_host = valid_host(host) or "github.com"
     previous_items = []
     previous_etag = ""
     previous_last_modified = ""
@@ -930,6 +968,8 @@ def fetch_notifications(cache):
         if isinstance(raw_previous, list):
             previous_items = [item for item in raw_previous if isinstance(item, dict)][:MAX_INBOX_ITEMS]
     args = ["api", "--include"]
+    if clean_host != "github.com":
+        args.extend(["--hostname", clean_host])
     if previous_etag:
         args.extend(["-H", "If-None-Match: " + previous_etag])
     if previous_last_modified:
@@ -978,7 +1018,7 @@ def fetch_notifications(cache):
     items = []
     seen = set()
     for thread in doc:
-        item = parse_notification(thread)
+        item = parse_notification(thread, clean_host)
         if not item:
             continue
         if item["id"] in seen:
@@ -1105,7 +1145,8 @@ def update_cached_notifications(cache_file, mutate):
     return removed, True
 
 
-def fetch_list(limit, authored_query_override="", review_query_override="", cache=None):
+def fetch_list(limit, authored_query_override="", review_query_override="", cache=None, host="github.com"):
+    clean_host = valid_host(host) or "github.com"
     default_authored = "is:pr is:open author:@me archived:false sort:updated-desc"
     default_reviews = "is:pr is:open review-requested:@me archived:false sort:updated-desc"
     authored_query, bad_authored = sanitize_search_query(authored_query_override, default_authored)
@@ -1127,6 +1168,7 @@ def fetch_list(limit, authored_query_override="", review_query_override="", cach
             "afterAuthored": None,
             "afterReviews": None,
         },
+        host=clean_host,
     )
     rate_limit = rate_limit_from(data, headers)
     viewer = data.get("viewer") if isinstance(data.get("viewer"), dict) else {}
@@ -1137,7 +1179,7 @@ def fetch_list(limit, authored_query_override="", review_query_override="", cach
         nodes = container.get("nodes")
         items = []
         seen = set()
-        extend_items(nodes, items, seen)
+        extend_items(nodes, items, seen, clean_host)
         total = issue_count_of(container, len(items))
         has_next, cursor = page_info_of(container)
         sections.append({
@@ -1166,6 +1208,7 @@ def fetch_list(limit, authored_query_override="", review_query_override="", cach
                 page_data, page_headers = graphql_with_meta(
                     SINGLE_PAGE_QUERY,
                     {"q": section["query"], "pageSize": next_size, "after": section["cursor"]},
+                    host=clean_host,
                 )
             except HelperError as error:
                 partial_error = error
@@ -1175,7 +1218,7 @@ def fetch_list(limit, authored_query_override="", review_query_override="", cach
                 rate_limit = page_limit
             container = page_data.get("search") if isinstance(page_data.get("search"), dict) else {}
             before = len(section["items"])
-            extend_items(container.get("nodes"), section["items"], section["seen"])
+            extend_items(container.get("nodes"), section["items"], section["seen"], clean_host)
             section["total"] = max(section["total"], issue_count_of(container, len(section["items"])))
             has_next, next_cursor = page_info_of(container)
             if next_cursor in section["cursor_history"]:
@@ -1195,15 +1238,18 @@ def fetch_list(limit, authored_query_override="", review_query_override="", cach
     authored = sections[0]["items"][:limit]
     reviews = sections[1]["items"][:limit]
     mentions, total_mentions, mentions_truncated = parse_inbox_section(
-        data.get("mentions"), "mention", limit
+        data.get("mentions"), "mention", limit, clean_host
     )
     assigned, total_assigned, assigned_truncated = parse_inbox_section(
-        data.get("assigned"), "assigned", limit
+        data.get("assigned"), "assigned", limit, clean_host
     )
-    recent, total_recent, recent_truncated = parse_recent_section(data.get("recent"), limit)
-    notifications = fetch_notifications(cache)
+    recent, total_recent, recent_truncated = parse_recent_section(
+        data.get("recent"), limit, clean_host
+    )
+    notifications = fetch_notifications(cache, clean_host)
     payload = {
         "ok": True,
+        "host": clean_host,
         "viewer": clip_identifier(viewer.get("login"), 100),
         "generatedAt": iso_now(),
         "authored": authored,
@@ -1300,24 +1346,101 @@ def compute_events(payload, path, state_path):
     return events, more
 
 
-def active_login():
+def read_auth_accounts():
     try:
         out = run_gh(["auth", "status", "--json", "hosts"], timeout=10)
-    except HelperError:
-        return ""
+    except HelperError as error:
+        return [], error
+    accounts = []
+    seen = set()
     try:
         doc = json.loads(out)
         hosts = doc.get("hosts") if isinstance(doc, dict) else None
-        entries = hosts.get("github.com") if isinstance(hosts, dict) else None
-        if isinstance(entries, list):
-            for entry in entries:
-                if isinstance(entry, dict) and entry.get("active") is True:
+        if isinstance(hosts, dict):
+            for host_key, entries in hosts.items():
+                host = valid_host(host_key)
+                if not host or not isinstance(entries, list):
+                    continue
+                for entry in entries:
+                    if not isinstance(entry, dict):
+                        continue
+                    state = clip_identifier(entry.get("state"), 32).lower()
+                    if state and state != "success":
+                        continue
                     login = clip_identifier(entry.get("login"), 100)
-                    if login:
-                        return login
+                    if not login or not AUTH_LOGIN_RE.match(login):
+                        continue
+                    dedupe = host + "/" + login.lower()
+                    if dedupe in seen:
+                        continue
+                    seen.add(dedupe)
+                    accounts.append({
+                        "host": host,
+                        "login": login,
+                        "active": entry.get("active") is True,
+                    })
     except ValueError:
         pass
+    accounts.sort(key=lambda item: (
+        0 if item["host"] == "github.com" else 1,
+        item["host"],
+        0 if item["active"] else 1,
+        item["login"].lower(),
+    ))
+    return accounts, None
+
+
+def active_login():
+    accounts, _error = read_auth_accounts()
+    for entry in accounts:
+        if entry["host"] == "github.com" and entry["active"]:
+            return entry["login"]
     return ""
+
+
+def resolve_identity(host_value="", account_value=""):
+    host_arg = str(host_value or "").strip()
+    host = valid_host(host_arg) if host_arg else "github.com"
+    if host_arg and not host:
+        raise HelperError("bad_request", "invalid host")
+    account_arg = str(account_value or "").strip()
+    if account_arg and not AUTH_LOGIN_RE.match(account_arg):
+        raise HelperError("bad_request", "invalid account")
+    accounts, auth_error = read_auth_accounts()
+    entries = [entry for entry in accounts if entry["host"] == host]
+    if account_arg:
+        matches = [entry for entry in entries if entry["login"].lower() == account_arg.lower()]
+        if not matches:
+            if auth_error is not None and auth_error.code in (
+                "gh_missing", "not_authenticated", "timeout", "rate_limited"
+            ):
+                raise auth_error
+            raise HelperError(
+                "not_authenticated",
+                "account %s is not signed in on %s" % (account_arg, host),
+            )
+        chosen = matches[0]
+        if not chosen.get("active"):
+            run_gh(
+                ["auth", "switch", "--hostname", host, "--user", chosen["login"]],
+                timeout=10,
+            )
+        return host, chosen["login"], accounts
+    if entries:
+        active_entry = next((entry for entry in entries if entry.get("active")), entries[0])
+        return host, active_entry["login"], accounts
+    if host == "github.com":
+        return host, "", accounts
+    if auth_error is not None:
+        raise auth_error
+    raise HelperError("not_authenticated", "no signed-in account on %s" % host)
+
+
+def account_key(host, login):
+    clean_host = valid_host(host) or "github.com"
+    if clean_host == "github.com":
+        return safe_key(login)
+    return safe_key(clean_host + "_" + login)
 
 
 def safe_key(value):
@@ -1384,10 +1507,13 @@ def compute_retry_delay(error, failures, now):
     return base
 
 
-def cache_matches_account(cache, login):
+def cache_matches_account(cache, host, login):
     if not isinstance(cache, dict) or cache.get("ok") is not True:
         return False
     if not isinstance(cache.get("data"), dict):
+        return False
+    stored_host = str(cache.get("host") or cache["data"].get("host") or "github.com")
+    if stored_host != (valid_host(host) or "github.com"):
         return False
     if not login:
         return True
@@ -1515,6 +1641,9 @@ def demo_list_payload(limit):
     reset = datetime.now(timezone.utc) + timedelta(hours=1)
     return {
         "ok": True,
+        "host": "github.com",
+        "account": "machadoah",
+        "accounts": [{"host": "github.com", "login": "machadoah", "active": True}],
         "viewer": "machadoah",
         "generatedAt": iso_now(),
         "authored": authored,
@@ -1802,6 +1931,10 @@ def cmd_list(args):
     cache_seconds = max(0, min(3600, int(args.cache_seconds)))
     authored_query = str(getattr(args, "authored_query", "") or "")
     review_query = str(getattr(args, "review_query", "") or "")
+    host, login, accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
+    key = account_key(host, login)
     with locked() as path:
         now = time.time()
         for legacy in ("list-cache.json", "state.json"):
@@ -1809,13 +1942,11 @@ def cmd_list(args):
                 os.unlink(os.path.join(path, legacy))
             except OSError:
                 pass
-        login = active_login()
-        key = safe_key(login)
         cache_path = os.path.join(path, "cache-%s.json" % key)
         state_path = os.path.join(path, "state-%s.json" % key)
         policy_path = os.path.join(path, "policy-%s.json" % key)
         cache = read_json_file(cache_path, 8 * 1024 * 1024)
-        cache_ok = cache_matches_account(cache, login) and cache_matches_queries(
+        cache_ok = cache_matches_account(cache, host, login) and cache_matches_queries(
             cache, authored_query, review_query
         )
         policy = read_policy(policy_path)
@@ -1855,8 +1986,11 @@ def cmd_list(args):
 
         try:
             payload, partial_error, notifications_meta = fetch_list(
-                limit, authored_query, review_query, cache
+                limit, authored_query, review_query, cache, host
             )
+            payload["host"] = host
+            payload["account"] = login
+            payload["accounts"] = accounts
         except HelperError as error:
             failures = min(10, policy["failures"] + 1)
             delay = compute_retry_delay(error, failures, now)
@@ -1907,6 +2041,7 @@ def cmd_list(args):
                 "ok": True,
                 "ts": time.time(),
                 "limit": limit,
+                "host": host,
                 "login": login,
                 "authoredQuery": authored_query,
                 "reviewQuery": review_query,
@@ -1917,7 +2052,7 @@ def cmd_list(args):
         )
         return apply_inbox_restore(payload, path, key, time.time())
 
-def parse_check_items(rollup):
+def parse_check_items(rollup, host="github.com"):
     items = []
     if not isinstance(rollup, dict):
         return items
@@ -1932,12 +2067,12 @@ def parse_check_items(rollup):
         if kind == "CheckRun":
             name = clean_text(node.get("name"), 200)
             bucket = context_bucket(node)
-            url = valid_check_url(node.get("detailsUrl")) or ""
+            url = valid_check_url(node.get("detailsUrl"), host) or ""
             raw = clean_text(node.get("conclusion") or node.get("status"), 32)
         elif kind == "StatusContext":
             name = clean_text(node.get("context"), 200)
             bucket = context_bucket(node)
-            url = valid_check_url(node.get("targetUrl")) or ""
+            url = valid_check_url(node.get("targetUrl"), host) or ""
             raw = clean_text(node.get("state"), 32)
         else:
             continue
@@ -1955,9 +2090,14 @@ def cmd_detail(args):
     if not repo or not number:
         raise HelperError("bad_request", "invalid repository or number")
     if getattr(args, "demo", False):
-        return {"ok": True, "pr": demo_detail(repo, number)}
+        demo_pr = demo_detail(repo, number)
+        demo_pr["host"] = "github.com"
+        return {"ok": True, "pr": demo_pr}
+    host, _login, _accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
     owner, name = repo.split("/", 1)
-    data = graphql(DETAIL_QUERY, {"owner": owner, "name": name, "number": number})
+    data = graphql(DETAIL_QUERY, {"owner": owner, "name": name, "number": number}, host)
     repo_obj = data.get("repository") if isinstance(data.get("repository"), dict) else {}
     raw = repo_obj.get("pullRequest")
     if not isinstance(raw, dict):
@@ -1981,7 +2121,7 @@ def cmd_detail(args):
 
     rollup = head_commit.get("statusCheckRollup")
     checks = parse_rollup(rollup)
-    checks["items"] = parse_check_items(rollup)
+    checks["items"] = parse_check_items(rollup, host)
 
     author_obj = raw.get("author") if isinstance(raw.get("author"), dict) else {}
     labels = []
@@ -2179,10 +2319,11 @@ def cmd_detail(args):
     )
 
     result = {
+        "host": host,
         "repo": full_repo,
         "number": pr_number,
         "title": clean_text(raw.get("title"), MAX_TITLE) or full_repo,
-        "url": canonical_url(full_repo, pr_number),
+        "url": canonical_url(full_repo, pr_number, host),
         "body": clean_body(raw.get("body"), MAX_BODY),
         "isDraft": bool(raw.get("isDraft")),
         "state": clip_identifier(raw.get("state"), 32),
@@ -2277,13 +2418,17 @@ def cmd_merge(args):
     sha = str(args.head_sha or "").strip().lower()
     if not repo or not number or not method or not SHA_RE.match(sha):
         raise HelperError("bad_request", "invalid merge request")
+    host, _login, _accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
+    target_repo = repo_for_host(repo, host)
     auto = bool(getattr(args, "auto", False))
     gh_args = [
         "pr",
         "merge",
         str(number),
         "--repo",
-        repo,
+        target_repo,
         "--" + method,
         "--match-head-commit",
         sha,
@@ -2303,7 +2448,7 @@ def cmd_merge(args):
                 "merge",
                 str(number),
                 "--repo",
-                repo,
+                target_repo,
                 "--match-head-commit",
                 sha,
             ]
@@ -2322,7 +2467,10 @@ def cmd_close(args):
     number = valid_number(args.number)
     if not repo or not number:
         raise HelperError("bad_request", "invalid repository or number")
-    gh_args = ["pr", "close", str(number), "--repo", repo]
+    host, _login, _accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
+    gh_args = ["pr", "close", str(number), "--repo", repo_for_host(repo, host)]
     if args.delete_branch:
         gh_args.append("--delete-branch")
     message = run_action(gh_args)
@@ -2335,7 +2483,12 @@ def cmd_approve(args):
     number = valid_number(args.number)
     if not repo or not number:
         raise HelperError("bad_request", "invalid repository or number")
-    message = run_action(["pr", "review", str(number), "--repo", repo, "--approve"])
+    host, _login, _accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
+    message = run_action([
+        "pr", "review", str(number), "--repo", repo_for_host(repo, host), "--approve"
+    ])
     return {"ok": True, "message": message}
 
 
@@ -2358,7 +2511,12 @@ def submit_review(args, flag, required):
     if not repo or not number:
         raise HelperError("bad_request", "invalid repository or number")
     body = review_body(getattr(args, "body", ""), required)
-    gh_args = ["pr", "review", str(number), "--repo", repo, flag, "--body", body]
+    host, _login, _accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
+    gh_args = [
+        "pr", "review", str(number), "--repo", repo_for_host(repo, host), flag, "--body", body
+    ]
     message = run_action(gh_args)
     return {"ok": True, "message": message}
 
@@ -2403,9 +2561,9 @@ def valid_thread_id(value):
     return text
 
 
-def run_mutation(query, variables, field):
+def run_mutation(query, variables, field, host="github.com"):
     try:
-        data, _headers = graphql_with_meta(query, variables)
+        data, _headers = graphql_with_meta(query, variables, host)
     except HelperError as error:
         if error.code == "api_error":
             raise HelperError("action_failed", error.message)
@@ -2420,7 +2578,10 @@ def cmd_resolve_thread(args):
     thread_id = valid_thread_id(args.thread_id)
     if not thread_id:
         raise HelperError("bad_request", "invalid thread id")
-    run_mutation(THREAD_RESOLVE_MUTATION, {"threadId": thread_id}, "resolveReviewThread")
+    host, _login, _accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
+    run_mutation(THREAD_RESOLVE_MUTATION, {"threadId": thread_id}, "resolveReviewThread", host)
     return {"ok": True, "message": "Resolved review thread"}
 
 
@@ -2429,7 +2590,12 @@ def cmd_unresolve_thread(args):
     thread_id = valid_thread_id(args.thread_id)
     if not thread_id:
         raise HelperError("bad_request", "invalid thread id")
-    run_mutation(THREAD_UNRESOLVE_MUTATION, {"threadId": thread_id}, "unresolveReviewThread")
+    host, _login, _accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
+    run_mutation(
+        THREAD_UNRESOLVE_MUTATION, {"threadId": thread_id}, "unresolveReviewThread", host
+    )
     return {"ok": True, "message": "Reopened review thread"}
 
 
@@ -2439,10 +2605,14 @@ def cmd_reply_thread(args):
     if not thread_id:
         raise HelperError("bad_request", "invalid thread id")
     body = review_body(getattr(args, "body", ""), True)
+    host, _login, _accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
     run_mutation(
         THREAD_REPLY_MUTATION,
         {"threadId": thread_id, "body": body},
         "addPullRequestReviewThreadReply",
+        host,
     )
     return {"ok": True, "message": "Replied to review thread"}
 
@@ -2453,7 +2623,10 @@ def cmd_reopen(args):
     number = valid_number(args.number)
     if not repo or not number:
         raise HelperError("bad_request", "invalid repository or number")
-    message = run_action(["pr", "reopen", str(number), "--repo", repo])
+    host, _login, _accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
+    message = run_action(["pr", "reopen", str(number), "--repo", repo_for_host(repo, host)])
     return {"ok": True, "message": message}
 
 
@@ -2463,7 +2636,10 @@ def cmd_ready(args):
     number = valid_number(args.number)
     if not repo or not number:
         raise HelperError("bad_request", "invalid repository or number")
-    gh_args = ["pr", "ready", str(number), "--repo", repo]
+    host, _login, _accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
+    gh_args = ["pr", "ready", str(number), "--repo", repo_for_host(repo, host)]
     if getattr(args, "undo", False):
         gh_args.append("--undo")
     message = run_action(gh_args)
@@ -2531,6 +2707,10 @@ def cmd_edit(args):
             raise HelperError("bad_request", "too many items")
         for value in values:
             gh_args.extend([flag, cleaner(value)])
+    host, _login, _accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
+    gh_args[gh_args.index("--repo") + 1] = repo_for_host(repo, host)
     message = run_action(gh_args)
     return {"ok": True, "message": message}
 
@@ -2547,10 +2727,16 @@ def cmd_mark_read(args):
     thread_id = valid_notification_id(getattr(args, "thread_id", ""))
     if not thread_id:
         raise HelperError("bad_request", "invalid notification id")
-    message = run_action(["api", "--method", "PATCH", "notifications/threads/" + thread_id])
+    host, login, _accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
+    api_args = ["api"]
+    if host != "github.com":
+        api_args.extend(["--hostname", host])
+    api_args.extend(["--method", "PATCH", "notifications/threads/" + thread_id])
+    message = run_action(api_args)
+    key = account_key(host, login)
     with locked() as path:
-        login = active_login()
-        key = safe_key(login)
         removed, _updated = update_cached_notifications(
             notification_cache_path(path, key),
             lambda items: ([item for item in items if str(item.get("id") or "") != thread_id],
@@ -2573,10 +2759,16 @@ def cmd_mark_all_read(args):
     if not getattr(args, "confirm", False):
         raise HelperError("bad_request", "confirmation required")
     demo_block(args)
-    message = run_action(["api", "--method", "PUT", "notifications"])
+    host, login, _accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
+    api_args = ["api"]
+    if host != "github.com":
+        api_args.extend(["--hostname", host])
+    api_args.extend(["--method", "PUT", "notifications"])
+    message = run_action(api_args)
+    key = account_key(host, login)
     with locked() as path:
-        login = active_login()
-        key = safe_key(login)
         removed, _updated = update_cached_notifications(
             notification_cache_path(path, key),
             lambda items: ([], [item for item in items if isinstance(item, dict)]),
@@ -2603,9 +2795,11 @@ def cmd_undo_read(args):
     target = str(getattr(args, "thread_id", "") or "").strip()
     if target != "all" and not valid_notification_id(target):
         raise HelperError("bad_request", "invalid notification id")
+    host, login, _accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
+    key = account_key(host, login)
     with locked() as path:
-        login = active_login()
-        key = safe_key(login)
         now = time.time()
         state = read_inbox_state(path, key, now)
         restored = 0
@@ -2631,7 +2825,10 @@ def cmd_undo_read(args):
 
 def cmd_open(args):
     demo_block(args)
-    url = valid_url(args.url) or valid_item_url(args.url)
+    host = valid_host(getattr(args, "host", "")) if getattr(args, "host", "") else "github.com"
+    if not host:
+        raise HelperError("bad_request", "invalid host")
+    url = valid_url(args.url, host) or valid_item_url(args.url, host)
     if not url:
         raise HelperError("bad_request", "invalid URL")
     mode = args.mode if args.mode in ("browser", "webapp") else "browser"
@@ -2653,7 +2850,10 @@ def cmd_open(args):
 
 def cmd_copy(args):
     demo_block(args)
-    url = valid_url(args.url) or valid_item_url(args.url)
+    host = valid_host(getattr(args, "host", "")) if getattr(args, "host", "") else "github.com"
+    if not host:
+        raise HelperError("bad_request", "invalid host")
+    url = valid_url(args.url, host) or valid_item_url(args.url, host)
     if not url:
         raise HelperError("bad_request", "invalid URL")
     try:
@@ -2677,7 +2877,12 @@ def build_parser():
     parser = argparse.ArgumentParser(prog="prs-helper", add_help=True)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    list_cmd = sub.add_parser("list")
+    def with_identity(subparser):
+        subparser.add_argument("--host", default="")
+        subparser.add_argument("--account", default="")
+        return subparser
+
+    list_cmd = with_identity(sub.add_parser("list"))
     list_cmd.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
     list_cmd.add_argument("--cache-seconds", type=int, default=0)
     list_cmd.add_argument("--force", action="store_true")
@@ -2685,12 +2890,12 @@ def build_parser():
     list_cmd.add_argument("--review-query", default="")
     list_cmd.set_defaults(handler=cmd_list)
 
-    detail_cmd = sub.add_parser("detail")
+    detail_cmd = with_identity(sub.add_parser("detail"))
     detail_cmd.add_argument("--repo", required=True)
     detail_cmd.add_argument("--number", required=True)
     detail_cmd.set_defaults(handler=cmd_detail)
 
-    merge_cmd = sub.add_parser("merge")
+    merge_cmd = with_identity(sub.add_parser("merge"))
     merge_cmd.add_argument("--repo", required=True)
     merge_cmd.add_argument("--number", required=True)
     merge_cmd.add_argument("--method", required=True)
@@ -2699,67 +2904,67 @@ def build_parser():
     merge_cmd.add_argument("--auto", action="store_true")
     merge_cmd.set_defaults(handler=cmd_merge)
 
-    close_cmd = sub.add_parser("close")
+    close_cmd = with_identity(sub.add_parser("close"))
     close_cmd.add_argument("--repo", required=True)
     close_cmd.add_argument("--number", required=True)
     close_cmd.add_argument("--delete-branch", action="store_true")
     close_cmd.set_defaults(handler=cmd_close)
 
-    approve_cmd = sub.add_parser("approve")
+    approve_cmd = with_identity(sub.add_parser("approve"))
     approve_cmd.add_argument("--repo", required=True)
     approve_cmd.add_argument("--number", required=True)
     approve_cmd.set_defaults(handler=cmd_approve)
 
-    comment_cmd = sub.add_parser("comment")
+    comment_cmd = with_identity(sub.add_parser("comment"))
     comment_cmd.add_argument("--repo", required=True)
     comment_cmd.add_argument("--number", required=True)
     comment_cmd.add_argument("--body", default="")
     comment_cmd.set_defaults(handler=cmd_comment)
 
-    changes_cmd = sub.add_parser("request-changes")
+    changes_cmd = with_identity(sub.add_parser("request-changes"))
     changes_cmd.add_argument("--repo", required=True)
     changes_cmd.add_argument("--number", required=True)
     changes_cmd.add_argument("--body", default="")
     changes_cmd.set_defaults(handler=cmd_request_changes)
 
-    resolve_cmd = sub.add_parser("resolve-thread")
+    resolve_cmd = with_identity(sub.add_parser("resolve-thread"))
     resolve_cmd.add_argument("--thread-id", required=True)
     resolve_cmd.set_defaults(handler=cmd_resolve_thread)
 
-    unresolve_cmd = sub.add_parser("unresolve-thread")
+    unresolve_cmd = with_identity(sub.add_parser("unresolve-thread"))
     unresolve_cmd.add_argument("--thread-id", required=True)
     unresolve_cmd.set_defaults(handler=cmd_unresolve_thread)
 
-    reply_cmd = sub.add_parser("reply-thread")
+    reply_cmd = with_identity(sub.add_parser("reply-thread"))
     reply_cmd.add_argument("--thread-id", required=True)
     reply_cmd.add_argument("--body", default="")
     reply_cmd.set_defaults(handler=cmd_reply_thread)
 
-    mark_read_cmd = sub.add_parser("mark-read")
+    mark_read_cmd = with_identity(sub.add_parser("mark-read"))
     mark_read_cmd.add_argument("--thread-id", required=True)
     mark_read_cmd.add_argument("--confirm", action="store_true")
     mark_read_cmd.set_defaults(handler=cmd_mark_read)
 
-    mark_all_cmd = sub.add_parser("mark-all-read")
+    mark_all_cmd = with_identity(sub.add_parser("mark-all-read"))
     mark_all_cmd.add_argument("--confirm", action="store_true")
     mark_all_cmd.set_defaults(handler=cmd_mark_all_read)
 
-    undo_read_cmd = sub.add_parser("undo-read")
+    undo_read_cmd = with_identity(sub.add_parser("undo-read"))
     undo_read_cmd.add_argument("--thread-id", required=True)
     undo_read_cmd.set_defaults(handler=cmd_undo_read)
 
-    reopen_cmd = sub.add_parser("reopen")
+    reopen_cmd = with_identity(sub.add_parser("reopen"))
     reopen_cmd.add_argument("--repo", required=True)
     reopen_cmd.add_argument("--number", required=True)
     reopen_cmd.set_defaults(handler=cmd_reopen)
 
-    ready_cmd = sub.add_parser("ready")
+    ready_cmd = with_identity(sub.add_parser("ready"))
     ready_cmd.add_argument("--repo", required=True)
     ready_cmd.add_argument("--number", required=True)
     ready_cmd.add_argument("--undo", action="store_true")
     ready_cmd.set_defaults(handler=cmd_ready)
 
-    edit_cmd = sub.add_parser("edit")
+    edit_cmd = with_identity(sub.add_parser("edit"))
     edit_cmd.add_argument("--repo", required=True)
     edit_cmd.add_argument("--number", required=True)
     edit_cmd.add_argument("--title", default=None)
@@ -2772,12 +2977,12 @@ def build_parser():
     edit_cmd.add_argument("--remove-reviewer", action="append", default=[])
     edit_cmd.set_defaults(handler=cmd_edit)
 
-    open_cmd = sub.add_parser("open")
+    open_cmd = with_identity(sub.add_parser("open"))
     open_cmd.add_argument("--url", required=True)
     open_cmd.add_argument("--mode", default="browser")
     open_cmd.set_defaults(handler=cmd_open)
 
-    copy_cmd = sub.add_parser("copy")
+    copy_cmd = with_identity(sub.add_parser("copy"))
     copy_cmd.add_argument("--url", required=True)
     copy_cmd.set_defaults(handler=cmd_copy)
     return parser

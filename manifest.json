@@ -48,6 +48,8 @@
       "openLinks": "browser",
       "maxItems": 50,
       "filterOwner": "",
+      "host": "github.com",
+      "account": "",
       "sortBy": "status",
       "groupBy": "owner",
       "focusMode": false,
@@ -149,6 +151,20 @@
         "type": "string",
         "label": "Owner filter",
         "description": "Repository owner selected with the panel filter. Empty means all owners; the panel updates this when you pick a filter.",
+        "defaultValue": ""
+      },
+      {
+        "key": "host",
+        "type": "string",
+        "label": "GitHub host",
+        "description": "GitHub hostname (HTTPS, no scheme, path or port), e.g. github.com or ghe.example.com. Authenticate first with gh auth login --hostname <host>.",
+        "defaultValue": "github.com"
+      },
+      {
+        "key": "account",
+        "type": "string",
+        "label": "GitHub account",
+        "description": "Login to use on the selected host. Empty uses the active gh account. The panel account/host selector updates this and switches gh's active account when needed.",
         "defaultValue": ""
       },
       {

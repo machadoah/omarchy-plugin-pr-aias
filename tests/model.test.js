@@ -569,6 +569,96 @@ test("filterRecent enforces window, limit and sorting; recentSummary uses timezo
   assert.equal(M.localDayStart(Date.parse(dayNow), -180), Date.parse("2026-12-29T03:00:00Z"))
 })
 
+test("hosts scope URLs and multi-account metadata", () => {
+  assert.equal(M.validHost("GHE.Example.COM"), "ghe.example.com")
+  assert.equal(M.validHost("github.com"), "github.com")
+  assert.equal(M.validHost("https://ghe.example.com"), "")
+  assert.equal(M.validHost("ghe.example.com/path"), "")
+  assert.equal(M.validHost("ghe.example.com:443"), "")
+  assert.equal(M.validHost("bad host"), "")
+  assert.equal(M.validUrl("https://ghe.example.com/acme/app/pull/1", "ghe.example.com"), "https://ghe.example.com/acme/app/pull/1")
+  assert.equal(M.validUrl("https://github.com/acme/app/pull/1", "ghe.example.com"), "")
+  assert.equal(M.validUrl("https://ghe.example.com/acme/app/pull/1"), "")
+  assert.equal(M.validItemUrl("https://ghe.example.com/acme/app/issues/2", "ghe.example.com"), "https://ghe.example.com/acme/app/issues/2")
+  assert.equal(M.validItemUrl("https://github.com/acme/app/issues/2", "ghe.example.com"), "")
+
+  const parsed = M.parseList(JSON.stringify({
+    ok: true,
+    host: "ghe.example.com",
+    account: "bob",
+    viewer: "bob",
+    accounts: [
+      { host: "github.com", login: "alice", active: true },
+      { host: "ghe.example.com", login: "bob", active: true },
+      { host: "ghe.example.com", login: "bob", active: true },
+      { host: "bad host", login: "x" },
+      { host: "ghe.example.com", login: "" }
+    ],
+    authored: [
+      { repo: "acme/app", number: 1, title: "Enterprise", url: "https://ghe.example.com/acme/app/pull/1", checks: { state: "success", passed: 1, total: 1 } },
+      { repo: "acme/app", number: 2, title: "Wrong host", url: "https://github.com/acme/app/pull/2" }
+    ],
+    reviewRequests: [],
+    recent: [
+      { repo: "acme/app", number: 3, title: "Merged", url: "https://ghe.example.com/acme/app/pull/3", merged: true, mergedAt: "2026-12-29T10:00:00Z" },
+      { repo: "acme/app", number: 4, title: "Wrong host", url: "https://github.com/acme/app/pull/4", merged: true }
+    ],
+    inbox: {
+      notifications: [
+        { id: "9001", repo: "acme/app", number: 5, title: "Ping", url: "https://ghe.example.com/acme/app/issues/5", kind: "notification", type: "issue", unread: true },
+        { id: "9002", repo: "acme/app", number: 6, title: "Wrong host", url: "https://github.com/acme/app/issues/6", kind: "notification", type: "issue", unread: true }
+      ],
+      mentions: [
+        { repo: "acme/app", number: 7, title: "Mention", url: "https://ghe.example.com/acme/app/issues/7", kind: "mention", type: "issue" }
+      ]
+    }
+  }))
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.data.host, "ghe.example.com")
+  assert.equal(parsed.data.account, "bob")
+  assert.deepEqual(parsed.data.accounts, [
+    { host: "github.com", login: "alice", active: true },
+    { host: "ghe.example.com", login: "bob", active: true }
+  ])
+  assert.deepEqual(parsed.data.authored.map(item => item.number), [1])
+  assert.deepEqual(parsed.data.recent.map(item => item.number), [3])
+  assert.deepEqual(parsed.data.inbox.notifications.map(item => item.number), [5])
+  assert.deepEqual(parsed.data.inbox.mentions.map(item => item.number), [7])
+
+  const defaultHost = M.parseList(JSON.stringify({
+    ok: true,
+    authored: [
+      { repo: "acme/app", number: 1, title: "Enterprise", url: "https://ghe.example.com/acme/app/pull/1" }
+    ]
+  }))
+  assert.equal(defaultHost.data.host, "github.com")
+  assert.deepEqual(defaultHost.data.accounts, [])
+  assert.equal(defaultHost.data.authored.length, 0)
+
+  const detail = M.parseDetail(JSON.stringify({
+    ok: true,
+    pr: {
+      host: "ghe.example.com",
+      repo: "acme/app",
+      number: 9,
+      title: "Detail",
+      url: "https://ghe.example.com/acme/app/pull/9",
+      checks: {
+        state: "success", passed: 2, total: 2,
+        items: [
+          { name: "ci", state: "passed", raw: "SUCCESS", url: "https://ghe.example.com/acme/app/runs/1" },
+          { name: "bad", state: "passed", raw: "SUCCESS", url: "https://github.com/acme/app/runs/2" }
+        ]
+      }
+    }
+  }))
+  assert.equal(detail.ok, true)
+  assert.equal(detail.pr.host, "ghe.example.com")
+  assert.equal(detail.pr.url, "https://ghe.example.com/acme/app/pull/9")
+  assert.equal(detail.pr.checkItems[0].url, "https://ghe.example.com/acme/app/runs/1")
+  assert.equal(detail.pr.checkItems[1].url, "")
+})
+
 test("normalizeDetail caps and orders review threads", () => {
   const threads = Array.from({ length: 60 }, (_, i) => ({
     id: `PRRT_thread_${i}`,

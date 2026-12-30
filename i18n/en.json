@@ -11,6 +11,8 @@
   "bar.error": "PRs unavailable",
   "header.title": "Pull requests",
   "header.refresh": "Refresh",
+  "account.tooltip": "GitHub account/host: %1 · click to switch (gh auth login --hostname)",
+  "account.none": "No other signed-in GitHub accounts or hosts.",
   "header.updated": "Updated %1",
   "header.truncated": "Showing %1 of %2",
   "sort.status": "Sort: status",

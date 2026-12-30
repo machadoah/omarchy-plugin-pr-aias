@@ -2,9 +2,7 @@
 // No QML imports, so tests/model.test.mjs can exercise it with plain Node.
 
 var REPO_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/
-var URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/[0-9]+$/
-var CHECK_URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9._/-]{1,400}$/
-var ITEM_URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/(?:pull|issues)\/[0-9]+$/
+var HOST_RE = /^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/
 var SHA_RE = /^[0-9a-f]{40}$/
 var RECENT_WINDOW_HOURS = 72
 var RECENT_MAX_ITEMS = 10
@@ -66,19 +64,38 @@ function validRepo(value) {
   return REPO_RE.test(repo) ? repo : ""
 }
 
-function validUrl(value) {
-  var url = String(value || "").trim()
-  return URL_RE.test(url) ? url : ""
+function validHost(value) {
+  var text = String(value || "").trim().toLowerCase()
+  if (!text || text.indexOf("://") >= 0 || text.indexOf("/") >= 0 || text.indexOf(":") >= 0) return ""
+  if (/\s/.test(text)) return ""
+  return HOST_RE.test(text) ? text : ""
 }
 
-function validCheckUrl(value) {
+function validUrl(value, host) {
+  var cleanHost = validHost(host) || "github.com"
   var url = String(value || "").trim()
-  return CHECK_URL_RE.test(url) ? url : ""
+  var prefix = "https://" + cleanHost + "/"
+  if (url.indexOf(prefix) !== 0) return ""
+  var rest = url.slice(prefix.length)
+  return /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/[0-9]+$/.test(rest) ? url : ""
 }
 
-function validItemUrl(value) {
+function validCheckUrl(value, host) {
+  var cleanHost = validHost(host) || "github.com"
   var url = String(value || "").trim()
-  return ITEM_URL_RE.test(url) ? url : ""
+  var prefix = "https://" + cleanHost + "/"
+  if (url.indexOf(prefix) !== 0) return ""
+  var rest = url.slice(prefix.length)
+  return /^[A-Za-z0-9._/-]{1,400}$/.test(rest) ? url : ""
+}
+
+function validItemUrl(value, host) {
+  var cleanHost = validHost(host) || "github.com"
+  var url = String(value || "").trim()
+  var prefix = "https://" + cleanHost + "/"
+  if (url.indexOf(prefix) !== 0) return ""
+  var rest = url.slice(prefix.length)
+  return /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/(?:pull|issues)\/[0-9]+$/.test(rest) ? url : ""
 }
 
 function normalChecks(raw) {
@@ -97,12 +114,12 @@ function normalChecks(raw) {
   return { state: state, total: total, passed: passed, failed: failed, pending: pending }
 }
 
-function normalizePr(raw) {
+function normalizePr(raw, host) {
   if (!raw || typeof raw !== "object") return null
   var repo = validRepo(raw.repo)
   var number = toInt(raw.number, 0)
   if (!repo || number <= 0) return null
-  var url = validUrl(raw.url)
+  var url = validUrl(raw.url, host)
   if (!url) return null
   var sha = String(raw.headSha || "").toLowerCase()
   return {
@@ -125,23 +142,23 @@ function normalizePr(raw) {
   }
 }
 
-function normalizeList(raw) {
+function normalizeList(raw, host) {
   var out = []
   var list = toArray(raw)
   for (var i = 0; i < list.length; i++) {
-    var pr = normalizePr(list[i])
+    var pr = normalizePr(list[i], host)
     if (pr) out.push(pr)
   }
   return out
 }
 
-function normalizeEvent(raw) {
+function normalizeEvent(raw, host) {
   if (!raw || typeof raw !== "object") return null
   var kind = String(raw.kind || "")
   if (!EVENT_KINDS[kind]) return null
   var repo = validRepo(raw.repo)
   var number = toInt(raw.number, 0)
-  var url = validUrl(raw.url)
+  var url = validUrl(raw.url, host)
   if (!repo || number <= 0 || !url) return null
   return {
     kind: kind,
@@ -153,11 +170,11 @@ function normalizeEvent(raw) {
   }
 }
 
-function normalizeEvents(raw) {
+function normalizeEvents(raw, host) {
   var out = []
   var list = toArray(raw)
   for (var i = 0; i < list.length; i++) {
-    var ev = normalizeEvent(list[i])
+    var ev = normalizeEvent(list[i], host)
     if (ev) out.push(ev)
     if (out.length >= 20) break
   }
@@ -170,13 +187,13 @@ function normalizedError(raw) {
   return code
 }
 
-function normalizeInboxItem(raw, defaultKind) {
+function normalizeInboxItem(raw, defaultKind, host) {
   if (!raw || typeof raw !== "object") return null
   var kind = String(raw.kind || defaultKind || "")
   if (["notification", "mention", "assigned"].indexOf(kind) < 0) return null
   var repo = validRepo(raw.repo)
   var number = toInt(raw.number, 0)
-  var url = validItemUrl(raw.url)
+  var url = validItemUrl(raw.url, host)
   if (!repo || number <= 0 || !url) return null
   var type = String(raw.type || "")
   if (["issue", "pr", "other"].indexOf(type) < 0) type = "other"
@@ -208,12 +225,12 @@ function normalizeInboxItem(raw, defaultKind) {
   }
 }
 
-function normalizeInboxList(raw, kind) {
+function normalizeInboxList(raw, kind, host) {
   var out = []
   var list = toArray(raw)
   var seen = {}
   for (var i = 0; i < list.length; i++) {
-    var item = normalizeInboxItem(list[i], kind)
+    var item = normalizeInboxItem(list[i], kind, host)
     if (!item || seen[item.id]) continue
     seen[item.id] = true
     out.push(item)
@@ -222,11 +239,11 @@ function normalizeInboxList(raw, kind) {
   return out
 }
 
-function normalizeInbox(raw) {
+function normalizeInbox(raw, host) {
   var src = raw && typeof raw === "object" ? raw : {}
-  var notifications = normalizeInboxList(src.notifications, "notification")
-  var mentions = normalizeInboxList(src.mentions, "mention")
-  var assigned = normalizeInboxList(src.assigned, "assigned")
+  var notifications = normalizeInboxList(src.notifications, "notification", host)
+  var mentions = normalizeInboxList(src.mentions, "mention", host)
+  var assigned = normalizeInboxList(src.assigned, "assigned", host)
   return {
     notifications: notifications,
     mentions: mentions,
@@ -241,11 +258,11 @@ function normalizeInbox(raw) {
   }
 }
 
-function normalizeRecentItem(raw) {
+function normalizeRecentItem(raw, host) {
   if (!raw || typeof raw !== "object") return null
   var repo = validRepo(raw.repo)
   var number = toInt(raw.number, 0)
-  var url = validUrl(raw.url)
+  var url = validUrl(raw.url, host)
   if (!repo || number <= 0 || !url) return null
   var mergedAt = clip(raw.mergedAt, 40)
   var closedAt = clip(raw.closedAt, 40)
@@ -269,15 +286,38 @@ function normalizeRecentItem(raw) {
   }
 }
 
-function normalizeRecentList(raw) {
+function normalizeRecentList(raw, host) {
   var out = []
   var list = toArray(raw)
   var seen = {}
   for (var i = 0; i < list.length; i++) {
-    var item = normalizeRecentItem(list[i])
+    var item = normalizeRecentItem(list[i], host)
     if (!item || seen[item.id]) continue
     seen[item.id] = true
     out.push(item)
+    if (out.length >= 20) break
+  }
+  return out
+}
+
+function normalizeAccounts(raw) {
+  var out = []
+  var list = toArray(raw)
+  var seen = {}
+  for (var i = 0; i < list.length; i++) {
+    var entry = list[i]
+    if (!entry || typeof entry !== "object") continue
+    var rawHost = entry.host
+    var host = rawHost === undefined || rawHost === null || rawHost === ""
+      ? "github.com"
+      : validHost(rawHost)
+    if (!host) continue
+    var login = clip(entry.login, 100)
+    if (!login) continue
+    var key = host + "/" + login.toLowerCase()
+    if (seen[key]) continue
+    seen[key] = true
+    out.push({ host: host, login: login, active: entry.active === true })
     if (out.length >= 20) break
   }
   return out
@@ -300,20 +340,24 @@ function parseList(raw) {
       retrySeconds: toIntClamped(doc.retrySeconds, 0, 86400, 0)
     }
   }
-  var authored = normalizeList(doc.authored)
-  var reviews = normalizeList(doc.reviewRequests)
-  var recent = normalizeRecentList(doc.recent)
+  var host = validHost(doc.host) || "github.com"
+  var authored = normalizeList(doc.authored, host)
+  var reviews = normalizeList(doc.reviewRequests, host)
+  var recent = normalizeRecentList(doc.recent, host)
   var warning = doc.warning ? normalizedError(doc.warning) : ""
   return {
     ok: true,
     data: {
+      host: host,
+      account: clip(doc.account, 100),
+      accounts: normalizeAccounts(doc.accounts),
       viewer: clip(doc.viewer, 100),
       generatedAt: clip(doc.generatedAt, 40),
       authored: authored,
       reviewRequests: reviews,
       totalAuthored: Math.max(toInt(doc.totalAuthored, 0), authored.length),
       totalReviewRequests: Math.max(toInt(doc.totalReviewRequests, 0), reviews.length),
-      events: normalizeEvents(doc.events),
+      events: normalizeEvents(doc.events, host),
       eventsMore: toInt(doc.eventsMore, 0),
       cacheHit: doc.cacheHit === true,
       stale: doc.stale === true,
@@ -323,7 +367,7 @@ function parseList(raw) {
       retrySeconds: toIntClamped(doc.retrySeconds, 0, 86400, 0),
       rateLimit: normalizeRateLimit(doc.rateLimit),
       queryWarning: doc.queryWarning === "invalid_query" ? "invalid_query" : "",
-      inbox: normalizeInbox(doc.inbox),
+      inbox: normalizeInbox(doc.inbox, host),
       recent: recent,
       totalRecent: Math.max(toInt(doc.totalRecent, 0), recent.length),
       recentTruncated: doc.recentTruncated === true
@@ -331,11 +375,12 @@ function parseList(raw) {
   }
 }
 
-function normalizeDetail(raw) {
+function normalizeDetail(raw, host) {
   if (!raw || typeof raw !== "object") return null
+  var cleanHost = validHost(host) || validHost(raw.host) || "github.com"
   var repo = validRepo(raw.repo)
   var number = toInt(raw.number, 0)
-  var url = validUrl(raw.url)
+  var url = validUrl(raw.url, cleanHost)
   if (!repo || number <= 0 || !url) return null
   var sha = String(raw.headSha || "").toLowerCase()
   var checksRaw = raw.checks && typeof raw.checks === "object" ? raw.checks : {}
@@ -351,7 +396,7 @@ function normalizeDetail(raw) {
       name: name,
       state: state,
       raw: clip(item.raw, 32),
-      url: validCheckUrl(item.url)
+      url: validCheckUrl(item.url, cleanHost)
     })
     if (items.length >= 60) break
   }
@@ -472,6 +517,7 @@ function normalizeDetail(raw) {
   normalizedChecks.total = items.length
 
   return {
+    host: cleanHost,
     repo: repo,
     number: number,
     title: clip(raw.title, 300) || repo,
@@ -533,7 +579,8 @@ function parseDetail(raw) {
       message: clip(doc.message, 240)
     }
   }
-  var pr = normalizeDetail(doc.pr)
+  var detailHost = doc.pr && typeof doc.pr === "object" ? (validHost(doc.pr.host) || "github.com") : "github.com"
+  var pr = normalizeDetail(doc.pr, detailHost)
   if (!pr) return { ok: false, error: "api_error", message: "" }
   return { ok: true, pr: pr }
 }
@@ -1209,6 +1256,7 @@ if (typeof module !== "undefined" && module.exports) {
     eventCounts: eventCounts,
     detailReviewGroups: detailReviewGroups,
     validRepo: validRepo,
+    validHost: validHost,
     validUrl: validUrl,
     validItemUrl: validItemUrl,
     normalizeInbox: normalizeInbox,

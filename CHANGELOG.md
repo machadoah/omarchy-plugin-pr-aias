@@ -74,8 +74,18 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   on notifications requests. A `304 Not Modified` reuses cached notifications
   (`inbox.notModified`), costs no rate-limit budget and fires no events; `200`
   refreshes both validators; cache/state files stay private (`600`).
-- 62 tests (new helper test for Last-Modified/ETag conditional requests, 304
-  without events/budget changes, generatedAt cache behavior and permissions).
+- Multi-account and GitHub Enterprise support: new `host` (HTTPS hostname,
+  no scheme/path/port) and `account` settings; account/host selector button in
+  the panel header cycles authenticated identities from
+  `gh auth status --json hosts` and persists the choice. GraphQL/REST calls
+  pass `--hostname`, PR actions use `--repo HOST/OWNER/REPO`, and URLs/check
+  links/notifications/open/copy are validated per host. Caches, event state,
+  policies and inbox undo state are keyed by host+account (`<login>` on
+  github.com, `<host>_<login>` on Enterprise), and selecting another account
+  on the same host switches `gh`'s active account via `gh auth switch` (no
+  token is read or stored). Demo mode stays on github.com.
+- 64 tests (new fake multi-host helper tests and model host/account/URL
+  validation tests).
 
 ## [0.2.0] - 2026-12-30
 

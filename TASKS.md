@@ -22,8 +22,8 @@ estão à frente hoje.
 | --- | --- | --- | --- |
 | P0 | Paridade mínima com os líderes | 12 | 12 |
 | P1 | Review e ciclo completo do PR | 9 | 9 |
-| P2 | Paridade estrutural e expansão | 7 | 0 |
-| **Total** | | **28** | **21** |
+| P2 | Paridade estrutural e expansão | 7 | 1 |
+| **Total** | | **28** | **22** |
 
 ---
 
@@ -306,13 +306,26 @@ estão à frente hoje.
 
 ## P2 — paridade estrutural e expansão
 
-- [ ] **P2.1 — Multi-conta e GitHub Enterprise** (`G`)
-  - Depende: P0.1.2.
-  - Fazer: host configurável (HTTPS, sem path/porta), contas adicionais via
-    `gh auth login --hostname`, seletor de conta/host no painel, caches/estados
-    isolados por conta, links/URLs canônicos do host correto.
-  - Aceite: nenhuma colisão de cache entre contas/hosts; validação de URL por
-    host; testes com `gh` fake multi-host; README documenta limitações.
+- [x] **P2.1 — Multi-conta e GitHub Enterprise** (`G`)
+  - Feito: settings `host` (hostname HTTPS validado, sem scheme/path/porta;
+    padrão `github.com`) e `account` (vazio = conta ativa do host); helper
+    lê `gh auth status --json hosts` e expõe contas/hosts no payload (`host`,
+    `account`, `accounts`); `resolve_identity` valida host/login, escolhe a
+    conta ativa ou alterna via `gh auth switch --hostname HOST --user LOGIN`
+    quando outra conta do mesmo host é selecionada; chamadas GraphQL/REST usam
+    `--hostname` e ações usam `--repo HOST/OWNER/REPO` (padrão github.com
+    mantém argv antigo); URLs canônicas, validação de URLs/checks/notificações
+    e `open`/`copy` são por host; cache/estado/política/inbox usam chave por
+    host+conta (`<login>` em github.com, `<host>_<login>` Enterprise) sem
+    colisão nem vazamento entre contas; painel ganhou seletor de conta/host no
+    cabeçalho (cicla identidades e persiste `host`/`account`, limpando dados e
+    recarregando), envia identidade em list/detail/actions e valida com Model
+    (`validHost`, `validUrl` por host, `normalizeAccounts`); manifest ganhou
+    `host`/`account`; i18n en/pt-BR; testes fake multi-host (cache isolado,
+    mesmo login em hosts diferentes, troca de conta, URLs/checks/detail,
+    ações, mark-read, validação de host/URL) e modelo; README documenta
+    requisitos, arquivos de cache e limitações.
+  - Aceite atendido.
 
 - [ ] **P2.2 — GitLab (glab) como segunda plataforma** (`G`)
   - Fazer: primeira versão ao lado do GitHub: `glab api` para MRs autorais e
