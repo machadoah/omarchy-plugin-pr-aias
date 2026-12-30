@@ -64,6 +64,15 @@ configured, read, stored or passed as an argument.
   multiline composer (`Ctrl+Enter` submits, body required ≤2000 chars). Helper
   mutations validate thread IDs, never use shell, are blocked in demo mode and
   errors reload the detail instead of leaving an optimistic state.
+- **Recently closed / merged**: a section for PRs closed or merged in the last
+  **72h** (fixed window documented below; helper keeps up to 20 items, the
+  panel shows up to 10 newest) fetched with
+  `is:pr is:closed involves:@me archived:false sort:updated-desc`. It respects
+  the owner filter, focus/hidden rules, search and grouping; recent items open
+  or copy the validated PR URL. When something changed today, the footer and
+  bar tooltip show a short daily summary (`Today: X merged · Y closed`, local
+  timezone day). Recent items never affect the bar badge, active state or PR
+  counts.
 - **Labels & people** (`E`): manage labels, assignees and requested reviewers
   from the detail — add a value through the composer (`Enter`), remove an
   existing item after confirmation (`Enter`/`Esc`); labels ≤50 chars, GitHub
@@ -216,7 +225,8 @@ Everything goes through `bin/prs-helper` (Python 3, stdlib), which invokes `gh`
 by argv without a shell:
 
 - `list`: one batched GraphQL query fetches authored PRs, review requests,
-  mentions and assigned issues (with the head commit's check rollup for PRs);
+  mentions, assigned issues and recent closed/merged PRs (with the head
+  commit's check rollup for PRs);
   pages of 100 continue until the configured limit, deduplicating by
   `repo#number`. A page error returns the already-collected partial results
   without updating cache, event state or notifications. Custom query flags are
@@ -224,7 +234,8 @@ by argv without a shell:
   with `gh api --include notifications?all=false&per_page=50` using a stored
   `If-None-Match` ETag (304 reuses cached items; payloads are validated, only
   issue/PR subjects are kept and private flags are preserved), bounded to 30
-  items per inbox section.
+  items per inbox section. Recent closed/merged PRs are bounded to 20 stored
+  entries (the panel keeps the 72h window / 10 newest).
 - `detail`: description, reviewers, individual checks, labels, assignees,
   files summary (bounded to 50 entries from the first 100), discussion/inline
   comment counts, review threads (up to 50 stored from 100 with open count and
@@ -267,7 +278,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 58 tests: helper contract tests against a fake `gh` on `PATH`,
+The suite has 61 tests: helper contract tests against a fake `gh` on `PATH`,
 pure model tests in Node, and static source/i18n/manifest checks. CI runs the
 same script on GitHub Actions.
 

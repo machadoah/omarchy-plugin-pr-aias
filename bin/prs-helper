@@ -39,6 +39,7 @@ MAX_DETAIL_THREADS = 50
 MAX_THREAD_COMMENTS = 3
 MAX_THREAD_BODY = 300
 MAX_INBOX_ITEMS = 30
+MAX_RECENT_ITEMS = 20
 NOTIFICATIONS_API = "notifications?all=false&per_page=50"
 UNDO_WINDOW_SECONDS = 60
 UNDO_VISIBLE_SECONDS = 30
@@ -99,7 +100,7 @@ fragment Pr on PullRequest {
 """
 
 LIST_PAGE_QUERY = """
-query($authored: String!, $reviews: String!, $mentions: String!, $assigned: String!, $pageSize: Int!, $afterAuthored: String, $afterReviews: String) {
+query($authored: String!, $reviews: String!, $mentions: String!, $assigned: String!, $recent: String!, $pageSize: Int!, $afterAuthored: String, $afterReviews: String) {
   viewer { login }
   rateLimit { limit cost remaining resetAt }
   authored: search(query: $authored, type: ISSUE, first: $pageSize, after: $afterAuthored) {
@@ -128,6 +129,26 @@ query($authored: String!, $reviews: String!, $mentions: String!, $assigned: Stri
       __typename
       ... on Issue { number title url state createdAt updatedAt repository { nameWithOwner isPrivate } author { login } }
       ... on PullRequest { number title url state createdAt updatedAt repository { nameWithOwner isPrivate } author { login } }
+    }
+  }
+  recent: search(query: $recent, type: ISSUE, first: $pageSize) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ... on PullRequest {
+        number
+        title
+        url
+        state
+        merged
+        mergedAt
+        closedAt
+        createdAt
+        updatedAt
+        repository { nameWithOwner isPrivate }
+        author { login }
+      }
     }
   }
 }
@@ -792,7 +813,62 @@ def parse_inbox_section(container, item_kind, limit):
             break
     total = issue_count_of(container, len(items))
     has_next, _cursor = page_info_of(container)
-    truncated = has_next or total > len(items) or len(nodes) > len(items)
+    truncated = has_next or total > len(items)
+    return items, max(total, len(items)), truncated
+
+
+def parse_recent_item(node):
+    if not isinstance(node, dict):
+        return None
+    repo_obj = node.get("repository") if isinstance(node.get("repository"), dict) else {}
+    repo = valid_repo(repo_obj.get("nameWithOwner"))
+    number = valid_number(node.get("number"))
+    if not repo or not number:
+        return None
+    author_obj = node.get("author") if isinstance(node.get("author"), dict) else {}
+    merged_at = clean_text(node.get("mergedAt"), 40)
+    closed_at = clean_text(node.get("closedAt"), 40)
+    return {
+        "id": "",
+        "repo": repo,
+        "number": number,
+        "title": clean_text(node.get("title"), MAX_TITLE) or "%s#%d" % (repo, number),
+        "url": canonical_url(repo, number),
+        "kind": "recent",
+        "type": "pr",
+        "state": clip_identifier(node.get("state"), 32),
+        "merged": bool(node.get("merged")) or merged_at != "",
+        "mergedAt": merged_at,
+        "closedAt": closed_at,
+        "isPrivate": bool(repo_obj.get("isPrivate")),
+        "author": clip_identifier(author_obj.get("login"), 100),
+        "createdAt": clean_text(node.get("createdAt"), 40),
+        "updatedAt": clean_text(node.get("updatedAt"), 40),
+        "recent": True,
+    }
+
+
+def parse_recent_section(container, limit):
+    if not isinstance(container, dict):
+        return [], 0, False
+    nodes = container.get("nodes") if isinstance(container.get("nodes"), list) else []
+    cap = max(1, min(limit, MAX_RECENT_ITEMS))
+    items = []
+    seen = set()
+    for node in nodes:
+        item = parse_recent_item(node)
+        if not item:
+            continue
+        key = "%s#%d" % (item["repo"], item["number"])
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append(item)
+        if len(items) >= cap:
+            break
+    total = issue_count_of(container, len(items))
+    has_next, _cursor = page_info_of(container)
+    truncated = has_next or total > len(items)
     return items, max(total, len(items)), truncated
 
 
@@ -1006,6 +1082,7 @@ def fetch_list(limit, authored_query_override="", review_query_override="", cach
     reviews_query, bad_reviews = sanitize_search_query(review_query_override, default_reviews)
     mentions_query = "is:open mentions:@me archived:false sort:updated-desc"
     assigned_query = "is:issue is:open assignee:@me archived:false sort:updated-desc"
+    recent_query = "is:pr is:closed involves:@me archived:false sort:updated-desc"
     query_warning = "invalid_query" if (bad_authored or bad_reviews) else ""
     page_size = max(1, min(PAGE_SIZE, limit))
     data, headers = graphql_with_meta(
@@ -1015,6 +1092,7 @@ def fetch_list(limit, authored_query_override="", review_query_override="", cach
             "reviews": reviews_query,
             "mentions": mentions_query,
             "assigned": assigned_query,
+            "recent": recent_query,
             "pageSize": page_size,
             "afterAuthored": None,
             "afterReviews": None,
@@ -1092,6 +1170,7 @@ def fetch_list(limit, authored_query_override="", review_query_override="", cach
     assigned, total_assigned, assigned_truncated = parse_inbox_section(
         data.get("assigned"), "assigned", limit
     )
+    recent, total_recent, recent_truncated = parse_recent_section(data.get("recent"), limit)
     notifications = fetch_notifications(cache)
     payload = {
         "ok": True,
@@ -1101,6 +1180,9 @@ def fetch_list(limit, authored_query_override="", review_query_override="", cach
         "reviewRequests": reviews,
         "totalAuthored": max(sections[0]["total"], len(authored)),
         "totalReviewRequests": max(sections[1]["total"], len(reviews)),
+        "recent": recent,
+        "totalRecent": total_recent,
+        "recentTruncated": recent_truncated,
         "inbox": {
             "notifications": notifications["items"],
             "mentions": mentions,
@@ -1415,6 +1497,46 @@ def demo_list_payload(limit):
             "cost": 2,
             "resource": "graphql",
         },
+        "recent": [
+            {
+                "id": "",
+                "repo": "acme/web",
+                "number": 98,
+                "title": "Add retry to webhook delivery",
+                "url": "https://github.com/acme/web/pull/98",
+                "kind": "recent",
+                "type": "pr",
+                "state": "MERGED",
+                "merged": True,
+                "mergedAt": demo_time(3),
+                "closedAt": demo_time(3),
+                "isPrivate": False,
+                "author": "machadoah",
+                "createdAt": demo_time(60),
+                "updatedAt": demo_time(3),
+                "recent": True,
+            },
+            {
+                "id": "",
+                "repo": "acme/api",
+                "number": 97,
+                "title": "Drop legacy auth flow",
+                "url": "https://github.com/acme/api/pull/97",
+                "kind": "recent",
+                "type": "pr",
+                "state": "CLOSED",
+                "merged": False,
+                "mergedAt": "",
+                "closedAt": demo_time(20),
+                "isPrivate": False,
+                "author": "machadoah",
+                "createdAt": demo_time(140),
+                "updatedAt": demo_time(20),
+                "recent": True,
+            },
+        ],
+        "totalRecent": 2,
+        "recentTruncated": False,
         "inbox": {
             "notifications": [
                 {

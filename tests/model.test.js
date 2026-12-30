@@ -461,6 +461,114 @@ test("buildRows appends non-empty inbox sections and filters inbox items", () =>
   assert.equal(afterRead.active, false)
 })
 
+test("parseList normalizes recent merged and closed items", () => {
+  const parsed = M.parseList(JSON.stringify({
+    ok: true,
+    recent: [
+      {
+        repo: "acme/app", number: 50, title: "Merged", url: "https://github.com/acme/app/pull/50",
+        merged: true, mergedAt: "2026-12-29T12:00:00Z", closedAt: "2026-12-29T12:00:00Z",
+        updatedAt: "2026-12-29T12:00:00Z", state: "MERGED", author: "alice"
+      },
+      {
+        repo: "acme/app", number: 50, title: "Duplicate", url: "https://github.com/acme/app/pull/50",
+        merged: true, mergedAt: "2026-12-29T12:00:00Z"
+      },
+      {
+        repo: "beta/app", number: 51, title: "Closed private", url: "https://github.com/beta/app/pull/51",
+        merged: false, closedAt: "2026-12-29T11:00:00Z", updatedAt: "2026-12-29T11:00:00Z",
+        state: "CLOSED", isPrivate: true, author: "bob"
+      },
+      { repo: "acme/../bad", number: 52, title: "Bad", url: "https://github.com/acme/app/pull/52" },
+      { repo: "acme/app", number: 0, title: "Zero", url: "https://github.com/acme/app/pull/0" }
+    ],
+    totalRecent: 5,
+    recentTruncated: true
+  }))
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.data.recent.length, 2)
+  assert.equal(parsed.data.totalRecent, 5)
+  assert.equal(parsed.data.recentTruncated, true)
+  const first = parsed.data.recent[0]
+  assert.equal(first.id, "recent:acme/app#50")
+  assert.equal(first.merged, true)
+  assert.equal(first.recent, true)
+  assert.equal(first.kind, "recent")
+  const second = parsed.data.recent[1]
+  assert.equal(second.id, "recent:beta/app#51")
+  assert.equal(second.merged, false)
+  assert.equal(second.isPrivate, true)
+  assert.equal(second.state, "CLOSED")
+  const decorated = M.decoratePr(first)
+  assert.equal(decorated.id, "recent:acme/app#50")
+  assert.equal(decorated.status, "merged")
+  assert.equal(decorated.mergeReady, false)
+  assert.equal(M.decoratePr(second).status, "closed")
+  const rows = M.buildRows([], [], { groupBy: "none", recent: parsed.data.recent })
+  assert.deepEqual(rows.map(row => row.type), ["section", "pr", "pr"])
+  assert.equal(rows[0].key, "recent")
+  assert.equal(rows[0].titleKey, "section.recent")
+  assert.deepEqual(M.navIds(rows), ["recent:acme/app#50", "recent:beta/app#51"])
+  const hidden = M.filterVisible(parsed.data.recent, { hidden: ["beta"] })
+  assert.deepEqual(hidden.map(item => item.number), [50])
+  const summary = M.summary({ recent: parsed.data.recent, inbox: M.normalizeInbox({}) }, { badge: "attention" })
+  assert.equal(summary.count, 0)
+  assert.equal(summary.active, false)
+})
+
+test("filterRecent enforces window, limit and sorting; recentSummary uses timezone day buckets", () => {
+  const now = "2026-12-30T12:00:00Z"
+  const items = [
+    { repo: "acme/app", number: 1, title: "one hour", url: "https://github.com/acme/app/pull/1",
+      merged: true, mergedAt: "2026-12-30T11:00:00Z", updatedAt: "2026-12-30T11:00:00Z" },
+    { repo: "acme/app", number: 2, title: "71h old", url: "https://github.com/acme/app/pull/2",
+      merged: false, closedAt: "2026-12-27T13:00:00Z", updatedAt: "2026-12-27T13:00:00Z" },
+    { repo: "acme/app", number: 3, title: "73h old", url: "https://github.com/acme/app/pull/3",
+      merged: true, mergedAt: "2026-12-27T11:00:00Z", updatedAt: "2026-12-27T11:00:00Z" },
+    { repo: "acme/app", number: 4, title: "far future", url: "https://github.com/acme/app/pull/4",
+      merged: false, closedAt: "2026-12-31T00:00:00Z", updatedAt: "2026-12-31T00:00:00Z" }
+  ]
+  const filtered = M.filterRecent(items, { now })
+  assert.deepEqual(filtered.map(item => item.number), [1, 2])
+  assert.equal(filtered[0].recentAt, "2026-12-30T11:00:00.000Z")
+  assert.equal(filtered[1].recentAt, "2026-12-27T13:00:00.000Z")
+  assert.equal(M.filterRecent(items, { now, windowHours: 24 }).map(item => item.number).join(","), "1")
+  const many = Array.from({ length: 12 }, (_, i) => ({
+    repo: "acme/app", number: 10 + i, title: `n${i}`, url: `https://github.com/acme/app/pull/${10 + i}`,
+    merged: true, mergedAt: `2026-12-30T${String(10 - Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}:00Z`,
+    updatedAt: "2026-12-30T11:00:00Z"
+  }))
+  assert.equal(M.filterRecent(many, { now }).length, 10)
+  assert.equal(M.filterRecent(many, { now, maxItems: 3 }).length, 3)
+  assert.equal(M.filterRecent(items, { now, maxItems: 0 }).length, 0)
+  assert.equal(M.RECENT_WINDOW_HOURS, 72)
+  assert.equal(M.RECENT_MAX_ITEMS, 10)
+
+  const dayNow = "2026-12-30T02:00:00Z"
+  const dayItems = [
+    { repo: "acme/app", number: 20, title: "late merged", url: "https://github.com/acme/app/pull/20",
+      merged: true, mergedAt: "2026-12-29T23:30:00Z", updatedAt: "2026-12-29T23:30:00Z" },
+    { repo: "acme/app", number: 21, title: "evening closed", url: "https://github.com/acme/app/pull/21",
+      merged: false, closedAt: "2026-12-29T21:00:00Z", updatedAt: "2026-12-29T21:00:00Z" },
+    { repo: "acme/app", number: 22, title: "old", url: "https://github.com/acme/app/pull/22",
+      merged: true, mergedAt: "2026-12-26T10:00:00Z", updatedAt: "2026-12-26T10:00:00Z" }
+  ]
+  const utc = M.recentSummary(dayItems, { now: dayNow, timezoneOffsetMinutes: 0 })
+  assert.equal(utc.windowTotal, 2)
+  assert.equal(utc.todayMerged, 0)
+  assert.equal(utc.todayClosed, 0)
+  assert.equal(utc.dayStart, "2026-12-30T00:00:00.000Z")
+  const west = M.recentSummary(dayItems, { now: dayNow, timezoneOffsetMinutes: -180 })
+  assert.equal(west.todayMerged, 1)
+  assert.equal(west.todayClosed, 1)
+  assert.equal(west.todayTotal, 2)
+  const east = M.recentSummary(dayItems, { now: dayNow, timezoneOffsetMinutes: 120 })
+  assert.equal(east.todayMerged, 1)
+  assert.equal(east.todayClosed, 0)
+  assert.equal(east.todayTotal, 1)
+  assert.equal(M.localDayStart(Date.parse(dayNow), -180), Date.parse("2026-12-29T03:00:00Z"))
+})
+
 test("normalizeDetail caps and orders review threads", () => {
   const threads = Array.from({ length: 60 }, (_, i) => ({
     id: `PRRT_thread_${i}`,

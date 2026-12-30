@@ -21,9 +21,9 @@ estão à frente hoje.
 | Fase | Foco | Tasks | Feitas |
 | --- | --- | --- | --- |
 | P0 | Paridade mínima com os líderes | 12 | 11 |
-| P1 | Review e ciclo completo do PR | 9 | 8 |
+| P1 | Review e ciclo completo do PR | 9 | 9 |
 | P2 | Paridade estrutural e expansão | 8 | 0 |
-| **Total** | | **29** | **19** |
+| **Total** | | **29** | **20** |
 
 ---
 
@@ -282,11 +282,21 @@ estão à frente hoje.
     undo/cache hit/expiração, mark-all, privacidade e isolamento por conta.
   - Aceite atendido.
 
-- [ ] **P1.3.3 — Merged/closed recentes e resumo diário** (`P`)
-  - Fazer: seção “fechados/mergeados recentemente” (limite de tempo/itens) e
-    opcional resumo “o que mudou hoje” no rodapé/tooltip; escopo filtrado.
-  - Aceite: limites configuráveis (ou fixos documentados); não polui barra;
-    testes de modelo para janela temporal/fuso.
+- [x] **P1.3.3 — Merged/closed recentes e resumo diário** (`P`)
+  - Feito: query `list` busca `recent` (`is:pr is:closed involves:@me
+    archived:false sort:updated-desc`), helper normaliza até 20 itens
+    (`merged`, `mergedAt`, `closedAt`, `isPrivate`, autor/estado) com
+    `totalRecent`/`recentTruncated`; Model valida (`recent:` ids sem colidir),
+    `filterRecent` aplica janela fixa de **72h** e exibe no máximo **10** itens
+    ordenados pelo timestamp mais recente (limites documentados no README);
+    `recentSummary` calcula “hoje” por fuso local/offset explícito; painel
+    adiciona seção “Fechados / mergeados recentemente” respeitando filtro/
+    foco/ocultos/busca/agrupamento, abre/copia a URL do PR e mostra resumo
+    “Hoje: X mergeados · Y fechados” no rodapé e no tooltip da barra **sem**
+    contar no badge/estado ativo (barra não poluída); demo com 2 recentes;
+    i18n en/pt-BR; testes de helper (limite/truncamento) e modelo (janela,
+    ordenação, limite, virada de dia e offsets UTC/-3/+2).
+  - Aceite atendido.
 
 ---
 

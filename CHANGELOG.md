@@ -57,8 +57,16 @@ All notable changes to `io.github.machadoah.prs` (repository
   restore window) without another mutation; the bar badge/tooltip and section
   counters update immediately, and switching accounts never inherits cache,
   state or undo entries.
-- 58 tests (new helper tests for confirmation gating, mark-read/mark-all
-  mutations, undo/cache-hit/expiry, privacy and per-account state isolation).
+- Recent merged/closed section (`is:pr is:closed involves:@me`): helper keeps up
+  to 20 items, the model applies a fixed documented 72h window and shows at
+  most 10, sorted by latest merged/closed/updated time; respects owner filter,
+  focus/hidden rules, search and grouping; recent rows open/copy the PR URL.
+- Optional daily summary ("Today: X merged · Y closed") in the footer and bar
+  tooltip, bucketed by local timezone day; it never changes the bar badge or
+  active state and recent items do not pollute the PR counts.
+- 61 tests (new helper tests for recent parsing/limits/truncation and model
+  tests for time window, sorting, limits, timezone day boundaries and
+  non-pollution of summary).
 
 ## [0.2.0] - 2026-12-30
 

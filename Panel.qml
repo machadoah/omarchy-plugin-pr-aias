@@ -115,6 +115,7 @@ Panel {
   readonly property var rawInbox: data && data.inbox
     ? data.inbox
     : { notifications: [], mentions: [], assigned: [], warning: "" }
+  readonly property var rawRecent: data && Array.isArray(data.recent) ? data.recent : []
   readonly property var filterOptions: Model.filterOptions(data)
   readonly property string filterLabel: {
     var options = root.filterOptions
@@ -149,6 +150,11 @@ Panel {
     Model.filterByOwner(rawInbox.assigned || [], filterKey),
     { hidden: hiddenRules, focusMode: focusMode, focusOwners: focusRules }
   )
+  readonly property var scopedRecent: Model.filterVisible(
+    Model.filterByOwner(rawRecent, filterKey),
+    { hidden: hiddenRules, focusMode: focusMode, focusOwners: focusRules }
+  )
+  readonly property var recentSummary: Model.recentSummary(scopedRecent, { now: Date.now() })
   readonly property var scopedInbox: {
     return {
       notifications: scopedNotifications,
@@ -161,13 +167,20 @@ Panel {
   readonly property var filteredNotifications: Model.filterByQuery(scopedNotifications, searchQuery)
   readonly property var filteredMentions: Model.filterByQuery(scopedMentions, searchQuery)
   readonly property var filteredAssigned: Model.filterByQuery(scopedAssigned, searchQuery)
+  readonly property var filteredRecent: Model.filterByQuery(scopedRecent, searchQuery)
   readonly property var authoredSorted: Model.sortPrs(filteredAuthored, sortMode)
   readonly property var reviewsSorted: Model.sortPrs(filteredReviews, sortMode)
   readonly property var notificationsSorted: Model.sortPrs(filteredNotifications, sortMode)
   readonly property var mentionsSorted: Model.sortPrs(filteredMentions, sortMode)
   readonly property var assignedSorted: Model.sortPrs(filteredAssigned, sortMode)
+  readonly property var recentSorted: Model.filterRecent(filteredRecent, {
+    now: Date.now(),
+    windowHours: Model.RECENT_WINDOW_HOURS,
+    maxItems: Model.RECENT_MAX_ITEMS
+  })
   readonly property var rowsData: Model.buildRows(authoredSorted, reviewsSorted, {
     groupBy: groupBy,
+    recent: recentSorted,
     inbox: {
       notifications: notificationsSorted,
       mentions: mentionsSorted,
@@ -214,6 +227,11 @@ Panel {
     if (root.focusMode) prefix.push(strings.t("focus.badge"))
     if (prefix.length > 0) line += prefix.join(" · ") + " · "
     line += parts.join(" · ")
+    if (root.recentSummary && root.recentSummary.todayTotal > 0) {
+      line += " · " + strings.t("recent.summary")
+        .arg(Commons.I18n.formatNumber(root.recentSummary.todayMerged))
+        .arg(Commons.I18n.formatNumber(root.recentSummary.todayClosed))
+    }
     if (root.errorCode !== "") line += " · " + strings.t("error." + root.errorCode)
     return line
   }
@@ -251,6 +269,11 @@ Panel {
         .arg(Commons.I18n.formatNumber(root.hiddenRules.length)))
     }
     if (root.data && root.data.queryWarning === "invalid_query") parts.push(strings.t("query.invalid"))
+    if (root.recentSummary && root.recentSummary.todayTotal > 0) {
+      parts.push(strings.t("recent.summary")
+        .arg(Commons.I18n.formatNumber(root.recentSummary.todayMerged))
+        .arg(Commons.I18n.formatNumber(root.recentSummary.todayClosed)))
+    }
     if (root.rawInbox && root.rawInbox.warning) {
       parts.push(strings.t("inbox.warning").arg(strings.t("error." + root.rawInbox.warning)))
     }
@@ -494,6 +517,7 @@ Panel {
 
   function statusText(pr) {
     if (!pr) return ""
+    if (pr.recent === true) return strings.t(pr.merged ? "recent.merged" : "recent.closed")
     if (pr.inbox === true) return strings.t("inbox.type." + (pr.type || "other"))
     if (pr.status === "failing") {
       var count = pr.checks && pr.checks.failed > 0 ? " " + Commons.I18n.formatNumber(pr.checks.failed) : ""
@@ -509,7 +533,8 @@ Panel {
   }
 
   function statusColor(status) {
-    if (status === "inbox") return root.accentColor
+    if (status === "inbox" || status === "merged") return root.accentColor
+    if (status === "closed") return Util.alpha(root.contentForeground, 0.45)
     if (status === "failing") return root.urgentColor
     if (status === "running") return root.contentForeground
     if (status === "passing") return root.accentColor
@@ -517,7 +542,8 @@ Panel {
   }
 
   function statusTextColor(status) {
-    if (status === "inbox") return root.accentColor
+    if (status === "inbox" || status === "merged") return root.accentColor
+    if (status === "closed") return root.dimForeground
     if (status === "failing") return root.urgentColor
     if (status === "running") return root.contentForeground
     return root.dimForeground
@@ -525,6 +551,12 @@ Panel {
 
   function prMeta(pr) {
     if (!pr) return ""
+    if (pr.recent === true) {
+      var recentParts = [pr.repo + "#" + Commons.I18n.formatNumber(pr.number)]
+      recentParts.push(strings.t(pr.merged ? "recent.merged" : "recent.closed"))
+      recentParts.push(strings.t("pr.updated").arg(root.ageText(pr.recentAt || pr.updatedAt)))
+      return recentParts.join(" · ")
+    }
     if (pr.inbox === true) {
       var inboxParts = [pr.repo + "#" + Commons.I18n.formatNumber(pr.number)]
       inboxParts.push(strings.t("inbox.kind." + pr.kind))
@@ -1191,7 +1223,7 @@ Panel {
 
   function openDetailFor(pr) {
     if (!pr) return
-    if (pr.inbox === true) {
+    if (pr.inbox === true || pr.recent === true) {
       root.actionOpenFor(pr)
       return
     }
@@ -2262,7 +2294,8 @@ Panel {
                     Text {
                       textFormat: Text.PlainText
                       text: modelData.type === "section" ? strings.t(modelData.titleKey).toUpperCase() : ""
-                      color: (modelData.key === "review" || modelData.key === "notifications"
+                      color: (modelData.key === "review" || modelData.key === "recent"
+                        || modelData.key === "notifications"
                         || modelData.key === "mentions" || modelData.key === "assigned")
                         ? Style.selectedStateColor(root.contentForeground, root.accentColor)
                         : root.dimForeground

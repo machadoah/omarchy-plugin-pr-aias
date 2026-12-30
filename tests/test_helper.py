@@ -236,6 +236,26 @@ def inbox_node(number, title="Issue", repo="acme/app", *, kind="Issue", private=
     }
 
 
+def recent_node(number, title="Closed PR", repo="acme/app", *, merged=True,
+                merged_at="2026-12-29T10:00:00Z", closed_at="2026-12-29T10:00:00Z",
+                updated="2026-12-29T10:00:00Z", private=False, author="alice",
+                state="MERGED"):
+    return {
+        "__typename": "PullRequest",
+        "number": number,
+        "title": title,
+        "url": "https://example.invalid/ignored",
+        "state": state,
+        "merged": merged,
+        "mergedAt": merged_at if merged else None,
+        "closedAt": closed_at,
+        "createdAt": "2026-12-20T10:00:00Z",
+        "updatedAt": updated,
+        "repository": {"nameWithOwner": repo, "isPrivate": private},
+        "author": {"login": author},
+    }
+
+
 class HelperTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -280,7 +300,7 @@ class HelperTest(unittest.TestCase):
         return [call for call in self.gh_calls() if call["argv"][:2] == ["api", "graphql"]]
 
     def list_response(self, authored=None, reviews=None, *, mentions=None, assigned=None,
-                      rate_limit=None, page_info=None):
+                      recent=None, rate_limit=None, page_info=None):
         authored_container = {"issueCount": len(authored or []), "nodes": authored or []}
         review_container = {"issueCount": len(reviews or []), "nodes": reviews or []}
         if page_info:
@@ -292,6 +312,7 @@ class HelperTest(unittest.TestCase):
             "reviews": review_container,
             "mentions": {"issueCount": len(mentions or []), "nodes": mentions or []},
             "assigned": {"issueCount": len(assigned or []), "nodes": assigned or []},
+            "recent": {"issueCount": len(recent or []), "nodes": recent or []},
         }
         if rate_limit is not None:
             data["rateLimit"] = rate_limit
@@ -1334,6 +1355,55 @@ class HelperTest(unittest.TestCase):
         restored = self.run_helper("list", "--limit", "10", "--cache-seconds", "60")
         self.assertEqual(sorted(item["id"] for item in restored["inbox"]["notifications"]), ["9001", "9002"])
 
+    def test_list_recent_merged_closed_and_limits(self):
+        recent = [
+            recent_node(50, "Merged PR", "acme/api", merged=True,
+                        merged_at="2026-12-29T12:00:00Z", closed_at="2026-12-29T12:00:00Z"),
+            recent_node(51, "Closed PR", "beta/web", merged=False, merged_at="",
+                        closed_at="2026-12-29T11:00:00Z", state="CLOSED"),
+            recent_node(52, "Private merged PR", "gamma/private-tool", merged=True,
+                        merged_at="2026-12-29T10:00:00Z", private=True),
+            recent_node(50, "Duplicate", "acme/api"),
+            {"__typename": "PullRequest", "number": 0, "title": "Bad number",
+             "repository": {"nameWithOwner": "acme/api", "isPrivate": False}},
+            {"__typename": "PullRequest", "number": 53, "title": "Bad repo",
+             "repository": {"nameWithOwner": "acme/../bad", "isPrivate": False}},
+        ]
+        recent_list = self.list_response([pr_node(1)], [], recent=recent)
+        recent_list["recent"]["issueCount"] = 3
+        self.set_scenario({"list": recent_list})
+        result = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(result["recent"]), 3)
+        self.assertEqual(result["totalRecent"], 3)
+        self.assertFalse(result["recentTruncated"])
+        first = result["recent"][0]
+        self.assertEqual(first["repo"], "acme/api")
+        self.assertEqual(first["number"], 50)
+        self.assertEqual(first["url"], "https://github.com/acme/api/pull/50")
+        self.assertTrue(first["merged"])
+        self.assertTrue(first["recent"])
+        self.assertEqual(first["kind"], "recent")
+        self.assertEqual(first["mergedAt"], "2026-12-29T12:00:00Z")
+        self.assertEqual(first["closedAt"], "2026-12-29T12:00:00Z")
+        second = result["recent"][1]
+        self.assertFalse(second["merged"])
+        self.assertEqual(second["state"], "CLOSED")
+        self.assertEqual(second["url"], "https://github.com/beta/web/pull/51")
+        third = result["recent"][2]
+        self.assertTrue(third["isPrivate"])
+        gql = json.loads(self.graphql_calls()[-1]["stdin"])
+        self.assertEqual(gql["variables"]["recent"], "is:pr is:closed involves:@me archived:false sort:updated-desc")
+
+        many = [recent_node(100 + i, "Recent %d" % i) for i in range(25)]
+        many.append({"__typename": "PullRequest", "number": 1, "title": "Bad",
+                     "repository": {"nameWithOwner": "acme/../bad", "isPrivate": False}})
+        self.set_scenario({"list": self.list_response([], [], recent=many)})
+        capped = self.run_helper("list", "--limit", "50", "--cache-seconds", "0")
+        self.assertEqual(len(capped["recent"]), 20)
+        self.assertEqual(capped["totalRecent"], 26)
+        self.assertTrue(capped["recentTruncated"])
+
     def test_demo_mode_serves_fixture_and_blocks_actions_without_gh(self):
         self.set_scenario({})
         demo = self.run_helper("--demo", "list", "--limit", "50", "--cache-seconds", "0")
@@ -1370,6 +1440,12 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(len(demo_inbox["assigned"]), 1)
         self.assertTrue(any(item["isPrivate"] for item in demo_inbox["notifications"]))
         self.assertEqual(demo_inbox["assigned"][0]["url"], "https://github.com/machadoah/dotfiles/issues/12")
+        demo_recent = demo["recent"]
+        self.assertEqual(len(demo_recent), 2)
+        self.assertTrue(demo_recent[0]["merged"])
+        self.assertEqual(demo_recent[0]["url"], "https://github.com/acme/web/pull/98")
+        self.assertFalse(demo_recent[1]["merged"])
+        self.assertEqual(demo_recent[1]["state"], "CLOSED")
         missing = self.run_helper("--demo", "detail", "--repo", "acme/web", "--number", "999")
         self.assertFalse(missing["ok"])
         self.assertEqual(missing["error"], "not_found")

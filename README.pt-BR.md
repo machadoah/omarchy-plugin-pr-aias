@@ -64,6 +64,14 @@ configurado, lido, guardado ou passado em argumentos.
   compositor multilinha (`Ctrl+Enter` envia, corpo obrigatório ≤2000 chars).
   As mutations do helper validam thread ID, não usam shell, são bloqueadas em
   demo mode e erros recarregam o detalhe em vez de deixar estado otimista.
+- **Fechados / mergeados recentemente**: seção para PRs fechados ou mergeados
+  nas últimas **72h** (janela fixa documentada abaixo; helper guarda até 20
+  itens, o painel mostra até 10 mais novos) buscados com
+  `is:pr is:closed involves:@me archived:false sort:updated-desc`. Respeita
+  filtro por dono, foco/ocultos, busca e agrupamento; itens abrem/copiam a URL
+  validada do PR. Quando mudou algo hoje, o rodapé e o tooltip da barra mostram
+  um resumo curto (`Hoje: X mergeados · Y fechados`, dia no fuso local). Itens
+  recentes nunca afetam badge, estado ativo ou contagens de PR na barra.
 - **Etiquetas e pessoas** (`E`): gerencia labels, responsáveis e revisores
   pedidos no detalhe — adiciona pelo compositor (`Enter`), remove um item após
   confirmação (`Enter`/`Esc`); labels ≤50 chars, logins do GitHub ou
@@ -216,7 +224,8 @@ Tudo passa por `bin/prs-helper` (Python 3, stdlib), que chama `gh` por argv sem
 shell:
 
 - `list`: uma consulta GraphQL em lote busca PRs autorais, pedidos de revisão,
-  menções e issues atribuídas (com rollup de checks do último commit nos PRs);
+  menções, issues atribuídas e PRs recentes fechados/mergeados (com rollup de
+  checks do último commit nos PRs);
   pagina em lotes de 100 até o limite configurado, deduplicando por
   `repo#number`. Erro de página seguinte retorna resultado parcial sem atualizar
   cache, estado de eventos ou notificações. Flags de query customizada são
@@ -224,7 +233,8 @@ shell:
   `gh api --include notifications?all=false&per_page=50` usando ETag
   `If-None-Match` armazenado (304 reutiliza o cache; payloads são validados, só
   assuntos issue/PR são mantidos e flags de privado preservadas), limitadas a
-  30 itens por seção.
+  30 itens por seção. PRs recentes fechados/mergeados são limitados a 20
+  entradas guardadas (o painel aplica a janela de 72h / 10 mais novos).
 - `detail`: descrição, revisores, checks individuais, labels, responsáveis,
   resumo de arquivos (limitado a 50 entradas das primeiras 100), contagens de
   comentários de discussão/inline, threads de review (até 50 de 100 com
@@ -267,7 +277,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 58 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
+A suíte tem 61 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
 em Node e checagens estáticas de fontes/i18n/manifest. O CI roda o mesmo script
 no GitHub Actions.
 

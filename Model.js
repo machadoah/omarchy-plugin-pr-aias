@@ -6,6 +6,8 @@ var URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/[0
 var CHECK_URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9._/-]{1,400}$/
 var ITEM_URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/(?:pull|issues)\/[0-9]+$/
 var SHA_RE = /^[0-9a-f]{40}$/
+var RECENT_WINDOW_HOURS = 72
+var RECENT_MAX_ITEMS = 10
 var EVENT_KINDS = { review_request: true, ci_failed: true, ready: true }
 var ERROR_CODES = {
   gh_missing: true,
@@ -239,6 +241,48 @@ function normalizeInbox(raw) {
   }
 }
 
+function normalizeRecentItem(raw) {
+  if (!raw || typeof raw !== "object") return null
+  var repo = validRepo(raw.repo)
+  var number = toInt(raw.number, 0)
+  var url = validUrl(raw.url)
+  if (!repo || number <= 0 || !url) return null
+  var mergedAt = clip(raw.mergedAt, 40)
+  var closedAt = clip(raw.closedAt, 40)
+  return {
+    id: "recent:" + repo + "#" + number,
+    repo: repo,
+    number: number,
+    title: clip(raw.title, 300) || repo,
+    url: url,
+    kind: "recent",
+    type: "pr",
+    state: clip(raw.state, 32),
+    merged: raw.merged === true || mergedAt !== "",
+    mergedAt: mergedAt,
+    closedAt: closedAt,
+    isPrivate: raw.isPrivate === true,
+    author: clip(raw.author, 100),
+    createdAt: clip(raw.createdAt, 40),
+    updatedAt: clip(raw.updatedAt, 40),
+    recent: true
+  }
+}
+
+function normalizeRecentList(raw) {
+  var out = []
+  var list = toArray(raw)
+  var seen = {}
+  for (var i = 0; i < list.length; i++) {
+    var item = normalizeRecentItem(list[i])
+    if (!item || seen[item.id]) continue
+    seen[item.id] = true
+    out.push(item)
+    if (out.length >= 20) break
+  }
+  return out
+}
+
 function parseList(raw) {
   var doc
   try {
@@ -258,6 +302,7 @@ function parseList(raw) {
   }
   var authored = normalizeList(doc.authored)
   var reviews = normalizeList(doc.reviewRequests)
+  var recent = normalizeRecentList(doc.recent)
   var warning = doc.warning ? normalizedError(doc.warning) : ""
   return {
     ok: true,
@@ -278,7 +323,10 @@ function parseList(raw) {
       retrySeconds: toIntClamped(doc.retrySeconds, 0, 86400, 0),
       rateLimit: normalizeRateLimit(doc.rateLimit),
       queryWarning: doc.queryWarning === "invalid_query" ? "invalid_query" : "",
-      inbox: normalizeInbox(doc.inbox)
+      inbox: normalizeInbox(doc.inbox),
+      recent: recent,
+      totalRecent: Math.max(toInt(doc.totalRecent, 0), recent.length),
+      recentTruncated: doc.recentTruncated === true
     }
   }
 }
@@ -533,9 +581,11 @@ function decoratePr(pr) {
   if (!pr) return null
   var copy = {}
   for (var key in pr) copy[key] = pr[key]
-  copy.id = pr.inbox === true && pr.id ? String(pr.id) : pr.repo + "#" + pr.number
-  copy.status = pr.inbox === true ? "inbox" : statusOf(pr)
-  copy.mergeReady = pr.inbox === true ? false : isMergeReady(pr)
+  copy.id = (pr.inbox === true || pr.recent === true) && pr.id ? String(pr.id) : pr.repo + "#" + pr.number
+  if (pr.inbox === true) copy.status = "inbox"
+  else if (pr.recent === true) copy.status = pr.merged ? "merged" : "closed"
+  else copy.status = statusOf(pr)
+  copy.mergeReady = (pr.inbox === true || pr.recent === true) ? false : isMergeReady(pr)
   return copy
 }
 
@@ -565,7 +615,8 @@ function filterOptions(data) {
     data && data.reviewRequests ? data.reviewRequests : [],
     inbox.notifications ? inbox.notifications : [],
     inbox.mentions ? inbox.mentions : [],
-    inbox.assigned ? inbox.assigned : []
+    inbox.assigned ? inbox.assigned : [],
+    data && data.recent ? data.recent : []
   ]
   for (var i = 0; i < lists.length; i++) {
     var items = toArray(lists[i])
@@ -887,6 +938,107 @@ function appendSectionRows(rows, sectionKey, titleKey, list, groupBy) {
   }
 }
 
+function resolveNowMs(value) {
+  if (typeof value === "number" && isFinite(value)) return value
+  var parsed = Date.parse(String(value || ""))
+  return isFinite(parsed) ? parsed : Date.now()
+}
+
+function recentTimestamp(pr) {
+  if (!pr || typeof pr !== "object") return 0
+  var stamps = [
+    Date.parse(String(pr.mergedAt || "")),
+    Date.parse(String(pr.closedAt || "")),
+    Date.parse(String(pr.updatedAt || ""))
+  ]
+  var best = 0
+  for (var i = 0; i < stamps.length; i++) {
+    if (isFinite(stamps[i]) && stamps[i] > best) best = stamps[i]
+  }
+  return best
+}
+
+function clampRecentOptions(options) {
+  var opts = options && typeof options === "object" ? options : {}
+  var nowMs = resolveNowMs(opts.now)
+  var windowHours = opts.windowHours === undefined
+    ? RECENT_WINDOW_HOURS
+    : Math.max(1, Math.min(720, Number(opts.windowHours) || RECENT_WINDOW_HOURS))
+  var maxItems = opts.maxItems === undefined
+    ? RECENT_MAX_ITEMS
+    : Math.max(0, Math.min(50, Math.floor(Number(opts.maxItems) || 0)))
+  return { nowMs: nowMs, windowHours: windowHours, maxItems: maxItems }
+}
+
+function filterRecent(list, options) {
+  var opts = clampRecentOptions(options)
+  var cutoff = opts.nowMs - opts.windowHours * 3600000
+  var futureSkew = opts.nowMs + 300000
+  var decorated = decorateList(list)
+  var out = []
+  for (var i = 0; i < decorated.length; i++) {
+    var ts = recentTimestamp(decorated[i])
+    if (ts < cutoff || ts > futureSkew) continue
+    var item = {}
+    for (var key in decorated[i]) item[key] = decorated[i][key]
+    item.recentAt = new Date(ts).toISOString()
+    item.recentTs = ts
+    out.push(item)
+  }
+  out.sort(function (a, b) {
+    if (b.recentTs !== a.recentTs) return b.recentTs - a.recentTs
+    return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0)
+  })
+  return out.slice(0, opts.maxItems)
+}
+
+function localDayStart(nowMs, offsetMinutes) {
+  var dayMs = 86400000
+  var offset = Number(offsetMinutes) || 0
+  var shifted = nowMs + offset * 60000
+  var startShifted = Math.floor(shifted / dayMs) * dayMs
+  return startShifted - offset * 60000
+}
+
+function recentSummary(list, options) {
+  var opts = clampRecentOptions(options)
+  var offset = options && options.timezoneOffsetMinutes !== undefined
+    ? Number(options.timezoneOffsetMinutes) || 0
+    : -new Date(opts.nowMs).getTimezoneOffset()
+  var dayStart = localDayStart(opts.nowMs, offset)
+  var dayEnd = dayStart + 86400000
+  var windowItems = filterRecent(list, {
+    now: opts.nowMs,
+    windowHours: opts.windowHours,
+    maxItems: 50
+  })
+  var merged = 0
+  var closed = 0
+  var todayMerged = 0
+  var todayClosed = 0
+  for (var i = 0; i < windowItems.length; i++) {
+    var item = windowItems[i]
+    var isMerged = item.merged === true
+    if (isMerged) merged += 1
+    else closed += 1
+    var ts = recentTimestamp(item)
+    if (ts >= dayStart && ts < dayEnd && ts <= opts.nowMs + 300000) {
+      if (isMerged) todayMerged += 1
+      else todayClosed += 1
+    }
+  }
+  return {
+    merged: merged,
+    closed: closed,
+    windowTotal: merged + closed,
+    todayMerged: todayMerged,
+    todayClosed: todayClosed,
+    todayTotal: todayMerged + todayClosed,
+    dayStart: new Date(dayStart).toISOString(),
+    timezoneOffsetMinutes: offset
+  }
+}
+
 function buildRows(authored, reviews, options) {
   var opts = options && typeof options === "object" ? options : {}
   var groupBy = String(opts.groupBy || "none")
@@ -894,6 +1046,7 @@ function buildRows(authored, reviews, options) {
   var rows = []
   appendSectionRows(rows, "review", "section.review", reviews, groupBy)
   appendSectionRows(rows, "mine", "section.mine", authored, groupBy)
+  appendSectionRows(rows, "recent", "section.recent", opts.recent, groupBy)
   appendSectionRows(rows, "notifications", "section.notifications", inbox.notifications, groupBy)
   appendSectionRows(rows, "mentions", "section.mentions", inbox.mentions, groupBy)
   appendSectionRows(rows, "assigned", "section.assigned", inbox.assigned, groupBy)
@@ -1058,6 +1211,13 @@ if (typeof module !== "undefined" && module.exports) {
     validRepo: validRepo,
     validUrl: validUrl,
     validItemUrl: validItemUrl,
-    normalizeInbox: normalizeInbox
+    normalizeInbox: normalizeInbox,
+    normalizeRecentList: normalizeRecentList,
+    recentTimestamp: recentTimestamp,
+    filterRecent: filterRecent,
+    recentSummary: recentSummary,
+    localDayStart: localDayStart,
+    RECENT_WINDOW_HOURS: RECENT_WINDOW_HOURS,
+    RECENT_MAX_ITEMS: RECENT_MAX_ITEMS
   }
 }
