@@ -130,9 +130,9 @@
         "key": "maxItems",
         "type": "integer",
         "label": "Maximum PRs per section",
-        "description": "How many authored PRs and review requests to fetch from GitHub (10 to 100).",
+        "description": "How many authored PRs and review requests to fetch from GitHub (10 to 300, paginated in batches of 100).",
         "min": 10,
-        "max": 100,
+        "max": 300,
         "step": 10,
         "defaultValue": 50
       },

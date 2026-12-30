@@ -33,6 +33,30 @@ function clip(value, limit) {
   return text.length > limit ? text.slice(0, limit) : text
 }
 
+function toIntClamped(value, minimum, maximum, fallback) {
+  var n = Number(value)
+  if (!isFinite(n)) return fallback
+  n = Math.floor(n)
+  if (n < minimum) return minimum
+  if (n > maximum) return maximum
+  return n
+}
+
+function normalizeRateLimit(raw) {
+  if (!raw || typeof raw !== "object") return null
+  var out = {
+    limit: toIntClamped(raw.limit, 0, 100000000, 0),
+    remaining: toIntClamped(raw.remaining, 0, 100000000, 0),
+    resetAt: clip(raw.resetAt, 40)
+  }
+  if (raw.cost !== undefined && raw.cost !== null) {
+    out.cost = toIntClamped(raw.cost, 0, 1000000, 0)
+  }
+  if (raw.resource) out.resource = clip(raw.resource, 40)
+  if (out.limit <= 0 && out.remaining <= 0 && !out.resetAt) return null
+  return out
+}
+
 function validRepo(value) {
   var repo = String(value || "").trim()
   if (repo.indexOf("..") >= 0) return ""
@@ -150,21 +174,32 @@ function parseList(raw) {
     return {
       ok: false,
       error: normalizedError(doc.error),
-      message: clip(doc.message, 240)
+      message: clip(doc.message, 240),
+      retryAt: clip(doc.retryAt, 40),
+      retrySeconds: toIntClamped(doc.retrySeconds, 0, 86400, 0)
     }
   }
+  var authored = normalizeList(doc.authored)
+  var reviews = normalizeList(doc.reviewRequests)
+  var warning = doc.warning ? normalizedError(doc.warning) : ""
   return {
     ok: true,
     data: {
       viewer: clip(doc.viewer, 100),
       generatedAt: clip(doc.generatedAt, 40),
-      authored: normalizeList(doc.authored),
-      reviewRequests: normalizeList(doc.reviewRequests),
-      totalAuthored: Math.max(toInt(doc.totalAuthored, 0), normalizeList(doc.authored).length),
-      totalReviewRequests: Math.max(toInt(doc.totalReviewRequests, 0), normalizeList(doc.reviewRequests).length),
+      authored: authored,
+      reviewRequests: reviews,
+      totalAuthored: Math.max(toInt(doc.totalAuthored, 0), authored.length),
+      totalReviewRequests: Math.max(toInt(doc.totalReviewRequests, 0), reviews.length),
       events: normalizeEvents(doc.events),
       eventsMore: toInt(doc.eventsMore, 0),
-      cacheHit: doc.cacheHit === true
+      cacheHit: doc.cacheHit === true,
+      stale: doc.stale === true,
+      partial: doc.partial === true,
+      warning: warning,
+      retryAt: clip(doc.retryAt, 40),
+      retrySeconds: toIntClamped(doc.retrySeconds, 0, 86400, 0),
+      rateLimit: normalizeRateLimit(doc.rateLimit)
     }
   }
 }

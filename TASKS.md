@@ -20,10 +20,10 @@ estão à frente hoje.
 
 | Fase | Foco | Tasks | Feitas |
 | --- | --- | --- | --- |
-| P0 | Paridade mínima com os líderes | 11 | 0 |
+| P0 | Paridade mínima com os líderes | 12 | 4 |
 | P1 | Review e ciclo completo do PR | 9 | 0 |
 | P2 | Paridade estrutural e expansão | 8 | 0 |
-| **Total** | | **28** | **0** |
+| **Total** | | **29** | **4** |
 
 ---
 
@@ -31,7 +31,7 @@ estão à frente hoje.
 
 ### P0.1 Robustez de API e escala
 
-- [ ] **P0.1.1 — Backoff e respeito a rate limit no helper + painel** (`M`)
+- [x] **P0.1.1 — Backoff e respeito a rate limit no helper + painel** (`M`)
   - Área: `bin/prs-helper`, `Panel.qml`, `Model.js`, testes.
   - Fazer: backoff exponencial em falha (1m → 2m → 4m… teto 15m), ler
     `Retry-After` e `X-RateLimit-Reset`/`X-RateLimit-Remaining` do `gh`, pausar
@@ -40,34 +40,48 @@ estão à frente hoje.
   - Aceite: teste com `gh` fake respondendo 403/429 e header de reset; nenhuma
     chamada nova antes do horário; painel mostra “tentando de novo em …” e
     mantém o último dado bom; erro 404/401 continua distinto.
+  - Feito: política persistida por conta (`policy-<login>.json`), backoff
+    exponencial com teto, headers via `gh api --include`, cache stale servido
+    durante a pausa, contagem regressiva no painel e 6 testes de helper.
 
-- [ ] **P0.1.2 — Cache condicional (ETag/304) e fingerprint de conta** (`M`)
-  - Depende: P0.1.1.
-  - Fazer: cache do último payload por conta com ETag/validação condicional
-    onde a API permitir; fingerprint estável da conta ativa **sem persistir
-    token** (ex.: login do viewer + hash em memória da credencial via `gh`),
-    invalidando cache/estado ao trocar de conta; manter permissões 700/600.
-  - Aceite: trocar `gh auth switch` não mistura PRs/notificações entre contas;
-    cache de outra conta não é lido; 304 não conta como resposta nova e não
-    dispara eventos; testes de troca de conta e cache envenenado.
+- [ ] **P0.1.2b — Cache condicional (ETag/304) para endpoints REST** (`P`)
+  - Depende: P1.3.1 (notificações REST).
+  - Fazer: guardar ETag/Last-Modified por conta e enviar `If-None-Match`/`
+    If-Modified-Since` nas chamadas REST (ex.: notificações), tratando 304 como
+    resposta sem custo e sem disparar eventos; GraphQL search não oferece ETag,
+    então o cache por fingerprint continua cobrindo o `list`.
+  - Aceite: teste com `gh` fake devolvendo 304 não conta chamada nova, não
+    altera `generatedAt` além do esperado e mantém permissões privadas.
 
-- [ ] **P0.1.3 — Paginação além de 100 PRs** (`M`)
-  - Área: helper `list` (GraphQL search `pageInfo/endCursor` ou páginas de 50),
-    `Panel.qml`, `maxItems`/limite.
-  - Fazer: buscar páginas até o limite configurado (padrão 50, máximo novo
-    configurável), respeitando orçamento de pontos e continuando com resultado
-    parcial em erro de página; manter `totalAuthored`/`totalReviewRequests`.
-  - Aceite: conta com > 100 PRs lista de forma determinística, sem duplicatas
-    (`repo#number`), com indicador correto de truncado quando ainda faltar;
-    testes com fake paginado (2–3 páginas) e falha na página 2.
+- [x] **P0.1.2a — Fingerprint de conta no cache/estado** (`P`)
+  - Área: `bin/prs-helper`, testes.
+  - Feito: `gh auth status --json hosts` identifica a conta ativa sem ler token;
+    cache, estado de eventos e política de backoff ficam em
+    `cache-<login>.json`, `state-<login>.json` e `policy-<login>.json`;
+    arquivos legados são removidos; testes de troca de conta e permissões.
 
-- [ ] **P0.1.4 — Orçamento de API visível e estados de erro ricos** (`P`)
+- [x] **P0.1.3 — Paginação além de 100 PRs** (`M`)
+  - Área: helper `list` (GraphQL search `pageInfo/endCursor`), `Panel.qml`,
+    `maxItems`/limite.
+  - Feito: busca em páginas de 100 até o limite configurável (padrão 50,
+    máximo 300), deduplicação global por `repo#number`, cursor repetido
+    interrompe o loop, `total*` preservados; erro de página seguinte devolve
+    resultado parcial com `partial: true` sem envenenar cache/estado nem
+    disparar eventos; 3 testes de paginação/erro parcial.
+  - Aceite atendido: testes com fake paginado (2 páginas), duplicata entre
+    páginas e falha na página 2; `maxItems` no manifest/schema e README
+    atualizados.
+
+- [x] **P0.1.4 — Orçamento de API visível e estados de erro ricos** (`P`)
   - Área: `Panel.qml` (header/rodapé), helper, i18n.
-  - Fazer: mostrar no rodapé/erro quando houver rate limit, último refresh
-    bem-sucedido, idade do cache e “modo pausado até HH:mm”; mensagens
-    específicas para offline, não autenticado, rate limit e timeout.
-  - Aceite: strings localizadas en/pt-BR, texto plain, tooltip da barra
-    continua coerente com o filtro, testes de parsing dos estados.
+  - Feito: rodapé mostra `API restante/limite · resets HH:mm` da conta;
+    `retrySeconds` atualiza a cada segundo e refaz a chamada quando zera;
+    painel mostra erro + “tentando de novo em …” + idade do último dado;
+    payload/Model normalizam `stale`, `partial`, `warning`, `retryAt`,
+    `retrySeconds` e `rateLimit`; estados específicos para rate limit,
+    timeout, não autenticado, `gh` ausente e parcial; i18n en/pt-BR.
+  - Aceite atendido: testes de helper e modelo cobrem headers/rateLimit,
+    stale, parcial, countdown e clamp de valores.
 
 ### P0.2 Busca, filtro e organização
 

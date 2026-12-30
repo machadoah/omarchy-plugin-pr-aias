@@ -29,7 +29,24 @@ test("parseList validates JSON and drops malformed rows", () => {
   assert.equal(bad.error, "api_error")
 
   const refused = M.parseList(JSON.stringify({ ok: false, error: "not_authenticated", message: "run gh auth login" }))
-  assert.deepEqual(refused, { ok: false, error: "not_authenticated", message: "run gh auth login" })
+  assert.deepEqual(refused, {
+    ok: false,
+    error: "not_authenticated",
+    message: "run gh auth login",
+    retryAt: "",
+    retrySeconds: 0
+  })
+
+  const limited = M.parseList(JSON.stringify({
+    ok: false,
+    error: "rate_limited",
+    message: "API rate limit exceeded",
+    retryAt: "2026-12-30T22:00:00Z",
+    retrySeconds: 999999
+  }))
+  assert.equal(limited.error, "rate_limited")
+  assert.equal(limited.retryAt, "2026-12-30T22:00:00Z")
+  assert.equal(limited.retrySeconds, 86400)
 
   const result = M.parseList(JSON.stringify({
     ok: true,
@@ -41,13 +58,40 @@ test("parseList validates JSON and drops malformed rows", () => {
       pr({ number: 4, title: "<img src=x onerror=alert(1)>", updatedAt: "2026-12-29T11:00:00Z" })
     ],
     reviewRequests: [],
-    events: [{ kind: "review_request", repo: "acme/app", number: 5, title: "x", private: false, url: "https://github.com/acme/app/pull/5" }]
+    events: [{ kind: "review_request", repo: "acme/app", number: 5, title: "x", private: false, url: "https://github.com/acme/app/pull/5" }],
+    stale: true,
+    partial: false,
+    warning: "rate_limited",
+    retryAt: "2026-12-30T22:00:00Z",
+    retrySeconds: 120,
+    rateLimit: { limit: 5000, remaining: 4321, resetAt: "2026-12-30T22:00:00Z", cost: 2, resource: "graphql" }
   }))
   assert.equal(result.ok, true)
   assert.equal(result.data.viewer, "alice")
   assert.deepEqual(result.data.authored.map(item => item.number), [1, 4])
   assert.equal(result.data.authored[1].title, "<img src=x onerror=alert(1)>")
   assert.equal(result.data.events.length, 1)
+  assert.equal(result.data.stale, true)
+  assert.equal(result.data.partial, false)
+  assert.equal(result.data.warning, "rate_limited")
+  assert.equal(result.data.retrySeconds, 120)
+  assert.equal(result.data.rateLimit.remaining, 4321)
+  assert.equal(result.data.rateLimit.cost, 2)
+  assert.equal(result.data.rateLimit.resource, "graphql")
+
+  const weird = M.parseList(JSON.stringify({
+    ok: true,
+    stale: false,
+    warning: "not_real",
+    retrySeconds: -5,
+    rateLimit: { limit: "x", remaining: 10, resetAt: 123 }
+  }))
+  assert.equal(weird.data.warning, "api_error")
+  assert.equal(weird.data.retrySeconds, 0)
+  assert.equal(weird.data.rateLimit.limit, 0)
+  assert.equal(weird.data.rateLimit.resetAt, "123")
+  const noLimit = M.parseList(JSON.stringify({ ok: true, rateLimit: {} }))
+  assert.equal(noLimit.data.rateLimit, null)
 })
 
 test("summary follows the configured badge and draft setting", () => {

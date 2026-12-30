@@ -43,17 +43,55 @@ if log_path:
         fh.write(json.dumps(entry) + "\n")
 
 args = sys.argv[1:]
+if args[:2] == ["auth", "status"]:
+    if scenario.get("auth_error"):
+        sys.stderr.write(scenario["auth_error"] + "\n")
+        sys.exit(1)
+    print(json.dumps({"hosts": {"github.com": [{
+        "state": "success",
+        "active": True,
+        "host": "github.com",
+        "login": scenario.get("login", "tester"),
+    }]}}))
+    sys.exit(0)
+
 if args[:2] == ["api", "graphql"]:
+    include = "--include" in args
+    if include and scenario.get("graphql_headers"):
+        print("HTTP/2.0 200 OK")
+        for key, value in scenario["graphql_headers"].items():
+            print("%s: %s" % (key, value))
+        print()
     if scenario.get("graphql_error"):
         sys.stderr.write(scenario["graphql_error"] + "\n")
         sys.exit(1)
     query = ""
+    variables = {}
     try:
-        query = json.loads(stdin_text).get("query", "")
+        payload = json.loads(stdin_text)
+        query = payload.get("query", "")
+        variables = payload.get("variables", {}) or {}
     except Exception:
         pass
     if "fragment Pr on PullRequest" in query:
-        print(json.dumps({"data": scenario.get("list", {"viewer": {"login": "tester"}})}))
+        if "afterAuthored" in query:
+            data = scenario.get("list", {"viewer": {"login": "tester"}})
+        else:
+            after = variables.get("after") or "first"
+            if scenario.get("single_error") and after == scenario.get("single_error_after", after):
+                if include and scenario.get("single_error_headers"):
+                    print("HTTP/2.0 200 OK")
+                    for key, value in scenario["single_error_headers"].items():
+                        print("%s: %s" % (key, value))
+                    print()
+                sys.stderr.write(scenario["single_error"] + "\n")
+                sys.exit(1)
+            pages = scenario.get("single_pages", {})
+            if after in pages:
+                data = pages[after]
+            else:
+                data = scenario.get("single_page", scenario.get("list", {}))
+        print(json.dumps({"data": data}))
     else:
         print(json.dumps({"data": scenario.get("detail", {})}))
     sys.exit(0)
@@ -152,12 +190,23 @@ class HelperTest(unittest.TestCase):
             return []
         return [json.loads(line) for line in self.log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
-    def list_response(self, authored=None, reviews=None):
-        return {
+    def graphql_calls(self):
+        return [call for call in self.gh_calls() if call["argv"][:2] == ["api", "graphql"]]
+
+    def list_response(self, authored=None, reviews=None, *, rate_limit=None, page_info=None):
+        authored_container = {"issueCount": len(authored or []), "nodes": authored or []}
+        review_container = {"issueCount": len(reviews or []), "nodes": reviews or []}
+        if page_info:
+            authored_container.update(page_info.get("authored", {}))
+            review_container.update(page_info.get("reviews", {}))
+        data = {
             "viewer": {"login": "tester"},
-            "authored": {"issueCount": len(authored or []), "nodes": authored or []},
-            "reviews": {"issueCount": len(reviews or []), "nodes": reviews or []},
+            "authored": authored_container,
+            "reviews": review_container,
         }
+        if rate_limit is not None:
+            data["rateLimit"] = rate_limit
+        return data
 
     def test_list_parses_prs_and_ignores_github_url(self):
         private_pr = pr_node(
@@ -218,11 +267,11 @@ class HelperTest(unittest.TestCase):
         self.set_scenario({"list": self.list_response([pr], [])})
         first = self.run_helper("list", "--cache-seconds", "60")
         self.assertTrue(first["ok"])
-        calls_after_first = len(self.gh_calls())
+        calls_after_first = len(self.graphql_calls())
         second = self.run_helper("list", "--cache-seconds", "60")
         self.assertTrue(second["cacheHit"])
         self.assertEqual(second["events"], [])
-        self.assertEqual(len(self.gh_calls()), calls_after_first)
+        self.assertEqual(len(self.graphql_calls()), calls_after_first)
 
     def test_auth_and_missing_gh_errors(self):
         self.set_scenario({"graphql_error": "To get started with GitHub CLI, please run:  gh auth login"})
@@ -370,10 +419,230 @@ class HelperTest(unittest.TestCase):
         self.set_scenario({"list": self.list_response([pr], [])})
         self.run_helper("list", "--cache-seconds", "60")
         self.assertEqual(stat.S_IMODE(self.state_dir.stat().st_mode), 0o700)
-        for name in ("list-cache.json", "state.json"):
+        for name in ("cache-tester.json", "state-tester.json", "policy-tester.json"):
             path = self.state_dir / name
             self.assertTrue(path.exists(), name)
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, name)
+
+    def test_pagination_fetches_next_page_and_dedupes(self):
+        first_page = [pr_node(i, "PR %d" % i) for i in range(1, 101)]
+        second_page = [pr_node(i, "PR %d" % i) for i in range(101, 151)]
+        self.set_scenario({
+            "list": self.list_response(
+                first_page, [], page_info={"authored": {
+                    "pageInfo": {"hasNextPage": True, "endCursor": "cursor-1"}
+                }},
+                rate_limit={"limit": 5000, "cost": 2, "remaining": 4998, "resetAt": "2026-12-30T22:00:00Z"},
+            ),
+            "single_pages": {
+                "cursor-1": {
+                    "search": {
+                        "issueCount": 150,
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": second_page,
+                    },
+                    "rateLimit": {"limit": 5000, "cost": 1, "remaining": 4997, "resetAt": "2026-12-30T22:00:00Z"},
+                }
+            },
+        })
+        result = self.run_helper("list", "--limit", "150", "--cache-seconds", "0")
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["partial"])
+        self.assertEqual(len(result["authored"]), 150)
+        self.assertEqual(result["authored"][0]["number"], 1)
+        self.assertEqual(result["authored"][-1]["number"], 150)
+        self.assertEqual(result["totalAuthored"], 150)
+        self.assertEqual(result["rateLimit"]["remaining"], 4997)
+        calls = self.graphql_calls()
+        self.assertEqual(len(calls), 2)
+        second_vars = json.loads(calls[1]["stdin"])["variables"]
+        self.assertEqual(second_vars["after"], "cursor-1")
+        self.assertEqual(second_vars["pageSize"], 50)
+
+    def test_pagination_duplicate_between_pages_is_dropped(self):
+        first_page = [pr_node(i) for i in range(1, 101)]
+        second_page = [pr_node(100, "duplicate")] + [pr_node(i) for i in range(101, 151)]
+        self.set_scenario({
+            "list": self.list_response(
+                first_page, [], page_info={"authored": {
+                    "pageInfo": {"hasNextPage": True, "endCursor": "c1"}
+                }},
+            ),
+            "single_pages": {
+                "c1": {"search": {
+                    "issueCount": 150,
+                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    "nodes": second_page,
+                }}
+            },
+        })
+        result = self.run_helper("list", "--limit", "150", "--cache-seconds", "0")
+        self.assertEqual(len(result["authored"]), 150)
+        self.assertEqual(result["authored"][99]["title"], "A pull request")
+
+    def test_partial_page_error_returns_partial_and_does_not_poison_cache_or_state(self):
+        first_page = [pr_node(i) for i in range(1, 101)]
+        self.set_scenario({
+            "list": self.list_response(
+                first_page, [], page_info={"authored": {
+                    "pageInfo": {"hasNextPage": True, "endCursor": "c1"}
+                }},
+            ),
+            "single_error": "API rate limit exceeded",
+            "single_error_after": "c1",
+            "single_error_headers": {"Retry-After": "90"},
+        })
+        result = self.run_helper("list", "--limit", "150", "--cache-seconds", "0")
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["partial"])
+        self.assertEqual(result["warning"], "rate_limited")
+        self.assertEqual(len(result["authored"]), 100)
+        self.assertEqual(result["events"], [])
+        self.assertGreater(result["retrySeconds"], 0)
+        self.assertTrue(result["retryAt"])
+        self.assertFalse((self.state_dir / "cache-tester.json").exists())
+        self.assertFalse((self.state_dir / "state-tester.json").exists())
+        policy = json.loads((self.state_dir / "policy-tester.json").read_text(encoding="utf-8"))
+        self.assertEqual(policy["failures"], 1)
+        self.assertEqual(policy["lastError"], "rate_limited")
+        self.assertGreater(policy["retryAt"], 0)
+
+        graphql_before = len(self.graphql_calls())
+        paused = self.run_helper("list", "--limit", "150", "--cache-seconds", "0")
+        self.assertFalse(paused["ok"])
+        self.assertEqual(paused["error"], "rate_limited")
+        self.assertGreater(paused["retrySeconds"], 0)
+        self.assertEqual(len(self.graphql_calls()), graphql_before)
+
+        # Unpause in the file and verify success resets the policy.
+        policy["retryAt"] = 0
+        policy["failures"] = 0
+        policy["lastError"] = ""
+        (self.state_dir / "policy-tester.json").write_text(json.dumps(policy), encoding="utf-8")
+        self.set_scenario({"list": self.list_response([pr_node(1)], [])})
+        recovered = self.run_helper("list", "--cache-seconds", "0")
+        self.assertTrue(recovered["ok"])
+        self.assertFalse(recovered["partial"])
+        reset = json.loads((self.state_dir / "policy-tester.json").read_text(encoding="utf-8"))
+        self.assertEqual(reset["failures"], 0)
+        self.assertEqual(reset["retryAt"], 0)
+
+    def test_rate_limit_stale_cache_and_backoff(self):
+        pr = pr_node(1, "Cached")
+        self.set_scenario({"list": self.list_response([pr], [])})
+        first = self.run_helper("list", "--cache-seconds", "0")
+        self.assertTrue(first["ok"])
+
+        self.set_scenario({
+            "graphql_error": "API rate limit exceeded",
+            "graphql_headers": {"Retry-After": "120", "X-RateLimit-Remaining": "0"},
+        })
+        limited = self.run_helper("list", "--force", "--cache-seconds", "0")
+        self.assertTrue(limited["ok"])
+        self.assertTrue(limited["stale"])
+        self.assertEqual(limited["warning"], "rate_limited")
+        self.assertEqual(len(limited["authored"]), 1)
+        self.assertEqual(limited["events"], [])
+        self.assertGreater(limited["retrySeconds"], 0)
+        self.assertLessEqual(limited["retrySeconds"], 120)
+        policy = json.loads((self.state_dir / "policy-tester.json").read_text(encoding="utf-8"))
+        self.assertEqual(policy["failures"], 1)
+        self.assertEqual(policy["lastError"], "rate_limited")
+        self.assertGreater(policy["retryAt"], 0)
+
+        calls_before = len(self.graphql_calls())
+        paused = self.run_helper("list", "--force", "--cache-seconds", "0")
+        self.assertTrue(paused["ok"])
+        self.assertTrue(paused["stale"])
+        self.assertEqual(paused["warning"], "rate_limited")
+        self.assertEqual(len(self.graphql_calls()), calls_before)
+
+    def test_backoff_grows_for_generic_errors_and_resets(self):
+        self.set_scenario({"graphql_error": "GitHub returned an error"})
+        first = self.run_helper("list", "--cache-seconds", "0")
+        self.assertFalse(first["ok"])
+        self.assertEqual(first["error"], "api_error")
+        self.assertTrue(59 <= first["retrySeconds"] <= 61)
+        self.assertFalse((self.state_dir / "cache-tester.json").exists())
+
+        policy_path = self.state_dir / "policy-tester.json"
+        policy = json.loads(policy_path.read_text(encoding="utf-8"))
+        self.assertEqual(policy["failures"], 1)
+        policy["retryAt"] = 0
+        policy_path.write_text(json.dumps(policy), encoding="utf-8")
+        second = self.run_helper("list", "--cache-seconds", "0")
+        self.assertFalse(second["ok"])
+        self.assertTrue(119 <= second["retrySeconds"] <= 121)
+        policy = json.loads(policy_path.read_text(encoding="utf-8"))
+        self.assertEqual(policy["failures"], 2)
+
+        # Manual force may retry a non-rate-limit backoff, while normal poll waits.
+        calls_before = len(self.graphql_calls())
+        waiting = self.run_helper("list", "--cache-seconds", "0")
+        self.assertFalse(waiting["ok"])
+        self.assertEqual(len(self.graphql_calls()), calls_before)
+        forced = self.run_helper("list", "--force", "--cache-seconds", "0")
+        self.assertFalse(forced["ok"])
+        self.assertEqual(len(self.graphql_calls()), calls_before + 1)
+
+        self.set_scenario({"list": self.list_response([pr_node(1)], [])})
+        policy["retryAt"] = 0
+        policy_path.write_text(json.dumps(policy), encoding="utf-8")
+        ok = self.run_helper("list", "--cache-seconds", "0")
+        self.assertTrue(ok["ok"])
+        reset = json.loads(policy_path.read_text(encoding="utf-8"))
+        self.assertEqual(reset["failures"], 0)
+        self.assertEqual(reset["retryAt"], 0)
+        self.assertEqual(reset["lastError"], "")
+
+    def test_account_fingerprint_separates_cache_and_state(self):
+        self.set_scenario({"login": "tester", "list": self.list_response([pr_node(1, "Mine")], [])})
+        first = self.run_helper("list", "--limit", "10", "--cache-seconds", "60")
+        self.assertTrue(first["ok"])
+        self.assertFalse(first["cacheHit"])
+        self.assertTrue((self.state_dir / "cache-tester.json").exists())
+        self.assertTrue((self.state_dir / "state-tester.json").exists())
+
+        self.set_scenario({"login": "other", "list": dict(self.list_response([pr_node(2, "Theirs")], []), viewer={"login": "other"})})
+        second = self.run_helper("list", "--limit", "10", "--cache-seconds", "60")
+        self.assertTrue(second["ok"])
+        self.assertFalse(second["cacheHit"])
+        self.assertEqual(second["viewer"], "other")
+        self.assertEqual(second["authored"][0]["number"], 2)
+        self.assertTrue((self.state_dir / "cache-other.json").exists())
+        self.assertTrue((self.state_dir / "state-other.json").exists())
+        tester_cache = json.loads((self.state_dir / "cache-tester.json").read_text(encoding="utf-8"))
+        other_cache = json.loads((self.state_dir / "cache-other.json").read_text(encoding="utf-8"))
+        self.assertEqual(tester_cache["login"], "tester")
+        self.assertEqual(other_cache["login"], "other")
+        self.assertEqual(tester_cache["data"]["authored"][0]["number"], 1)
+        self.assertEqual(other_cache["data"]["authored"][0]["number"], 2)
+
+        # Switching back to tester hits tester's fresh cache without a new fetch.
+        calls_before = len(self.graphql_calls())
+        self.set_scenario({"login": "tester"})
+        back = self.run_helper("list", "--limit", "10", "--cache-seconds", "60")
+        self.assertTrue(back["cacheHit"])
+        self.assertEqual(back["authored"][0]["number"], 1)
+        self.assertEqual(len(self.graphql_calls()), calls_before)
+
+    def test_rate_limit_from_headers_when_graphql_field_is_missing(self):
+        reset_epoch = 1798668000
+        self.set_scenario({
+            "graphql_headers": {
+                "X-RateLimit-Limit": "5000",
+                "X-RateLimit-Remaining": "4321",
+                "X-RateLimit-Reset": str(reset_epoch),
+                "X-RateLimit-Resource": "graphql",
+            },
+            "list": self.list_response([pr_node(1)], []),
+        })
+        result = self.run_helper("list", "--cache-seconds", "0")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["rateLimit"]["limit"], 5000)
+        self.assertEqual(result["rateLimit"]["remaining"], 4321)
+        self.assertEqual(result["rateLimit"]["resource"], "graphql")
+        self.assertTrue(result["rateLimit"]["resetAt"].endswith("Z"))
 
 
 if __name__ == "__main__":

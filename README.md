@@ -100,7 +100,7 @@ Settings > Plugins):
 | `notifyFailures` | `true` | Notificar quando o CI do seu PR começa a falhar. |
 | `notifyReady` | `true` | Notificar quando seu PR fica pronto para merge. |
 | `openLinks` | `browser` | `browser` (xdg-open) ou `webapp` (omarchy-launch-webapp). |
-| `maxItems` | `50` | Máximo de PRs buscados por seção (10–100). |
+| `maxItems` | `50` | Máximo de PRs buscados por seção (10–300, paginado em lotes de 100). |
 | `filterOwner` | `""` | Dono selecionado no filtro; vazio = todos. Atualizado pelo painel. |
 
 ## Como funciona
@@ -109,17 +109,24 @@ Tudo passa por `bin/prs-helper` (Python 3, stdlib), que chama `gh` por
 subprocesso sem shell:
 
 - `list`: uma consulta GraphQL em lote busca seus PRs abertos e pedidos de
-  revisão, com rollup de checks do último commit.
+  revisão, com rollup de checks do último commit; pagina em lotes de 100 até o
+  limite configurado, com resultados parciais em erro de página.
 - `detail`: busca descrição, revisores, checks individuais, labels e métodos de
   merge permitidos do repositório.
 - `merge` / `close` / `approve`: ações validadas, só após confirmação.
 - `open` / `copy`: abrem ou copiam URLs `https://github.com/...` validadas.
 
 Cache e estado ficam em `~/.cache/omarchy-prs/` (diretório `700`, arquivos
-`600`), com fingerprint implícito pela saída do `gh`; nenhum token é lido ou
-salvo. O cache recente evita requisições duplicadas em múltiplos monitores. O
-helper devolve eventos de transição apenas na requisição que atualizou o
-estado, então notificações não se repetem.
+`600`), separados por conta ativa do `gh` (cache, estado de eventos e política
+de backoff por login); nenhum token é lido ou salvo. O cache recente evita
+requisições duplicadas em múltiplos monitores. O helper devolve eventos de
+transição apenas na requisição que atualizou o estado, então notificações não
+se repetem.
+
+Falhas e rate limit usam backoff progressivo (1m → 2m → 4m… teto 15m) e leem
+`Retry-After`/`X-RateLimit-Reset` do `gh`; enquanto pausado o painel serve o
+último cache como stale e mostra a contagem regressiva, sem novas chamadas. O
+rodapé mostra o orçamento da API (`API restante/limite · reset`).
 
 ## Desenvolvimento
 

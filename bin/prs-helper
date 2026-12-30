@@ -11,6 +11,7 @@ errors ({"ok": false, "error": "...", "message": "..."}).
 import argparse
 import fcntl
 import json
+import math
 import os
 import re
 import subprocess
@@ -18,6 +19,7 @@ import sys
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 MAX_OUTPUT = 8 * 1024 * 1024
 GH_TIMEOUT = 25
@@ -27,7 +29,13 @@ MAX_TITLE = 300
 MAX_BODY = 800
 MAX_CHECKS = 60
 DEFAULT_LIMIT = 50
-MAX_LIMIT = 100
+MAX_LIMIT = 300
+PAGE_SIZE = 100
+MAX_PAGES_PER_SECTION = 10
+BACKOFF_BASE = 60
+BACKOFF_CAP = 900
+RATE_LIMIT_MIN_PAUSE = 60
+RATE_LIMIT_MAX_PAUSE = 3600
 
 REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -41,18 +49,7 @@ CHECK_FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED",
 CHECK_PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 EVENT_KINDS = {"review_request", "ci_failed", "ready"}
 
-LIST_QUERY = """
-query($authored: String!, $reviews: String!, $limit: Int!) {
-  viewer { login }
-  authored: search(query: $authored, type: ISSUE, first: $limit) {
-    issueCount
-    nodes { ...Pr }
-  }
-  reviews: search(query: $reviews, type: ISSUE, first: $limit) {
-    issueCount
-    nodes { ...Pr }
-  }
-}
+PR_FRAGMENT = """
 fragment Pr on PullRequest {
   number
   title
@@ -87,6 +84,34 @@ fragment Pr on PullRequest {
   }
 }
 """
+
+LIST_PAGE_QUERY = """
+query($authored: String!, $reviews: String!, $pageSize: Int!, $afterAuthored: String, $afterReviews: String) {
+  viewer { login }
+  rateLimit { limit cost remaining resetAt }
+  authored: search(query: $authored, type: ISSUE, first: $pageSize, after: $afterAuthored) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes { ...Pr }
+  }
+  reviews: search(query: $reviews, type: ISSUE, first: $pageSize, after: $afterReviews) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes { ...Pr }
+  }
+}
+""" + PR_FRAGMENT
+
+SINGLE_PAGE_QUERY = """
+query($q: String!, $pageSize: Int!, $after: String) {
+  rateLimit { limit cost remaining resetAt }
+  search(query: $q, type: ISSUE, first: $pageSize, after: $after) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes { ...Pr }
+  }
+}
+""" + PR_FRAGMENT
 
 DETAIL_QUERY = """
 query($owner: String!, $name: String!, $number: Int!) {
@@ -156,10 +181,35 @@ query($owner: String!, $name: String!, $number: Int!) {
 
 
 class HelperError(Exception):
-    def __init__(self, code, message=""):
+    def __init__(self, code, message="", headers=None):
         super().__init__(message)
         self.code = code
         self.message = clean_text(message, 240)
+        self.headers = headers if isinstance(headers, dict) else {}
+
+    def retry_after_seconds(self, now=None):
+        now = time.time() if now is None else now
+        retry_after = self.headers.get("retry-after")
+        if retry_after:
+            try:
+                return max(1, int(math.ceil(float(retry_after))))
+            except (TypeError, ValueError):
+                try:
+                    when = parsedate_to_datetime(str(retry_after))
+                    if when.tzinfo is None:
+                        when = when.replace(tzinfo=timezone.utc)
+                    return max(1, int(math.ceil(when.timestamp() - now)))
+                except (TypeError, ValueError, OverflowError):
+                    pass
+        reset = self.headers.get("x-ratelimit-reset")
+        remaining = self.headers.get("x-ratelimit-remaining")
+        if reset and remaining is not None:
+            try:
+                if int(float(remaining)) <= 0:
+                    return max(1, int(math.ceil(float(reset) - now)))
+            except (TypeError, ValueError):
+                pass
+        return 0
 
     def payload(self):
         out = {"ok": False, "error": self.code}
@@ -244,6 +294,64 @@ def classify_message(message):
     return "api_error"
 
 
+def parse_http_response(raw):
+    text = str(raw or "")
+    if not text.startswith("HTTP/"):
+        return text, {}
+    normalized = text.replace("\r\n", "\n")
+    separator = normalized.find("\n\n")
+    if separator < 0:
+        return "", {}
+    header_lines = normalized[:separator].splitlines()
+    body = normalized[separator + 2:]
+    headers = {}
+    for line in header_lines[1:]:
+        if ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        headers[key.strip().lower()] = value.strip()
+    return body, headers
+
+
+def header_rate_limit(headers, status=None):
+    if not isinstance(headers, dict):
+        return None
+    def int_header(name):
+        raw = headers.get(name)
+        if raw is None:
+            return None
+        try:
+            return max(0, int(float(raw)))
+        except (TypeError, ValueError):
+            return None
+    limit = int_header("x-ratelimit-limit")
+    remaining = int_header("x-ratelimit-remaining")
+    reset_raw = headers.get("x-ratelimit-reset")
+    reset_at = ""
+    if reset_raw:
+        try:
+            epoch = float(reset_raw)
+            reset_at = datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except (TypeError, ValueError, OverflowError, OSError):
+            reset_at = ""
+    if limit is None and remaining is None and reset_at == "":
+        return None
+    info = {
+        "limit": limit if limit is not None else 0,
+        "remaining": remaining if remaining is not None else 0,
+        "resetAt": reset_at,
+    }
+    resource = headers.get("x-ratelimit-resource")
+    if resource:
+        info["resource"] = clean_text(resource, 40)
+    if status:
+        try:
+            info["status"] = int(status)
+        except (TypeError, ValueError):
+            pass
+    return info
+
+
 def run_gh(args, payload=None, timeout=GH_TIMEOUT):
     try:
         proc = subprocess.run(
@@ -260,22 +368,24 @@ def run_gh(args, payload=None, timeout=GH_TIMEOUT):
         raise HelperError("timeout", "gh timed out")
     if len(proc.stdout or "") > MAX_OUTPUT:
         raise HelperError("api_error", "GitHub response was too large")
+    body, headers = parse_http_response(proc.stdout or "")
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
+        detail = (proc.stderr or "").strip() or (body or "").strip() or (proc.stdout or "").strip()
         last = detail.splitlines()[-1] if detail else ""
-        raise HelperError(classify_message(detail), last)
+        raise HelperError(classify_message(detail + " " + (body or "")), last, headers=headers)
     return proc.stdout or ""
 
 
-def graphql(query, variables):
+def graphql_with_meta(query, variables):
     payload = json.dumps({"query": query, "variables": variables}, separators=(",", ":"))
-    out = run_gh(["api", "graphql", "--input", "-"], payload=payload)
+    raw = run_gh(["api", "graphql", "--include", "--input", "-"], payload=payload)
+    body, headers = parse_http_response(raw)
     try:
-        doc = json.loads(out)
+        doc = json.loads(body)
     except ValueError:
-        raise HelperError("api_error", "GitHub returned invalid JSON")
+        raise HelperError("api_error", "GitHub returned invalid JSON", headers=headers)
     if not isinstance(doc, dict):
-        raise HelperError("api_error", "GitHub returned an unexpected response")
+        raise HelperError("api_error", "GitHub returned an unexpected response", headers=headers)
     errors = doc.get("errors")
     if isinstance(errors, list) and errors:
         messages = []
@@ -283,10 +393,15 @@ def graphql(query, variables):
             if isinstance(item, dict) and item.get("message"):
                 messages.append(str(item["message"]))
         joined = " ".join(messages)
-        raise HelperError(classify_message(joined), joined)
+        raise HelperError(classify_message(joined), joined, headers=headers)
     data = doc.get("data")
     if not isinstance(data, dict):
-        raise HelperError("api_error", "GitHub returned no data")
+        raise HelperError("api_error", "GitHub returned no data", headers=headers)
+    return data, headers
+
+
+def graphql(query, variables):
+    data, _headers = graphql_with_meta(query, variables)
     return data
 
 
@@ -465,48 +580,165 @@ def write_json_file(path, value):
             pass
 
 
+def rate_limit_from(data, headers):
+    info = {}
+    limit_data = data.get("rateLimit") if isinstance(data, dict) else None
+    if isinstance(limit_data, dict):
+        for key in ("limit", "remaining", "cost"):
+            try:
+                value = int(limit_data.get(key))
+            except (TypeError, ValueError):
+                continue
+            if value >= 0:
+                info[key] = value
+        reset = clean_text(limit_data.get("resetAt"), 40)
+        if reset:
+            info["resetAt"] = reset
+    header_info = header_rate_limit(headers)
+    if isinstance(header_info, dict):
+        if header_info.get("limit") and not info.get("limit"):
+            info["limit"] = header_info["limit"]
+        if "remaining" not in info:
+            info["remaining"] = header_info.get("remaining", 0)
+        if not info.get("resetAt") and header_info.get("resetAt"):
+            info["resetAt"] = header_info["resetAt"]
+        if header_info.get("resource"):
+            info["resource"] = header_info["resource"]
+    if "limit" not in info and "remaining" not in info:
+        return None
+    info.setdefault("limit", 0)
+    info.setdefault("remaining", 0)
+    info.setdefault("resetAt", "")
+    return info
+
+
+def page_info_of(container):
+    if not isinstance(container, dict):
+        return False, ""
+    info = container.get("pageInfo")
+    if not isinstance(info, dict):
+        return False, ""
+    cursor = clean_text(info.get("endCursor"), 300)
+    return bool(info.get("hasNextPage")) and cursor != "", cursor
+
+
+def extend_items(nodes, items, seen):
+    if not isinstance(nodes, list):
+        return 0
+    added = 0
+    for node in nodes:
+        pr = parse_pr(node)
+        if not pr:
+            continue
+        key = "%s#%d" % (pr["repo"], pr["number"])
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append(pr)
+        added += 1
+    return added
+
+
+def issue_count_of(container, fallback):
+    try:
+        return max(int(container.get("issueCount")), fallback)
+    except (AttributeError, TypeError, ValueError):
+        return fallback
+
+
 def fetch_list(limit):
     authored_query = "is:pr is:open author:@me archived:false sort:updated-desc"
     reviews_query = "is:pr is:open review-requested:@me archived:false sort:updated-desc"
-    data = graphql(
-        LIST_QUERY,
-        {"authored": authored_query, "reviews": reviews_query, "limit": limit},
+    page_size = max(1, min(PAGE_SIZE, limit))
+    data, headers = graphql_with_meta(
+        LIST_PAGE_QUERY,
+        {
+            "authored": authored_query,
+            "reviews": reviews_query,
+            "pageSize": page_size,
+            "afterAuthored": None,
+            "afterReviews": None,
+        },
     )
+    rate_limit = rate_limit_from(data, headers)
     viewer = data.get("viewer") if isinstance(data.get("viewer"), dict) else {}
 
-    def parse_search(container):
-        if not isinstance(container, dict):
-            return [], 0
-        raw_nodes = container.get("nodes")
-        nodes = raw_nodes if isinstance(raw_nodes, list) else []
+    sections = []
+    for alias, query_text in (("authored", authored_query), ("reviews", reviews_query)):
+        container = data.get(alias) if isinstance(data.get(alias), dict) else {}
+        nodes = container.get("nodes")
         items = []
         seen = set()
-        for node in nodes:
-            pr = parse_pr(node)
-            if not pr:
-                continue
-            key = "%s#%d" % (pr["repo"], pr["number"])
-            if key in seen:
-                continue
-            seen.add(key)
-            items.append(pr)
-        try:
-            total = int(container.get("issueCount"))
-        except (TypeError, ValueError):
-            total = len(items)
-        return items, max(total, len(items))
+        extend_items(nodes, items, seen)
+        total = issue_count_of(container, len(items))
+        has_next, cursor = page_info_of(container)
+        sections.append({
+            "alias": alias,
+            "query": query_text,
+            "items": items,
+            "seen": seen,
+            "total": total,
+            "has_next": has_next,
+            "cursor": cursor,
+            "cursor_history": set([cursor]) if cursor else set(),
+            "pages": 1,
+        })
 
-    authored, total_authored = parse_search(data.get("authored"))
-    reviews, total_reviews = parse_search(data.get("reviews"))
-    return {
+    partial_error = None
+    for section in sections:
+        while (
+            len(section["items"]) < limit
+            and section["has_next"]
+            and section["cursor"]
+            and section["pages"] < MAX_PAGES_PER_SECTION
+        ):
+            remaining = limit - len(section["items"])
+            next_size = max(1, min(PAGE_SIZE, remaining))
+            try:
+                page_data, page_headers = graphql_with_meta(
+                    SINGLE_PAGE_QUERY,
+                    {"q": section["query"], "pageSize": next_size, "after": section["cursor"]},
+                )
+            except HelperError as error:
+                partial_error = error
+                break
+            page_limit = rate_limit_from(page_data, page_headers)
+            if page_limit is not None:
+                rate_limit = page_limit
+            container = page_data.get("search") if isinstance(page_data.get("search"), dict) else {}
+            before = len(section["items"])
+            extend_items(container.get("nodes"), section["items"], section["seen"])
+            section["total"] = max(section["total"], issue_count_of(container, len(section["items"])))
+            has_next, next_cursor = page_info_of(container)
+            if next_cursor in section["cursor_history"]:
+                section["has_next"] = False
+                break
+            if len(section["items"]) == before and next_cursor == "":
+                section["has_next"] = False
+                break
+            section["has_next"] = has_next
+            section["cursor"] = next_cursor
+            if next_cursor:
+                section["cursor_history"].add(next_cursor)
+            section["pages"] += 1
+        if partial_error is not None:
+            break
+
+    authored = sections[0]["items"][:limit]
+    reviews = sections[1]["items"][:limit]
+    payload = {
         "ok": True,
         "viewer": clip_identifier(viewer.get("login"), 100),
         "generatedAt": iso_now(),
         "authored": authored,
         "reviewRequests": reviews,
-        "totalAuthored": total_authored,
-        "totalReviewRequests": total_reviews,
+        "totalAuthored": max(sections[0]["total"], len(authored)),
+        "totalReviewRequests": max(sections[1]["total"], len(reviews)),
+        "rateLimit": rate_limit,
+        "partial": partial_error is not None,
+        "partialError": partial_error.code if partial_error is not None else "",
     }
+    return payload, partial_error
 
 
 def make_event(kind, pr):
@@ -520,8 +752,7 @@ def make_event(kind, pr):
     }
 
 
-def compute_events(payload, path):
-    state_path = os.path.join(path, "state.json")
+def compute_events(payload, path, state_path):
     previous = read_json_file(state_path, 1024 * 1024)
     prev_authored = {}
     prev_review_keys = set()
@@ -576,43 +807,229 @@ def compute_events(payload, path):
     return events, more
 
 
+def active_login():
+    try:
+        out = run_gh(["auth", "status", "--json", "hosts"], timeout=10)
+    except HelperError:
+        return ""
+    try:
+        doc = json.loads(out)
+        hosts = doc.get("hosts") if isinstance(doc, dict) else None
+        entries = hosts.get("github.com") if isinstance(hosts, dict) else None
+        if isinstance(entries, list):
+            for entry in entries:
+                if isinstance(entry, dict) and entry.get("active") is True:
+                    login = clip_identifier(entry.get("login"), 100)
+                    if login:
+                        return login
+    except ValueError:
+        pass
+    return ""
+
+
+def safe_key(value):
+    key = re.sub(r"[^A-Za-z0-9._-]", "_", str(value or "").strip())[:80]
+    return key or "default"
+
+
+def read_policy(path):
+    data = read_json_file(path, 64 * 1024)
+    policy = {"failures": 0, "retryAt": 0.0, "lastError": "", "message": ""}
+    if not isinstance(data, dict):
+        return policy
+    try:
+        failures = int(data.get("failures") or 0)
+    except (TypeError, ValueError):
+        failures = 0
+    try:
+        retry_at = float(data.get("retryAt") or 0)
+    except (TypeError, ValueError):
+        retry_at = 0.0
+    policy["failures"] = max(0, min(10, failures))
+    policy["retryAt"] = retry_at if math.isfinite(retry_at) and retry_at > 0 else 0.0
+    policy["lastError"] = clip_identifier(data.get("lastError"), 40)
+    policy["message"] = clean_text(data.get("message"), 240)
+    return policy
+
+
+def write_policy(path, failures, retry_at, last_error, message):
+    write_json_file(path, {
+        "failures": max(0, min(10, int(failures))),
+        "retryAt": float(retry_at),
+        "lastError": clip_identifier(last_error, 40),
+        "message": clean_text(message, 240),
+        "updatedAt": iso_now(),
+    })
+
+
+def iso_epoch(epoch):
+    try:
+        return datetime.fromtimestamp(float(epoch), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+
+
+def seconds_until(epoch, now):
+    try:
+        remaining = float(epoch) - float(now)
+    except (TypeError, ValueError):
+        return 0
+    if remaining <= 0:
+        return 0
+    return max(1, int(math.ceil(remaining)))
+
+
+def compute_retry_delay(error, failures, now):
+    base = min(BACKOFF_CAP, BACKOFF_BASE * (2 ** max(0, failures - 1)))
+    header_delay = error.retry_after_seconds(now)
+    if error.code == "rate_limited":
+        if header_delay > 0:
+            return max(RATE_LIMIT_MIN_PAUSE, min(RATE_LIMIT_MAX_PAUSE, header_delay))
+        return max(RATE_LIMIT_MIN_PAUSE, min(RATE_LIMIT_MAX_PAUSE, base))
+    if header_delay > 0:
+        return min(RATE_LIMIT_MAX_PAUSE, max(1, header_delay))
+    return base
+
+
+def cache_matches_account(cache, login):
+    if not isinstance(cache, dict) or cache.get("ok") is not True:
+        return False
+    if not isinstance(cache.get("data"), dict):
+        return False
+    if not login:
+        return True
+    stored = cache.get("login")
+    if stored is not None and str(stored) != login:
+        return False
+    viewer = cache["data"].get("viewer")
+    if viewer and str(viewer) != login:
+        return False
+    return True
+
+
+def stale_response(cache, warning, retry_until, now):
+    cached = dict(cache["data"])
+    cached["events"] = []
+    cached["eventsMore"] = 0
+    cached["cacheHit"] = True
+    cached["stale"] = True
+    cached["warning"] = warning or "api_error"
+    cached["partial"] = False
+    cached["partialError"] = ""
+    cached["retryAt"] = iso_epoch(retry_until) if retry_until > now else ""
+    cached["retrySeconds"] = seconds_until(retry_until, now)
+    return cached
+
+
+def error_response(code, message, retry_until, now):
+    out = {"ok": False, "error": code}
+    if message:
+        out["message"] = clean_text(message, 240)
+    if retry_until and retry_until > now:
+        out["retryAt"] = iso_epoch(retry_until)
+        out["retrySeconds"] = seconds_until(retry_until, now)
+    return out
+
+
 def cmd_list(args):
     limit = max(1, min(MAX_LIMIT, int(args.limit)))
     cache_seconds = max(0, min(3600, int(args.cache_seconds)))
     with locked() as path:
         now = time.time()
-        cache_path = os.path.join(path, "list-cache.json")
+        for legacy in ("list-cache.json", "state.json"):
+            try:
+                os.unlink(os.path.join(path, legacy))
+            except OSError:
+                pass
+        login = active_login()
+        key = safe_key(login)
+        cache_path = os.path.join(path, "cache-%s.json" % key)
+        state_path = os.path.join(path, "state-%s.json" % key)
+        policy_path = os.path.join(path, "policy-%s.json" % key)
         cache = read_json_file(cache_path, 8 * 1024 * 1024)
+        cache_ok = cache_matches_account(cache, login)
+        policy = read_policy(policy_path)
+
+        if policy["retryAt"] > now:
+            allow_manual = bool(args.force) and policy["lastError"] != "rate_limited"
+            if not allow_manual:
+                warning = policy["lastError"] or "rate_limited"
+                if cache_ok:
+                    return stale_response(cache, warning, policy["retryAt"], now)
+                return error_response(warning, policy["message"], policy["retryAt"], now)
+
         if (
             not args.force
             and cache_seconds > 0
-            and isinstance(cache, dict)
-            and cache.get("ok") is True
+            and cache_ok
             and cache.get("limit") == limit
         ):
             try:
                 age = now - float(cache.get("ts") or 0)
             except (TypeError, ValueError):
                 age = cache_seconds + 1
-            data = cache.get("data")
-            if 0 <= age <= cache_seconds and isinstance(data, dict):
-                cached = dict(data)
+            if 0 <= age <= cache_seconds:
+                cached = dict(cache["data"])
                 cached["events"] = []
                 cached["eventsMore"] = 0
                 cached["cacheHit"] = True
+                cached["stale"] = False
+                cached["warning"] = ""
+                cached["partial"] = False
+                cached["partialError"] = ""
+                cached["retryAt"] = ""
+                cached["retrySeconds"] = 0
                 return cached
 
-        payload = fetch_list(limit)
-        events, more = compute_events(payload, path)
+        try:
+            payload, partial_error = fetch_list(limit)
+        except HelperError as error:
+            failures = min(10, policy["failures"] + 1)
+            delay = compute_retry_delay(error, failures, now)
+            retry_until = now + delay
+            write_policy(policy_path, failures, retry_until, error.code, error.message)
+            if cache_ok:
+                return stale_response(cache, error.code, retry_until, now)
+            return error_response(error.code, error.message, retry_until, now)
+
+        if partial_error is not None:
+            failures = min(10, policy["failures"] + 1)
+            delay = compute_retry_delay(partial_error, failures, now)
+            retry_until = now + delay
+            write_policy(policy_path, failures, retry_until, partial_error.code, partial_error.message)
+            payload["events"] = []
+            payload["eventsMore"] = 0
+            payload["cacheHit"] = False
+            payload["stale"] = False
+            payload["warning"] = partial_error.code
+            payload["retryAt"] = iso_epoch(retry_until)
+            payload["retrySeconds"] = seconds_until(retry_until, now)
+            return payload
+
+        write_policy(policy_path, 0, 0.0, "", "")
+        events, more = compute_events(payload, path, state_path)
         payload["events"] = events
         payload["eventsMore"] = more
         payload["cacheHit"] = False
+        payload["stale"] = False
+        payload["warning"] = ""
+        payload["retryAt"] = ""
+        payload["retrySeconds"] = 0
+        cache_data = dict(payload)
+        cache_data["events"] = []
+        cache_data["eventsMore"] = 0
+        cache_data["cacheHit"] = False
+        cache_data["stale"] = False
+        cache_data["warning"] = ""
+        cache_data["partial"] = False
+        cache_data["partialError"] = ""
+        cache_data["retryAt"] = ""
+        cache_data["retrySeconds"] = 0
         write_json_file(
             cache_path,
-            {"ok": True, "ts": time.time(), "limit": limit, "data": payload},
+            {"ok": True, "ts": time.time(), "limit": limit, "login": login, "data": cache_data},
         )
         return payload
-
 
 def parse_check_items(rollup):
     items = []

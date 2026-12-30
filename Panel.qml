@@ -45,7 +45,7 @@ Panel {
   }
 
   readonly property int refreshSeconds: Math.max(30, Math.min(3600, settingInt("refreshIntervalSec", 120)))
-  readonly property int maxItems: Math.max(10, Math.min(100, settingInt("maxItems", 50)))
+  readonly property int maxItems: Math.max(10, Math.min(300, settingInt("maxItems", 50)))
   readonly property string badgeMode: String(setting("badge", "attention") || "attention")
   readonly property bool countDrafts: settingBool("countDrafts", false)
   readonly property bool showLabel: settingBool("showLabel", true)
@@ -72,6 +72,8 @@ Panel {
   property string detailError: ""
   property string errorCode: ""
   property string errorDetail: ""
+  property string retryAt: ""
+  property int retrySeconds: 0
   property bool loading: false
   property bool refreshPending: false
   property double lastSuccessMs: 0
@@ -113,9 +115,9 @@ Panel {
     if (!summary || summary.count <= 0) return ""
     return String(Commons.I18n.formatNumber(summary.count))
   }
-  readonly property bool barActive: errorCode === "" && summary.active
+  readonly property bool barActive: summary.active
   readonly property string barTooltip: {
-    if (errorCode !== "" && !data) return "PRs · " + strings.t("bar.error")
+    if (errorCode !== "" && !data) return "PRs · " + strings.t("error." + errorCode)
     if (!data) return loading ? strings.t("bar.loading") : strings.t("app.tooltip")
     var parts = []
     var s = root.summary
@@ -123,10 +125,28 @@ Panel {
     if (s.reviewCount > 0) parts.push(strings.t("bar.review").arg(Commons.I18n.formatNumber(s.reviewCount)))
     if (s.running > 0) parts.push(strings.t("bar.running").arg(Commons.I18n.formatNumber(s.running)))
     if (parts.length === 0) parts.push(strings.t("bar.idle"))
+    var line = "PRs · "
     if (root.filterKey !== "all") {
-      return "PRs · " + strings.t("filter.button").arg(root.filterLabel) + " · " + parts.join(" · ")
+      line += strings.t("filter.button").arg(root.filterLabel) + " · "
     }
-    return "PRs · " + parts.join(" · ")
+    line += parts.join(" · ")
+    if (root.errorCode !== "") line += " · " + strings.t("error." + root.errorCode)
+    return line
+  }
+  readonly property string rateLimitText: {
+    var r = root.data && root.data.rateLimit ? root.data.rateLimit : null
+    if (!r || !(r.limit > 0)) return ""
+    var text = strings.t("rate.budget")
+      .arg(Commons.I18n.formatNumber(r.remaining))
+      .arg(Commons.I18n.formatNumber(r.limit))
+    if (r.resetAt) {
+      var parsed = new Date(r.resetAt)
+      if (!isNaN(parsed.getTime())) {
+        var locale = Qt.locale(Commons.I18n.formatLocale)
+        text += " · " + strings.t("rate.reset").arg(parsed.toLocaleString(locale, "HH:mm"))
+      }
+    }
+    return text
   }
 
   readonly property var failedChecks: detail && detail.checkItems
@@ -213,6 +233,8 @@ Panel {
     if (!result.ok) {
       root.errorCode = result.error
       root.errorDetail = result.message
+      root.retryAt = result.retryAt || ""
+      root.retrySeconds = result.retrySeconds || 0
       if (root.refreshPending) {
         root.refreshPending = false
         Qt.callLater(function() { root.refresh(true) })
@@ -220,9 +242,12 @@ Panel {
       return
     }
     root.data = result.data
-    root.errorCode = ""
+    root.errorCode = result.data.warning
     root.errorDetail = ""
-    root.lastSuccessMs = Date.now()
+    root.retryAt = result.data.retryAt
+    root.retrySeconds = result.data.retrySeconds
+    var generated = Date.parse(String(result.data.generatedAt || ""))
+    root.lastSuccessMs = isFinite(generated) ? generated : Date.now()
     root.ensureFilterValid()
     root.ensureSelection()
     if (root.detailOpen && !root.detailLoading && !root.actionRunning) root.fetchDetail()
@@ -395,6 +420,21 @@ Panel {
   function updatedLine() {
     if (root.lastSuccessMs <= 0) return ""
     return strings.t("header.updated").arg(root.ageText(new Date(root.lastSuccessMs).toISOString()))
+  }
+
+  function retryText(seconds) {
+    var total = Math.max(0, Math.floor(Number(seconds) || 0))
+    if (total < 60) return strings.t("pr.age.s").arg(Commons.I18n.formatNumber(total))
+    if (total < 3600) return strings.t("pr.age.m").arg(Commons.I18n.formatNumber(Math.ceil(total / 60)))
+    return strings.t("pr.age.h").arg(Commons.I18n.formatNumber(Math.ceil(total / 3600)))
+  }
+
+  function errorLineText() {
+    var parts = []
+    if (root.data && root.data.partial) parts.push(strings.t("error.partial"))
+    if (root.errorCode !== "") parts.push(strings.t("error." + root.errorCode))
+    if (root.retrySeconds > 0) parts.push(strings.t("error.retry_in").arg(root.retryText(root.retrySeconds)))
+    return parts.join(" · ")
   }
 
   function actionRunningText() {
@@ -715,6 +755,17 @@ Panel {
     interval: 4500
     repeat: false
     onTriggered: root.toast = ""
+  }
+
+  Timer {
+    id: retryTimer
+    interval: 1000
+    repeat: true
+    running: root.retrySeconds > 0
+    onTriggered: {
+      if (root.retrySeconds > 0) root.retrySeconds -= 1
+      if (root.retrySeconds === 0 && !root.loading) root.refresh(false)
+    }
   }
 
   Process {
@@ -1073,7 +1124,7 @@ Panel {
 
           // ---- Error state -------------------------------------------------
           Rectangle {
-            visible: root.errorCode !== ""
+            visible: root.errorCode !== "" || (root.data !== null && root.data.partial === true)
             width: parent.width
             height: errorColumn.implicitHeight + Style.space(16)
             radius: Style.cornerRadius
@@ -1092,7 +1143,7 @@ Panel {
                 textFormat: Text.PlainText
                 width: parent.width
                 wrapMode: Text.WordWrap
-                text: root.errorCode !== "" ? strings.t("error." + root.errorCode) : ""
+                text: root.errorCode !== "" || (root.data !== null && root.data.partial === true) ? root.errorLineText() : ""
                 color: root.contentForeground
                 font.family: root.contentFontFamily
                 font.pixelSize: Style.font.bodySmall
@@ -1840,6 +1891,18 @@ Panel {
           }
 
           // ---- Footer -----------------------------------------------------
+          Text {
+            visible: root.rateLimitText !== ""
+            textFormat: Text.PlainText
+            width: parent.width
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignHCenter
+            text: root.rateLimitText
+            color: root.dimForeground
+            font.family: root.contentFontFamily
+            font.pixelSize: Style.font.caption
+          }
+
           Text {
             textFormat: Text.PlainText
             width: parent.width
