@@ -414,6 +414,56 @@ class HelperTest(unittest.TestCase):
         copy = self.run_helper("copy", "--url", "https://github.com/acme/app/pull/3")
         self.assertTrue(copy["ok"])
 
+    def test_custom_queries_are_sanitized_cached_and_invalid_falls_back(self):
+        self.set_scenario({"list": self.list_response([pr_node(1)], [])})
+        result = self.run_helper(
+            "list", "--limit", "10", "--cache-seconds", "60",
+            "--authored-query", "is:pr is:open author:@me label:bug",
+            "--review-query", "",
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["queryWarning"], "")
+        vars1 = json.loads(self.graphql_calls()[-1]["stdin"])["variables"]
+        self.assertEqual(vars1["authored"], "is:pr is:open author:@me label:bug archived:false sort:updated-desc")
+        self.assertEqual(vars1["reviews"], "is:pr is:open review-requested:@me archived:false sort:updated-desc")
+
+        calls_before = len(self.graphql_calls())
+        cached = self.run_helper(
+            "list", "--limit", "10", "--cache-seconds", "60",
+            "--authored-query", "is:pr is:open author:@me label:bug",
+            "--review-query", "",
+        )
+        self.assertTrue(cached["cacheHit"])
+        self.assertEqual(len(self.graphql_calls()), calls_before)
+
+        changed = self.run_helper(
+            "list", "--limit", "10", "--cache-seconds", "60",
+            "--authored-query", "is:pr is:open author:@me label:bug",
+            "--review-query", "is:pr is:open review-requested:@me draft:false",
+        )
+        self.assertFalse(changed["cacheHit"])
+        self.assertEqual(len(self.graphql_calls()), calls_before + 1)
+        vars2 = json.loads(self.graphql_calls()[-1]["stdin"])["variables"]
+        self.assertEqual(vars2["reviews"], "is:pr is:open review-requested:@me draft:false archived:false sort:updated-desc")
+
+        invalid = self.run_helper(
+            "list", "--limit", "10", "--cache-seconds", "0",
+            "--authored-query", "is:issue is:open author:@me",
+            "--review-query", "is:pr is:open " + ("x" * 400),
+        )
+        self.assertTrue(invalid["ok"])
+        self.assertEqual(invalid["queryWarning"], "invalid_query")
+        vars3 = json.loads(self.graphql_calls()[-1]["stdin"])["variables"]
+        self.assertEqual(vars3["authored"], "is:pr is:open author:@me archived:false sort:updated-desc")
+        self.assertEqual(vars3["reviews"], "is:pr is:open review-requested:@me archived:false sort:updated-desc")
+
+        control = self.run_helper(
+            "list", "--limit", "10", "--cache-seconds", "0",
+            "--authored-query", "is:pr is:open\nauthor:@me",
+        )
+        self.assertTrue(control["ok"])
+        self.assertEqual(control["queryWarning"], "invalid_query")
+
     def test_cache_files_are_private(self):
         pr = pr_node(1, "Private metadata")
         self.set_scenario({"list": self.list_response([pr], [])})

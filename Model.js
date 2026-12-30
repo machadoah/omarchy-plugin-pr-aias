@@ -199,7 +199,8 @@ function parseList(raw) {
       warning: warning,
       retryAt: clip(doc.retryAt, 40),
       retrySeconds: toIntClamped(doc.retrySeconds, 0, 86400, 0),
-      rateLimit: normalizeRateLimit(doc.rateLimit)
+      rateLimit: normalizeRateLimit(doc.rateLimit),
+      queryWarning: doc.queryWarning === "invalid_query" ? "invalid_query" : ""
     }
   }
 }
@@ -405,6 +406,30 @@ function filterOptions(data) {
   return options
 }
 
+function prMatchesQuery(pr, query) {
+  var wanted = String(query || "").trim().toLowerCase()
+  if (wanted === "") return true
+  if (!pr) return false
+  var haystack = [
+    String(pr.title || ""),
+    String(pr.repo || ""),
+    String(pr.number || ""),
+    "#" + String(pr.number || ""),
+    String(pr.author || "")
+  ].join(" ").toLowerCase()
+  var tokens = wanted.split(/\s+/)
+  for (var i = 0; i < tokens.length; i++) {
+    if (tokens[i] !== "" && haystack.indexOf(tokens[i]) < 0) return false
+  }
+  return true
+}
+
+function filterByQuery(list, query) {
+  var items = toArray(list)
+  if (String(query || "").trim() === "") return items.slice()
+  return items.filter(function(pr) { return prMatchesQuery(pr, query) })
+}
+
 function filterByOwner(list, owner) {
   var items = decorateList(list)
   if (!owner || owner === "all") return items
@@ -430,9 +455,20 @@ function updatedMs(pr) {
 
 function sortPrs(list, mode) {
   var arr = decorateList(list)
-  var sortMode = mode === "date" ? "date" : "status"
+  var sortMode = String(mode || "status")
   arr.sort(function(a, b) {
+    if (sortMode === "updated") {
+      return updatedMs(b) - updatedMs(a)
+    }
+    if (sortMode === "age") {
+      return updatedMs(a) - updatedMs(b)
+    }
     if (sortMode === "date") {
+      var createdA = Date.parse(String(a.createdAt || ""))
+      var createdB = Date.parse(String(b.createdAt || ""))
+      if (!isFinite(createdA)) createdA = 0
+      if (!isFinite(createdB)) createdB = 0
+      if (createdA !== createdB) return createdB - createdA
       return updatedMs(b) - updatedMs(a)
     }
     var draftDelta = (a.isDraft ? 1 : 0) - (b.isDraft ? 1 : 0)
@@ -485,22 +521,77 @@ function summary(data, opts) {
   }
 }
 
-function buildRows(authored, reviews) {
+function groupValueOf(pr, groupBy) {
+  if (groupBy === "repo") return String(pr.repo || "")
+  if (groupBy === "owner") return ownerOf(pr)
+  return ""
+}
+
+function groupedItems(list, groupBy) {
+  var items = toArray(list).slice()
+  if (groupBy !== "owner" && groupBy !== "repo") return [{ key: "", items: items }]
+  var indexed = items.map(function(pr, index) {
+    return { pr: pr, index: index, group: groupValueOf(pr, groupBy) }
+  })
+  indexed.sort(function(a, b) {
+    var left = a.group.toLowerCase()
+    var right = b.group.toLowerCase()
+    if (left < right) return -1
+    if (left > right) return 1
+    return a.index - b.index
+  })
+  var groups = []
+  var current = null
+  for (var i = 0; i < indexed.length; i++) {
+    var entry = indexed[i]
+    if (!current || current.key !== entry.group) {
+      current = { key: entry.group, items: [] }
+      groups.push(current)
+    }
+    current.items.push(entry.pr)
+  }
+  return groups
+}
+
+function appendSectionRows(rows, sectionKey, titleKey, list, groupBy) {
+  var items = toArray(list)
+  if (items.length === 0) return
+  rows.push({ type: "section", key: sectionKey, titleKey: titleKey, count: items.length })
+  var normalizedGroup = groupBy === "owner" || groupBy === "repo" ? groupBy : "none"
+  if (normalizedGroup === "none") {
+    for (var i = 0; i < items.length; i++) {
+      rows.push({ type: "pr", key: items[i].id, section: sectionKey, pr: items[i] })
+    }
+    return
+  }
+  var groups = groupedItems(items, normalizedGroup)
+  for (var g = 0; g < groups.length; g++) {
+    var group = groups[g]
+    rows.push({
+      type: "group",
+      key: sectionKey + ":" + normalizedGroup + ":" + group.key,
+      section: sectionKey,
+      label: group.key,
+      count: group.items.length
+    })
+    for (var j = 0; j < group.items.length; j++) {
+      rows.push({
+        type: "pr",
+        key: group.items[j].id,
+        section: sectionKey,
+        group: group.key,
+        pr: group.items[j]
+      })
+    }
+  }
+}
+
+function buildRows(authored, reviews, options) {
+  var opts = options && typeof options === "object" ? options : {}
+  var groupBy = String(opts.groupBy || "none")
   var rows = []
-  var reviewList = toArray(reviews)
-  var authoredList = toArray(authored)
-  if (reviewList.length > 0) {
-    rows.push({ type: "section", key: "review", titleKey: "section.review", count: reviewList.length })
-    for (var r = 0; r < reviewList.length; r++) {
-      rows.push({ type: "pr", key: reviewList[r].id, section: "review", pr: reviewList[r] })
-    }
-  }
-  if (authoredList.length > 0) {
-    rows.push({ type: "section", key: "mine", titleKey: "section.mine", count: authoredList.length })
-    for (var a = 0; a < authoredList.length; a++) {
-      rows.push({ type: "pr", key: authoredList[a].id, section: "mine", pr: authoredList[a] })
-    }
-  }
+  appendSectionRows(rows, "review", "section.review", reviews, groupBy)
+  appendSectionRows(rows, "mine", "section.mine", authored, groupBy)
   return rows
 }
 
@@ -636,6 +727,8 @@ if (typeof module !== "undefined" && module.exports) {
     ownerOf: ownerOf,
     filterOptions: filterOptions,
     filterByOwner: filterByOwner,
+    prMatchesQuery: prMatchesQuery,
+    filterByQuery: filterByQuery,
     sortPrs: sortPrs,
     summary: summary,
     buildRows: buildRows,

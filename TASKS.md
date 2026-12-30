@@ -20,10 +20,10 @@ estão à frente hoje.
 
 | Fase | Foco | Tasks | Feitas |
 | --- | --- | --- | --- |
-| P0 | Paridade mínima com os líderes | 12 | 4 |
+| P0 | Paridade mínima com os líderes | 12 | 7 |
 | P1 | Review e ciclo completo do PR | 9 | 0 |
 | P2 | Paridade estrutural e expansão | 8 | 0 |
-| **Total** | | **29** | **4** |
+| **Total** | | **29** | **7** |
 
 ---
 
@@ -85,16 +85,15 @@ estão à frente hoje.
 
 ### P0.2 Busca, filtro e organização
 
-- [ ] **P0.2.1 — Busca ao vivo no painel** (`M`)
+- [x] **P0.2.1 — Busca ao vivo no painel** (`M`)
   - Área: `Panel.qml`, `Model.js`, `PanelKeyCatcher`.
-  - Fazer: atalho `/` foca campo de busca (ou `f` fica para filtro), filtra em
-    tempo real por título, `owner/repo`, número e autor; `Esc` limpa primeiro e
-    depois fecha; busca respeita o filtro de dono; texto `PlainText`; contadores
-    refletem resultado; seleção revalida ao filtrar.
-  - Aceite: digitação não vaza markup, navegação j/k/Enter continua funcionando
-    com a lista filtrada, limpar restaura a lista completa, estado vazio próprio
-    (“nada na busca”), testes de modelo para match/ordenação e teste de QML sem
-    AutoText.
+  - Feito: `/` abre a barra de busca (campo `qs.Ui.TextField`, `PlainText`),
+    filtro ao vivo por título, `owner/repo`, `#número` e autor com tokens
+    múltiplos; `Enter` devolve foco à lista, `Esc` limpa e depois fecha;
+    estado vazio “Nada encontrado”; seleção revalidada ao filtrar; contadores
+    e resumo da barra não são afetados pela busca temporária; hint no rodapé.
+  - Aceite atendido: testes de `filterByQuery`/`prMatchesQuery` e teste de
+    QML sem AutoText (fontes estáticas).
 
 - [ ] **P0.2.2 — Focus mode multi-dono e ocultar/mutar repos** (`M`)
   - Depende: P0.2.1 (opcional para layout).
@@ -108,25 +107,27 @@ estão à frente hoje.
     esconde repositório explicitamente permitido; notificações e badge nunca
     contam itens ocultos; testes de parsing/validação dos padrões e migração.
 
-- [ ] **P0.2.3 — Query customizável** (`P`)
+- [x] **P0.2.3 — Query customizável** (`P`)
   - Depende: P0.1.1/P0.1.3 para respeitar orçamento.
   - Área: manifest/schema (`authoredQuery`, `reviewQuery`), helper `list`,
     painel.
-  - Fazer: permitir sobrescrever as buscas padrão (ex.:
-    `is:pr is:open review-requested:@me archived:false`) com validação de
-    tamanho e bloqueio de campos que não sejam de busca; documentar exemplos;
-    manter `sort:updated-desc` e `archived:false` se o usuário não informar.
-  - Aceite: query inválida cai no padrão com aviso no painel (não quebra o
-    plugin); query customizada aparece no rodapé/config; testes com fake
-    GraphQL conferindo a string enviada; README documenta.
+  - Feito: `--authored-query`/`--review-query` no helper; validação (≤300,
+    sem controle, precisa de `is:pr`), acrescenta `archived:false` e
+    `sort:updated-desc` quando faltam, fallback ao padrão com
+    `queryWarning: "invalid_query"`; cache invalida quando a query muda; rodapé
+    mostra a query customizada ativa e o aviso; README documenta exemplos.
+  - Aceite atendido: query inválida não quebra o plugin, testes com fake
+    GraphQL conferindo a string enviada e invalidação de cache.
 
-- [ ] **P0.2.4 — Agrupamento por owner/repo e ordenação extra** (`P`)
-  - Área: `Model.js`, `Panel.qml`.
-  - Fazer: agrupar visualmente por dono/repositório mantendo o cursor plano
-    (j/k), com opção “sem agrupamento”; alternar ordenação status/data/
-    atualização/idade; preservar seleção ao trocar agrupamento.
-  - Aceite: grupos não quebram navegação nem `revealRow`, contadores mostram
-    itens filtrados, snapshot/testes de `buildRows` para grupos e vazio.
+- [x] **P0.2.4 — Agrupamento por owner/repo e ordenação extra** (`P`)
+  - Área: `Model.js`, `Panel.qml`, manifest/schema (`sortBy`, `groupBy`).
+  - Feito: `buildRows` agrupa por dono ou repositório com cabeçalhos de grupo
+    e contagem mantendo navegação plana (`navIds`/`rowIndex`/`revealRow`);
+    modos de ordenação `status`, `date` (criação), `updated` e `age`; `s`
+    cicla ordenação, `g` cicla agrupamento, ambos persistidos em `shell.json`;
+    seleção preservada; rodapé mostra `Group: ...`.
+  - Aceite atendido: testes de `buildRows` agrupado, navegação e ordenação;
+    verificado ao vivo no painel (grupos por dono e repositório).
 
 ### P0.3 Release de qualidade
 

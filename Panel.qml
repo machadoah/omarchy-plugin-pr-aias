@@ -54,11 +54,16 @@ Panel {
   readonly property bool notifyFailures: settingBool("notifyFailures", true)
   readonly property bool notifyReady: settingBool("notifyReady", true)
   readonly property string openMode: String(setting("openLinks", "browser")) === "webapp" ? "webapp" : "browser"
+  readonly property string authoredQuerySetting: String(setting("authoredQuery", "") || "").trim()
+  readonly property string reviewQuerySetting: String(setting("reviewQuery", "") || "").trim()
 
   // ---- State -------------------------------------------------------------
 
   property var data: null
   property string sortMode: "status"
+  property string groupBy: "owner"
+  property string searchQuery: ""
+  property bool searchEditing: false
   property string filterKey: "all"
   property bool filterOpen: false
   property int filterCursor: 0
@@ -98,13 +103,15 @@ Panel {
     }
     return root.filterKey === "all" ? strings.t("filter.all") : root.filterKey
   }
-  readonly property var filteredAuthored: Model.filterByOwner(rawAuthored, filterKey)
-  readonly property var filteredReviews: Model.filterByOwner(rawReviews, filterKey)
+  readonly property var ownerAuthored: Model.filterByOwner(rawAuthored, filterKey)
+  readonly property var ownerReviews: Model.filterByOwner(rawReviews, filterKey)
+  readonly property var filteredAuthored: Model.filterByQuery(ownerAuthored, searchQuery)
+  readonly property var filteredReviews: Model.filterByQuery(ownerReviews, searchQuery)
   readonly property var authoredSorted: Model.sortPrs(filteredAuthored, sortMode)
-  readonly property var reviewsSorted: Model.sortPrs(filteredReviews, "date")
-  readonly property var rowsData: Model.buildRows(authoredSorted, reviewsSorted)
+  readonly property var reviewsSorted: Model.sortPrs(filteredReviews, sortMode)
+  readonly property var rowsData: Model.buildRows(authoredSorted, reviewsSorted, { groupBy: groupBy })
   readonly property var summary: Model.summary(
-    { authored: filteredAuthored, reviewRequests: filteredReviews },
+    { authored: ownerAuthored, reviewRequests: ownerReviews },
     { badge: badgeMode, countDrafts: countDrafts }
   )
   readonly property var selectedPr: Model.findPr(rowsData, detailOpen ? detailKey : selectedId)
@@ -148,6 +155,21 @@ Panel {
     }
     return text
   }
+  readonly property string queryFooterText: {
+    if (root.authoredQuerySetting === "" && root.reviewQuerySetting === "") return ""
+    var parts = []
+    if (root.authoredQuerySetting !== "") parts.push(strings.t("query.authored").arg(root.authoredQuerySetting))
+    if (root.reviewQuerySetting !== "") parts.push(strings.t("query.review").arg(root.reviewQuerySetting))
+    return parts.join(" · ")
+  }
+  readonly property string footerMetaText: {
+    var parts = []
+    if (root.rateLimitText !== "") parts.push(root.rateLimitText)
+    parts.push(strings.t("group.button").arg(strings.t("group." + root.groupBy)))
+    if (root.data && root.data.queryWarning === "invalid_query") parts.push(strings.t("query.invalid"))
+    if (root.queryFooterText !== "") parts.push(root.queryFooterText)
+    return parts.join(" · ")
+  }
 
   readonly property var failedChecks: detail && detail.checkItems
     ? detail.checkItems.filter(function(item) { return item.state === "failed" })
@@ -178,6 +200,7 @@ Panel {
   function close() {
     root.cancelConfirm()
     root.filterOpen = false
+    root.resetSearchState()
     root.toast = ""
     root.detailOpen = false
     root.detailKey = ""
@@ -202,6 +225,7 @@ Panel {
   onOpenedChanged: if (!root.opened) {
     root.cancelConfirm()
     root.filterOpen = false
+    root.resetSearchState()
     root.toast = ""
     if (root.detailOpen) root.closeDetail()
   }
@@ -220,7 +244,13 @@ Panel {
     root.loading = true
     root.lastAttemptMs = Date.now()
     var forced = force === true
-    var cmd = ["python3", root.helperPath, "list", "--limit", String(root.maxItems), "--cache-seconds", forced ? "0" : "10"]
+    var cmd = [
+      "python3", root.helperPath, "list",
+      "--limit", String(root.maxItems),
+      "--cache-seconds", forced ? "0" : "10",
+      "--authored-query", root.authoredQuerySetting,
+      "--review-query", root.reviewQuerySetting
+    ]
     if (forced) cmd.push("--force")
     listProc.command = cmd
     listProc.running = true
@@ -489,7 +519,55 @@ Panel {
   }
 
   function toggleSort() {
-    root.sortMode = root.sortMode === "status" ? "date" : "status"
+    var order = ["status", "date", "updated", "age"]
+    var index = order.indexOf(root.sortMode)
+    root.sortMode = order[(index + 1) % order.length]
+    root.persistSetting("sortBy", root.sortMode)
+  }
+
+  function toggleGroup() {
+    var order = ["owner", "repo", "none"]
+    var index = order.indexOf(root.groupBy)
+    root.groupBy = order[(index + 1) % order.length]
+    root.persistSetting("groupBy", root.groupBy)
+  }
+
+  function openSearch() {
+    if (root.detailOpen) root.closeDetail()
+    root.filterOpen = false
+    root.searchEditing = true
+    root.focusSearchField()
+  }
+
+  function focusSearchField() {
+    Qt.callLater(function() {
+      var content = panel.loadedContent
+      if (content && content.focusSearchField) content.focusSearchField()
+    })
+  }
+
+  function finishSearchEdit() {
+    root.searchEditing = false
+    var content = panel.loadedContent
+    if (content) content.forceActiveFocus()
+    root.ensureSelection()
+    Qt.callLater(function() { root.revealRow(root.selectedId) })
+  }
+
+  function clearSearch() {
+    root.searchQuery = ""
+    root.searchEditing = false
+    var content = panel.loadedContent
+    if (content && content.resetSearchField) content.resetSearchField()
+    if (content) content.forceActiveFocus()
+    root.ensureSelection()
+  }
+
+  function resetSearchState() {
+    root.searchQuery = ""
+    root.searchEditing = false
+    var content = panel.loadedContent
+    if (content && content.resetSearchField) content.resetSearchField()
   }
 
   function filterOptionIndex(key) {
@@ -505,6 +583,7 @@ Panel {
       root.filterOpen = false
       return
     }
+    if (root.searchEditing) root.finishSearchEdit()
     root.filterCursor = root.filterOptionIndex(root.filterKey)
     root.filterOpen = true
   }
@@ -533,20 +612,29 @@ Panel {
       root.filterKey = next
       root.filterCursor = 0
     }
+    var sort = String(setting("sortBy", "status") || "status")
+    if (["status", "date", "updated", "age"].indexOf(sort) < 0) sort = "status"
+    if (root.sortMode !== sort) root.sortMode = sort
+    var group = String(setting("groupBy", "owner") || "owner")
+    if (["owner", "repo", "none"].indexOf(group) < 0) group = "owner"
+    if (root.groupBy !== group) root.groupBy = group
   }
 
-  function persistFilter() {
-    var owner = root.filterKey === "all" ? "" : root.filterKey
-    if (String(setting("filterOwner", "") || "") === owner) return
+  function persistSetting(key, value) {
+    if (String(setting(key, "") || "") === String(value)) return
     var entry = {}
-    for (var key in root.settings) {
-      if (key !== "id") entry[key] = root.settings[key]
+    for (var name in root.settings) {
+      if (name !== "id") entry[name] = root.settings[name]
     }
     entry.id = root.moduleName
-    entry.filterOwner = owner
+    entry[key] = value
     root.settings = entry
     if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function")
       root.bar.shell.updateEntryInline(root.moduleName, entry)
+  }
+
+  function persistFilter() {
+    root.persistSetting("filterOwner", root.filterKey === "all" ? "" : root.filterKey)
   }
 
   function ensureFilterValid() {
@@ -578,6 +666,7 @@ Panel {
 
   function openDetailFor(pr) {
     if (!pr) return
+    root.searchEditing = false
     root.selectedId = pr.id
     root.detailOpen = true
     root.detailKey = pr.id
@@ -821,9 +910,19 @@ Panel {
       id: keyCatcher
       implicitHeight: mainColumn.implicitHeight
       anchors.fill: parent
+      blocked: root.searchEditing
 
       function scrollToTop() {
         flick.contentY = 0
+      }
+
+      function focusSearchField() {
+        searchField.forceActiveFocus()
+        searchField.selectAll()
+      }
+
+      function resetSearchField() {
+        searchField.text = ""
       }
 
       function revealRow(id) {
@@ -884,19 +983,24 @@ Panel {
           else if (t === "a" || t === "A") root.startConfirm("approve")
           else if (t === "m" || t === "M") root.startConfirm("merge")
           else if (t === "f" || t === "F") root.toggleFilter()
+          else if (t === "/") root.openSearch()
           else if (t === "r" || t === "R") root.refresh(true)
         } else {
           if (t === "o" || t === "O") root.actionOpen()
           else if (t === "c" || t === "C") root.actionCopy()
+          else if (t === "/") root.openSearch()
           else if (t === "f" || t === "F") root.toggleFilter()
           else if (t === "s" || t === "S") root.toggleSort()
+          else if (t === "g" || t === "G") root.toggleGroup()
           else if (t === "r" || t === "R") root.refresh(true)
         }
       }
       onCloseRequested: function() {
+        if (root.searchEditing) { root.finishSearchEdit(); return }
         if (root.filterOpen) { root.filterOpen = false; return }
         if (root.confirmMode !== "") { root.cancelConfirm(); return }
         if (root.detailOpen) { root.closeDetail(); return }
+        if (root.searchQuery.trim() !== "") { root.clearSearch(); return }
         root.close()
       }
       onTabRequested: function(direction) { root.switchPanel(direction) }
@@ -980,6 +1084,15 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(6)
 
+              Button {
+                iconText: "󰍉"
+                tooltipText: strings.t("search.button")
+                selected: root.searchEditing || root.searchQuery.trim() !== ""
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                onClicked: root.openSearch()
+              }
               Button {
                 text: strings.t("filter.button").arg(root.filterLabel)
                 selected: root.filterOpen
@@ -1098,6 +1211,62 @@ Panel {
             }
           }
 
+          // ---- Live search -------------------------------------------------
+          Item {
+            visible: root.searchEditing || root.searchQuery.trim() !== ""
+            width: parent.width
+            height: visible ? searchRow.implicitHeight : 0
+
+            Row {
+              id: searchRow
+              anchors.left: parent.left
+              anchors.right: parent.right
+              spacing: Style.space(6)
+
+              TextField {
+                id: searchField
+                width: Math.max(0, searchRow.width - clearSearchButton.width - Style.space(6))
+                placeholderText: strings.t("search.placeholder")
+                foreground: root.contentForeground
+                font.family: root.contentFontFamily
+                onTextChanged: {
+                  if (root.searchQuery !== text) root.searchQuery = text
+                }
+                onActiveFocusChanged: {
+                  if (activeFocus && !root.searchEditing) root.searchEditing = true
+                }
+                Keys.onPressed: function(event) {
+                  if (event.key === Qt.Key_Escape) {
+                    if (searchField.text !== "") {
+                      searchField.text = ""
+                      root.searchQuery = ""
+                    } else {
+                      root.finishSearchEdit()
+                    }
+                    event.accepted = true
+                  } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    root.finishSearchEdit()
+                    event.accepted = true
+                  }
+                }
+              }
+
+              Button {
+                id: clearSearchButton
+                iconText: "✕"
+                tooltipText: strings.t("search.clear")
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                onClicked: {
+                  searchField.text = ""
+                  root.searchQuery = ""
+                  if (root.searchEditing) root.focusSearchField()
+                }
+              }
+            }
+          }
+
           // ---- Toast ------------------------------------------------------
           Rectangle {
             visible: root.toast !== ""
@@ -1177,7 +1346,9 @@ Panel {
                 required property var modelData
                 required property int index
                 width: listColumn.width
-                height: modelData.type === "section" ? Style.space(30) : prCard.implicitHeight
+                height: modelData.type === "section"
+                  ? Style.space(30)
+                  : (modelData.type === "group" ? Style.space(26) : prCard.implicitHeight)
 
                 Item {
                   visible: modelData.type === "section"
@@ -1213,6 +1384,54 @@ Panel {
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: modelData.type === "section" ? Commons.I18n.formatNumber(modelData.count) : ""
+                      color: root.dimForeground
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.caption
+                    }
+                  }
+                }
+
+                Item {
+                  visible: modelData.type === "group"
+                  width: parent.width
+                  height: parent.height
+
+                  Item {
+                    anchors.left: parent.left
+                    anchors.leftMargin: Style.space(10)
+                    anchors.right: groupCountPill.left
+                    anchors.rightMargin: Style.space(8)
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: groupLabel.implicitHeight
+
+                    Text {
+                      id: groupLabel
+                      textFormat: Text.PlainText
+                      width: parent.width
+                      elide: Text.ElideRight
+                      text: modelData.type === "group" ? modelData.label : ""
+                      color: root.contentForeground
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.bodySmall
+                      font.bold: true
+                    }
+                  }
+
+                  Rectangle {
+                    id: groupCountPill
+                    anchors.right: parent.right
+                    anchors.rightMargin: Style.space(10)
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: groupCountText.implicitWidth + Style.space(10)
+                    height: groupCountText.implicitHeight + Style.space(2)
+                    radius: height / 2
+                    color: Util.alpha(root.contentForeground, 0.08)
+
+                    Text {
+                      id: groupCountText
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: modelData.type === "group" ? Commons.I18n.formatNumber(modelData.count) : ""
                       color: root.dimForeground
                       font.family: root.contentFontFamily
                       font.pixelSize: Style.font.caption
@@ -1338,9 +1557,11 @@ Panel {
                   anchors.horizontalCenter: parent.horizontalCenter
                   text: root.loading && !root.data
                     ? strings.t("bar.loading")
-                    : (root.filterKey !== "all" && root.data !== null
-                      ? strings.t("empty.filtered_title")
-                      : strings.t("empty.title"))
+                    : (root.searchQuery.trim() !== "" && root.data !== null
+                      ? strings.t("empty.search_title")
+                      : (root.filterKey !== "all" && root.data !== null
+                        ? strings.t("empty.filtered_title")
+                        : strings.t("empty.title")))
                   color: root.contentForeground
                   font.family: root.contentFontFamily
                   font.pixelSize: Style.font.subtitle
@@ -1350,9 +1571,11 @@ Panel {
                   visible: !root.loading && root.data !== null
                   textFormat: Text.PlainText
                   anchors.horizontalCenter: parent.horizontalCenter
-                  text: root.filterKey !== "all"
-                    ? strings.t("empty.filtered_body")
-                    : strings.t("empty.body")
+                  text: root.searchQuery.trim() !== ""
+                    ? strings.t("empty.search_body")
+                    : (root.filterKey !== "all"
+                      ? strings.t("empty.filtered_body")
+                      : strings.t("empty.body"))
                   color: root.dimForeground
                   font.family: root.contentFontFamily
                   font.pixelSize: Style.font.bodySmall
@@ -1892,12 +2115,12 @@ Panel {
 
           // ---- Footer -----------------------------------------------------
           Text {
-            visible: root.rateLimitText !== ""
+            visible: root.footerMetaText !== ""
             textFormat: Text.PlainText
             width: parent.width
             wrapMode: Text.WordWrap
             horizontalAlignment: Text.AlignHCenter
-            text: root.rateLimitText
+            text: root.footerMetaText
             color: root.dimForeground
             font.family: root.contentFontFamily
             font.pixelSize: Style.font.caption
@@ -1908,7 +2131,9 @@ Panel {
             width: parent.width
             wrapMode: Text.WordWrap
             horizontalAlignment: Text.AlignHCenter
-            text: root.detailOpen ? strings.t("footer.keys_detail") : strings.t("footer.keys_list")
+            text: root.searchEditing
+              ? strings.t("search.keys")
+              : (root.detailOpen ? strings.t("footer.keys_detail") : strings.t("footer.keys_list"))
             color: root.dimForeground
             font.family: root.contentFontFamily
             font.pixelSize: Style.font.caption

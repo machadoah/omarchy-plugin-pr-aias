@@ -47,7 +47,11 @@
       "notifyReady": true,
       "openLinks": "browser",
       "maxItems": 50,
-      "filterOwner": ""
+      "filterOwner": "",
+      "sortBy": "status",
+      "groupBy": "owner",
+      "authoredQuery": "",
+      "reviewQuery": ""
     },
     "schema": [
       {
@@ -141,6 +145,45 @@
         "type": "string",
         "label": "Owner filter",
         "description": "Repository owner selected with the panel filter. Empty means all owners; the panel updates this when you pick a filter.",
+        "defaultValue": ""
+      },
+      {
+        "key": "sortBy",
+        "type": "enum",
+        "label": "Sort order",
+        "description": "Panel ordering: status, date (newest created), recently updated or oldest first. The Sort button and s key cycle it.",
+        "options": [
+          "status",
+          "date",
+          "updated",
+          "age"
+        ],
+        "defaultValue": "status"
+      },
+      {
+        "key": "groupBy",
+        "type": "enum",
+        "label": "Group rows by",
+        "description": "Group the panel list by repository owner, repository or not at all. The g key cycles it.",
+        "options": [
+          "owner",
+          "repo",
+          "none"
+        ],
+        "defaultValue": "owner"
+      },
+      {
+        "key": "authoredQuery",
+        "type": "string",
+        "label": "Custom authored PRs query",
+        "description": "GitHub search query for your open pull requests. Leave empty for the default (is:pr is:open author:@me). Must include is:pr; archived:false and sort:updated-desc are appended when missing. Invalid queries fall back to the default.",
+        "defaultValue": ""
+      },
+      {
+        "key": "reviewQuery",
+        "type": "string",
+        "label": "Custom review requests query",
+        "description": "GitHub search query for review requests. Leave empty for the default (is:pr is:open review-requested:@me). Must include is:pr; archived:false and sort:updated-desc are appended when missing. Invalid queries fall back to the default.",
         "defaultValue": ""
       }
     ]

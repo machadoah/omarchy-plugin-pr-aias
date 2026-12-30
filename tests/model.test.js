@@ -64,7 +64,8 @@ test("parseList validates JSON and drops malformed rows", () => {
     warning: "rate_limited",
     retryAt: "2026-12-30T22:00:00Z",
     retrySeconds: 120,
-    rateLimit: { limit: 5000, remaining: 4321, resetAt: "2026-12-30T22:00:00Z", cost: 2, resource: "graphql" }
+    rateLimit: { limit: 5000, remaining: 4321, resetAt: "2026-12-30T22:00:00Z", cost: 2, resource: "graphql" },
+    queryWarning: "invalid_query"
   }))
   assert.equal(result.ok, true)
   assert.equal(result.data.viewer, "alice")
@@ -78,6 +79,7 @@ test("parseList validates JSON and drops malformed rows", () => {
   assert.equal(result.data.rateLimit.remaining, 4321)
   assert.equal(result.data.rateLimit.cost, 2)
   assert.equal(result.data.rateLimit.resource, "graphql")
+  assert.equal(result.data.queryWarning, "invalid_query")
 
   const weird = M.parseList(JSON.stringify({
     ok: true,
@@ -90,8 +92,11 @@ test("parseList validates JSON and drops malformed rows", () => {
   assert.equal(weird.data.retrySeconds, 0)
   assert.equal(weird.data.rateLimit.limit, 0)
   assert.equal(weird.data.rateLimit.resetAt, "123")
+  assert.equal(weird.data.queryWarning, "")
   const noLimit = M.parseList(JSON.stringify({ ok: true, rateLimit: {} }))
   assert.equal(noLimit.data.rateLimit, null)
+  const clean = M.parseList(JSON.stringify({ ok: true, queryWarning: "other" }))
+  assert.equal(clean.data.queryWarning, "")
 })
 
 test("summary follows the configured badge and draft setting", () => {
@@ -125,16 +130,18 @@ test("summary follows the configured badge and draft setting", () => {
   assert.equal(none.active, false)
 })
 
-test("sortPrs orders by status or date and keeps drafts dimmed after others", () => {
+test("sortPrs orders by status, date, recently updated and oldest", () => {
   const list = [
-    pr({ number: 1, checks: { state: "none" }, updatedAt: "2026-12-29T12:00:00Z" }),
-    pr({ number: 2, checks: { state: "pending" }, updatedAt: "2026-12-29T09:00:00Z" }),
-    pr({ number: 3, checks: { state: "failure" }, updatedAt: "2026-12-28T09:00:00Z" }),
-    pr({ number: 4, checks: { state: "success" }, updatedAt: "2026-12-29T13:00:00Z" }),
-    pr({ number: 5, isDraft: true, checks: { state: "success" }, updatedAt: "2026-12-29T14:00:00Z" })
+    pr({ number: 1, checks: { state: "none" }, updatedAt: "2026-12-29T12:00:00Z", createdAt: "2026-12-01T10:00:00Z" }),
+    pr({ number: 2, checks: { state: "pending" }, updatedAt: "2026-12-29T09:00:00Z", createdAt: "2026-12-05T10:00:00Z" }),
+    pr({ number: 3, checks: { state: "failure" }, updatedAt: "2026-12-28T09:00:00Z", createdAt: "2026-12-03T10:00:00Z" }),
+    pr({ number: 4, checks: { state: "success" }, updatedAt: "2026-12-29T13:00:00Z", createdAt: "2026-12-02T10:00:00Z" }),
+    pr({ number: 5, isDraft: true, checks: { state: "success" }, updatedAt: "2026-12-29T14:00:00Z", createdAt: "2026-12-04T10:00:00Z" })
   ]
   assert.deepEqual(M.sortPrs(list, "status").map(item => item.number), [3, 2, 4, 1, 5])
-  assert.deepEqual(M.sortPrs(list, "date").map(item => item.number), [5, 4, 1, 2, 3])
+  assert.deepEqual(M.sortPrs(list, "updated").map(item => item.number), [5, 4, 1, 2, 3])
+  assert.deepEqual(M.sortPrs(list, "age").map(item => item.number), [3, 2, 1, 4, 5])
+  assert.deepEqual(M.sortPrs(list, "date").map(item => item.number), [2, 5, 3, 4, 1])
   assert.equal(M.sortPrs(list, "status")[0].status, "failing")
 })
 
@@ -283,6 +290,51 @@ test("filterOptions without a viewer keeps only all plus owners", () => {
   })
   assert.deepEqual(options.map(item => item.key), ["all", "acme"])
   assert.deepEqual(M.filterOptions(null).map(item => item.key), ["all"])
+})
+
+test("buildRows groups by owner or repo while keeping navigation flat", () => {
+  const authored = [
+    M.decoratePr(pr({ repo: "acme/web", number: 3 })),
+    M.decoratePr(pr({ repo: "acme/app", number: 2 })),
+    M.decoratePr(pr({ repo: "beta/tool", number: 1 }))
+  ]
+  const groups = M.buildRows(authored, [], { groupBy: "owner" })
+  assert.deepEqual(groups.map(row => row.type), ["section", "group", "pr", "pr", "group", "pr"])
+  assert.equal(groups[0].count, 3)
+  assert.equal(groups[1].label, "acme")
+  assert.equal(groups[1].count, 2)
+  assert.equal(groups[4].label, "beta")
+  assert.deepEqual(M.navIds(groups), ["acme/web#3", "acme/app#2", "beta/tool#1"])
+  assert.equal(M.rowIndex(groups, "beta/tool#1"), 5)
+  assert.equal(M.nextId(groups, "acme/web#3", 1), "acme/app#2")
+  assert.equal(M.findPr(groups, "admin/x#9"), null)
+
+  const repos = M.buildRows(authored, [], { groupBy: "repo" })
+  assert.deepEqual(repos.filter(row => row.type === "group").map(row => row.label), ["acme/app", "acme/web", "beta/tool"])
+  assert.deepEqual(M.buildRows(authored, [], { groupBy: "none" }).map(row => row.type), ["section", "pr", "pr", "pr"])
+  assert.deepEqual(M.buildRows(authored, [], { groupBy: "bogus" }).map(row => row.type), ["section", "pr", "pr", "pr"])
+})
+
+test("filterByQuery matches title, repo, number, author and multiple tokens", () => {
+  const list = [
+    pr({ title: "Fix login bug", repo: "acme/web", number: 42, author: "alice" }),
+    pr({ title: "Add billing", repo: "beta/app", number: 7, author: "bob" }),
+    pr({ title: "<img src=x>", repo: "acme/api", number: 99, author: "carol" })
+  ]
+  assert.equal(M.filterByQuery(list, "").length, 3)
+  assert.equal(M.filterByQuery(list, "   ").length, 3)
+  assert.deepEqual(M.filterByQuery(list, "LOGIN").map(item => item.number), [42])
+  assert.deepEqual(M.filterByQuery(list, "acme/web").map(item => item.number), [42])
+  assert.deepEqual(M.filterByQuery(list, "#7").map(item => item.number), [7])
+  assert.deepEqual(M.filterByQuery(list, "42").map(item => item.number), [42])
+  assert.deepEqual(M.filterByQuery(list, "bob").map(item => item.number), [7])
+  assert.deepEqual(M.filterByQuery(list, "acme carol").map(item => item.number), [99])
+  assert.deepEqual(M.filterByQuery(list, "<img").map(item => item.number), [99])
+  assert.deepEqual(M.filterByQuery(list, "nope"), [])
+  assert.equal(M.prMatchesQuery(null, "x"), false)
+
+  const owners = M.filterByOwner(list, "acme")
+  assert.deepEqual(M.filterByQuery(owners, "api").map(item => item.number), [99])
 })
 
 test("validRepo and validUrl reject unsafe shapes", () => {

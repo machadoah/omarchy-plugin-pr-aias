@@ -646,9 +646,31 @@ def issue_count_of(container, fallback):
         return fallback
 
 
-def fetch_list(limit):
-    authored_query = "is:pr is:open author:@me archived:false sort:updated-desc"
-    reviews_query = "is:pr is:open review-requested:@me archived:false sort:updated-desc"
+def sanitize_search_query(value, default_query):
+    raw = "" if value is None else str(value)
+    if re.search(r"[\x00-\x1f\x7f]", raw):
+        return default_query, True
+    text = re.sub(r"\s+", " ", raw).strip()
+    if text == "":
+        return default_query, False
+    if len(text) > 300:
+        return default_query, True
+    if not re.search(r"(?i)(?:^|\s)is:pr(?:\s|$)", text):
+        return default_query, True
+    lower = text.lower()
+    if "archived:" not in lower:
+        text += " archived:false"
+    if "sort:" not in lower:
+        text += " sort:updated-desc"
+    return text, False
+
+
+def fetch_list(limit, authored_query_override="", review_query_override=""):
+    default_authored = "is:pr is:open author:@me archived:false sort:updated-desc"
+    default_reviews = "is:pr is:open review-requested:@me archived:false sort:updated-desc"
+    authored_query, bad_authored = sanitize_search_query(authored_query_override, default_authored)
+    reviews_query, bad_reviews = sanitize_search_query(review_query_override, default_reviews)
+    query_warning = "invalid_query" if (bad_authored or bad_reviews) else ""
     page_size = max(1, min(PAGE_SIZE, limit))
     data, headers = graphql_with_meta(
         LIST_PAGE_QUERY,
@@ -737,6 +759,7 @@ def fetch_list(limit):
         "rateLimit": rate_limit,
         "partial": partial_error is not None,
         "partialError": partial_error.code if partial_error is not None else "",
+        "queryWarning": query_warning,
     }
     return payload, partial_error
 
@@ -907,6 +930,15 @@ def cache_matches_account(cache, login):
     return True
 
 
+def cache_matches_queries(cache, authored_query, review_query):
+    if not isinstance(cache, dict):
+        return False
+    return (
+        str(cache.get("authoredQuery", "")) == str(authored_query or "")
+        and str(cache.get("reviewQuery", "")) == str(review_query or "")
+    )
+
+
 def stale_response(cache, warning, retry_until, now):
     cached = dict(cache["data"])
     cached["events"] = []
@@ -934,6 +966,8 @@ def error_response(code, message, retry_until, now):
 def cmd_list(args):
     limit = max(1, min(MAX_LIMIT, int(args.limit)))
     cache_seconds = max(0, min(3600, int(args.cache_seconds)))
+    authored_query = str(getattr(args, "authored_query", "") or "")
+    review_query = str(getattr(args, "review_query", "") or "")
     with locked() as path:
         now = time.time()
         for legacy in ("list-cache.json", "state.json"):
@@ -947,7 +981,9 @@ def cmd_list(args):
         state_path = os.path.join(path, "state-%s.json" % key)
         policy_path = os.path.join(path, "policy-%s.json" % key)
         cache = read_json_file(cache_path, 8 * 1024 * 1024)
-        cache_ok = cache_matches_account(cache, login)
+        cache_ok = cache_matches_account(cache, login) and cache_matches_queries(
+            cache, authored_query, review_query
+        )
         policy = read_policy(policy_path)
 
         if policy["retryAt"] > now:
@@ -982,7 +1018,7 @@ def cmd_list(args):
                 return cached
 
         try:
-            payload, partial_error = fetch_list(limit)
+            payload, partial_error = fetch_list(limit, authored_query, review_query)
         except HelperError as error:
             failures = min(10, policy["failures"] + 1)
             delay = compute_retry_delay(error, failures, now)
@@ -1027,7 +1063,15 @@ def cmd_list(args):
         cache_data["retrySeconds"] = 0
         write_json_file(
             cache_path,
-            {"ok": True, "ts": time.time(), "limit": limit, "login": login, "data": cache_data},
+            {
+                "ok": True,
+                "ts": time.time(),
+                "limit": limit,
+                "login": login,
+                "authoredQuery": authored_query,
+                "reviewQuery": review_query,
+                "data": cache_data,
+            },
         )
         return payload
 
@@ -1322,6 +1366,8 @@ def build_parser():
     list_cmd.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
     list_cmd.add_argument("--cache-seconds", type=int, default=0)
     list_cmd.add_argument("--force", action="store_true")
+    list_cmd.add_argument("--authored-query", default="")
+    list_cmd.add_argument("--review-query", default="")
     list_cmd.set_defaults(handler=cmd_list)
 
     detail_cmd = sub.add_parser("detail")

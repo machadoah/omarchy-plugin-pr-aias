@@ -73,10 +73,12 @@ Teclado no painel:
 | `Enter` | abrir o PR selecionado |
 | `o` | abrir no navegador/webapp |
 | `c` | copiar o link |
+| `/` | busca ao vivo por título, repo, `#número` ou autor (`Enter` aplica, `Esc` limpa/fecha) |
 | `f` | abrir/fechar filtro por dono |
-| `s` | alternar ordenação (status / data) |
+| `s` | alternar ordenação (status → data → atualização → mais antigos) |
+| `g` | alternar agrupamento (dono → repositório → desligado) |
 | `r` | atualizar agora |
-| `Esc` | fechar filtro, voltar do detalhe ou fechar o painel |
+| `Esc` | limpar busca, fechar filtro, voltar do detalhe ou fechar o painel |
 
 No detalhe: `o`, `c`, `a` (aprovar), `m` (merge), `x` (fechar PR), `d` (apagar
 branch na confirmação de fechar), `←`/`→` alternam o método de merge na
@@ -102,6 +104,10 @@ Settings > Plugins):
 | `openLinks` | `browser` | `browser` (xdg-open) ou `webapp` (omarchy-launch-webapp). |
 | `maxItems` | `50` | Máximo de PRs buscados por seção (10–300, paginado em lotes de 100). |
 | `filterOwner` | `""` | Dono selecionado no filtro; vazio = todos. Atualizado pelo painel. |
+| `sortBy` | `status` | Ordenação do painel: `status`, `date` (criação mais recente), `updated` ou `age` (mais antigos primeiro). |
+| `groupBy` | `owner` | Agrupar linhas por `owner`, `repo` ou `none` (desligado). |
+| `authoredQuery` | `""` | Query de busca do GitHub para seus PRs abertos. Vazio usa o padrão; precisa conter `is:pr` (ganha `archived:false` e `sort:updated-desc` se faltarem). Query inválida cai no padrão com aviso. |
+| `reviewQuery` | `""` | Idem para pedidos de revisão (`review-requested:@me` por padrão). |
 
 ## Como funciona
 
@@ -110,7 +116,9 @@ subprocesso sem shell:
 
 - `list`: uma consulta GraphQL em lote busca seus PRs abertos e pedidos de
   revisão, com rollup de checks do último commit; pagina em lotes de 100 até o
-  limite configurado, com resultados parciais em erro de página.
+  limite configurado, com resultados parciais em erro de página. Aceita
+  `--authored-query`/`--review-query` (settings `authoredQuery`/`reviewQuery`);
+  queries inválidas voltam ao padrão com aviso e entram na chave do cache.
 - `detail`: busca descrição, revisores, checks individuais, labels e métodos de
   merge permitidos do repositório.
 - `merge` / `close` / `approve`: ações validadas, só após confirmação.
