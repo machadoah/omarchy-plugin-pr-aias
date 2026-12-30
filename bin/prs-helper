@@ -33,6 +33,8 @@ DEFAULT_LIMIT = 50
 MAX_LIMIT = 300
 PAGE_SIZE = 100
 MAX_PAGES_PER_SECTION = 10
+MAX_DETAIL_FILES = 50
+MAX_INLINE_THREADS = 100
 BACKOFF_BASE = 60
 BACKOFF_CAP = 900
 RATE_LIMIT_MIN_PAUSE = 60
@@ -142,6 +144,16 @@ query($owner: String!, $name: String!, $number: Int!) {
       author { login }
       labels(first: 10) { nodes { name } }
       comments { totalCount }
+      files(first: 100) {
+        totalCount
+        pageInfo { hasNextPage }
+        nodes { path additions deletions changeType }
+      }
+      reviewThreads(first: 100) {
+        totalCount
+        pageInfo { hasNextPage }
+        nodes { comments { totalCount } }
+      }
       reviewRequests(first: 20) {
         nodes {
           requestedReviewer {
@@ -1133,6 +1145,16 @@ def demo_detail(repo, number):
             "reviewers": reviewers,
             "reviewRequests": review_requests,
             "comments": 3 if pr["number"] == 101 else 1,
+            "inlineComments": 2 if pr["number"] == 101 else 0,
+            "inlineThreads": 2 if pr["number"] == 101 else 0,
+            "inlinePartial": False,
+            "files": [
+                {"path": "src/checkout/validation.ts", "additions": 48, "deletions": 12, "changeType": "MODIFIED"},
+                {"path": "src/checkout/validation.test.ts", "additions": 62, "deletions": 4, "changeType": "MODIFIED"},
+                {"path": "src/checkout/address.ts", "additions": 18, "deletions": 18, "changeType": "MODIFIED"},
+            ],
+            "totalFiles": 7 if pr["number"] == 101 else 3,
+            "filesTruncated": pr["number"] == 101,
             "labels": labels,
             "mergeMethods": ["squash", "rebase"] if pr["number"] == 101 else ["squash", "merge"],
         }
@@ -1394,6 +1416,52 @@ def cmd_detail(args):
         except (TypeError, ValueError):
             return 0
 
+    raw_files = raw.get("files") if isinstance(raw.get("files"), dict) else {}
+    file_nodes = raw_files.get("nodes") if isinstance(raw_files.get("nodes"), list) else []
+    files = []
+    for file_node in file_nodes:
+        if not isinstance(file_node, dict):
+            continue
+        path = clean_text(file_node.get("path"), 300)
+        if not path:
+            continue
+        files.append({
+            "path": path,
+            "additions": int_or_zero(file_node.get("additions")),
+            "deletions": int_or_zero(file_node.get("deletions")),
+            "changeType": clip_identifier(file_node.get("changeType"), 20),
+        })
+        if len(files) >= MAX_DETAIL_FILES:
+            break
+    try:
+        total_files = int(raw_files.get("totalCount"))
+    except (TypeError, ValueError):
+        total_files = len(file_nodes)
+    total_files = max(total_files, len(files))
+    file_page = raw_files.get("pageInfo") if isinstance(raw_files.get("pageInfo"), dict) else {}
+    files_truncated = bool(file_page.get("hasNextPage")) or total_files > len(files)
+
+    raw_threads = raw.get("reviewThreads") if isinstance(raw.get("reviewThreads"), dict) else {}
+    thread_nodes = raw_threads.get("nodes") if isinstance(raw_threads.get("nodes"), list) else []
+    inline_comments = 0
+    for thread_node in thread_nodes[:MAX_INLINE_THREADS]:
+        if not isinstance(thread_node, dict):
+            continue
+        thread_comments = thread_node.get("comments")
+        if isinstance(thread_comments, dict):
+            inline_comments += int_or_zero(thread_comments.get("totalCount"))
+    try:
+        threads_total = int(raw_threads.get("totalCount"))
+    except (TypeError, ValueError):
+        threads_total = len(thread_nodes)
+    threads_total = max(threads_total, len(thread_nodes))
+    thread_page = raw_threads.get("pageInfo") if isinstance(raw_threads.get("pageInfo"), dict) else {}
+    inline_partial = (
+        bool(thread_page.get("hasNextPage"))
+        or threads_total > len(thread_nodes)
+        or len(thread_nodes) > MAX_INLINE_THREADS
+    )
+
     result = {
         "repo": full_repo,
         "number": pr_number,
@@ -1419,6 +1487,12 @@ def cmd_detail(args):
         "reviewers": reviewers,
         "reviewRequests": requested,
         "comments": comments,
+        "inlineComments": inline_comments,
+        "inlineThreads": threads_total,
+        "inlinePartial": inline_partial,
+        "files": files,
+        "totalFiles": total_files,
+        "filesTruncated": files_truncated,
         "labels": labels,
         "mergeMethods": methods,
     }
@@ -1505,6 +1579,38 @@ def cmd_approve(args):
     return {"ok": True, "message": message}
 
 
+def review_body(value, required):
+    raw = "" if value is None else str(value)
+    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", raw):
+        raise HelperError("bad_request", "invalid characters in body")
+    text = BIDI_RE.sub("", raw).replace("\r\n", "\n").replace("\r", "\n").strip()
+    if len(text) > 2000:
+        raise HelperError("bad_request", "body too long")
+    if required and text == "":
+        raise HelperError("bad_request", "empty body")
+    return text
+
+
+def submit_review(args, flag, required):
+    demo_block(args)
+    repo = valid_repo(args.repo)
+    number = valid_number(args.number)
+    if not repo or not number:
+        raise HelperError("bad_request", "invalid repository or number")
+    body = review_body(getattr(args, "body", ""), required)
+    gh_args = ["pr", "review", str(number), "--repo", repo, flag, "--body", body]
+    message = run_action(gh_args)
+    return {"ok": True, "message": message}
+
+
+def cmd_comment(args):
+    return submit_review(args, "--comment", True)
+
+
+def cmd_request_changes(args):
+    return submit_review(args, "--request-changes", False)
+
+
 def cmd_open(args):
     demo_block(args)
     url = valid_url(args.url)
@@ -1584,6 +1690,18 @@ def build_parser():
     approve_cmd.add_argument("--repo", required=True)
     approve_cmd.add_argument("--number", required=True)
     approve_cmd.set_defaults(handler=cmd_approve)
+
+    comment_cmd = sub.add_parser("comment")
+    comment_cmd.add_argument("--repo", required=True)
+    comment_cmd.add_argument("--number", required=True)
+    comment_cmd.add_argument("--body", default="")
+    comment_cmd.set_defaults(handler=cmd_comment)
+
+    changes_cmd = sub.add_parser("request-changes")
+    changes_cmd.add_argument("--repo", required=True)
+    changes_cmd.add_argument("--number", required=True)
+    changes_cmd.add_argument("--body", default="")
+    changes_cmd.set_defaults(handler=cmd_request_changes)
 
     open_cmd = sub.add_parser("open")
     open_cmd.add_argument("--url", required=True)

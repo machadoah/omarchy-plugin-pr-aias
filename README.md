@@ -41,11 +41,16 @@ configured, read, stored or passed as an argument.
   with a notice.
 - **Detail view** fetched only when opened: description, branches
   (`head → base`), changed files/lines, merge state, named checks
-  (failed/running/passed), reviewers, labels, comments count and head commit.
+  (failed/running/passed), reviewers, labels, discussion and inline comment
+  counts, a bounded files summary (path, +/−, up to 50 files from the API
+  request) and head commit.
 - **Confirm-first actions**: open (`o`), copy link (`c`), approve (`a`, only on
-  other people's PRs), merge (`m`, only repository-allowed methods, pinned to
-  the displayed head commit with `--match-head-commit`, never `--admin`) and
-  close (`x`, optional delete branch `d`).
+  other people's PRs), **comment** (`C`) and **request changes** (`R`) through
+  an inline composer (comment body required, request-changes body optional;
+  both validated and capped at 2000 chars), merge (`m`, only repository-allowed
+  methods, pinned to the displayed head commit with `--match-head-commit`,
+  never `--admin`) and close (`x`, optional delete branch `d`). Review actions
+  only appear on other people's PRs.
 - **Transition notifications**: new review request, CI starting to fail, and
   PR becoming ready to merge. Never replayed on restart; private PRs never
   expose repository, number or title in a notification.
@@ -106,9 +111,11 @@ Keyboard in the panel:
 | `r` | Refresh now |
 | `Esc` | Clear search, close filter, go back from detail or close the panel |
 
-In the detail view: `o`, `c`, `a` (approve), `m` (merge), `x` (close PR), `d`
-(toggle delete-branch in the close confirmation), `←`/`→` cycle merge method in
-the confirmation, `Esc` goes back.
+In the detail view: `o`, `c`, `a` (approve), `C` (comment), `R` (request
+changes), `m` (merge), `x` (close PR), `d` (toggle delete-branch in the close
+confirmation), `←`/`→` cycle merge method in the confirmation, `Esc` goes back.
+Comment/request-changes open a composer (`Enter` submits, `Esc` cancels);
+comment requires text, request-changes accepts an optional comment.
 
 Right-clicking the bar icon forces a refresh. The filter menu lists owner
 filters, a focus-mode toggle and checkboxes to pick focus owners/repos.
@@ -173,10 +180,11 @@ by argv without a shell:
   already-collected partial results without updating cache, event state or
   notifications. Custom query flags are validated and included in the cache
   key.
-- `detail`: description, reviewers, individual checks, labels and repository
-  merge methods, fetched only when a PR is opened.
-- `merge` / `close` / `approve`: validated, confirm-first, no shell; merge is
-  pinned with `--match-head-commit`.
+- `detail`: description, reviewers, individual checks, labels, files summary
+  (bounded to 50 entries from the first 100), discussion/inline comment counts
+  and repository merge methods, fetched only when a PR is opened.
+- `merge` / `close` / `approve` / `comment` / `request-changes`: validated,
+  confirm-first, no shell; merge is pinned with `--match-head-commit`.
 - `open` / `copy`: launch/copy only validated `https://github.com/...` URLs.
 
 Cache, event state and backoff policy live in `~/.cache/omarchy-prs/`
@@ -202,7 +210,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 44 tests: helper contract tests against a fake `gh` on `PATH`,
+The suite has 45 tests: helper contract tests against a fake `gh` on `PATH`,
 pure model tests in Node, and static source/i18n/manifest checks. CI runs the
 same script on GitHub Actions.
 

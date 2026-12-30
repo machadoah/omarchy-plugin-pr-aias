@@ -326,6 +326,22 @@ class HelperTest(unittest.TestCase):
                     "author": {"login": "alice"},
                     "labels": {"nodes": [{"name": "bug"}, {"name": "ui"}]},
                     "comments": {"totalCount": 4},
+                    "files": {
+                        "totalCount": 6,
+                        "pageInfo": {"hasNextPage": True},
+                        "nodes": [
+                            {"path": "src/a.py", "additions": 5, "deletions": 2, "changeType": "MODIFIED"},
+                            {"path": "docs/b.md", "additions": 0, "deletions": 3, "changeType": "DELETED"},
+                        ],
+                    },
+                    "reviewThreads": {
+                        "totalCount": 5,
+                        "pageInfo": {"hasNextPage": True},
+                        "nodes": [
+                            {"comments": {"totalCount": 2}},
+                            {"comments": {"totalCount": 3}},
+                        ],
+                    },
                     "reviewRequests": {"nodes": [
                         {"requestedReviewer": {"__typename": "User", "login": "bob"}},
                         {"requestedReviewer": {"__typename": "Team", "name": "core"}},
@@ -356,11 +372,65 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(pr["comments"], 4)
         self.assertEqual(pr["reviewRequests"], ["bob", "team:core"])
         self.assertEqual(pr["reviewers"], [{"login": "carol", "state": "APPROVED"}, {"login": "dave", "state": "APPROVED"}])
+        self.assertEqual(pr["files"], [
+            {"path": "src/a.py", "additions": 5, "deletions": 2, "changeType": "MODIFIED"},
+            {"path": "docs/b.md", "additions": 0, "deletions": 3, "changeType": "DELETED"},
+        ])
+        self.assertEqual(pr["totalFiles"], 6)
+        self.assertTrue(pr["filesTruncated"])
+        self.assertEqual(pr["comments"], 4)
+        self.assertEqual(pr["inlineComments"], 5)
+        self.assertEqual(pr["inlineThreads"], 5)
+        self.assertTrue(pr["inlinePartial"])
         self.assertEqual(pr["checks"]["state"], "failure")
         self.assertEqual(pr["checks"]["items"][0]["name"], "lint")
         self.assertEqual(pr["checks"]["items"][0]["url"], "")
         self.assertEqual(pr["checks"]["items"][1]["url"], "https://github.com/acme/app/runs/1")
         self.assertNotIn("\u202e", pr["body"])
+
+    def test_comment_request_changes_commands_and_validation(self):
+        self.set_scenario({})
+        commented = self.run_helper("comment", "--repo", "acme/app", "--number", "7", "--body", "Looks good!")
+        self.assertTrue(commented["ok"])
+        argv = self.gh_calls()[-1]["argv"]
+        self.assertEqual(argv[:4], ["pr", "review", "7", "--repo"])
+        self.assertIn("--comment", argv)
+        self.assertEqual(argv[argv.index("--body") + 1], "Looks good!")
+
+        changes = self.run_helper(
+            "request-changes", "--repo", "acme/app", "--number", "7", "--body", "Line 1\nLine 2"
+        )
+        self.assertTrue(changes["ok"])
+        argv = self.gh_calls()[-1]["argv"]
+        self.assertIn("--request-changes", argv)
+        self.assertEqual(argv[argv.index("--body") + 1], "Line 1\nLine 2")
+
+        no_body = self.run_helper("request-changes", "--repo", "acme/app", "--number", "7")
+        self.assertTrue(no_body["ok"])
+        argv = self.gh_calls()[-1]["argv"]
+        self.assertEqual(argv[argv.index("--body") + 1], "")
+
+        calls_before = len(self.gh_calls())
+        empty = self.run_helper("comment", "--repo", "acme/app", "--number", "7", "--body", "   ")
+        self.assertEqual(empty["error"], "bad_request")
+        too_long = self.run_helper("comment", "--repo", "acme/app", "--number", "7", "--body", "x" * 2001)
+        self.assertEqual(too_long["error"], "bad_request")
+        control = self.run_helper("comment", "--repo", "acme/app", "--number", "7", "--body", "bad\x01body")
+        self.assertEqual(control["error"], "bad_request")
+        bad_repo = self.run_helper("comment", "--repo", "acme/app;rm", "--number", "7", "--body", "ok")
+        self.assertEqual(bad_repo["error"], "bad_request")
+        bad_number = self.run_helper("comment", "--repo", "acme/app", "--number", "0", "--body", "ok")
+        self.assertEqual(bad_number["error"], "bad_request")
+        self.assertEqual(len(self.gh_calls()), calls_before)
+
+        demo_blocked = self.run_helper("--demo", "comment", "--repo", "acme/app", "--number", "7", "--body", "ok")
+        self.assertFalse(demo_blocked["ok"])
+        self.assertEqual(demo_blocked["error"], "action_failed")
+        self.assertEqual(len(self.gh_calls()), calls_before)
+
+        self.set_scenario({"action_error": "not logged into github.com"})
+        denied = self.run_helper("comment", "--repo", "acme/app", "--number", "7", "--body", "ok")
+        self.assertEqual(denied["error"], "not_authenticated")
 
     def test_detail_not_found_and_bad_request(self):
         self.set_scenario({"detail": {"repository": None}})

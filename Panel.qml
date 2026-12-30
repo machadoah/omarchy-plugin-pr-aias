@@ -90,6 +90,9 @@ Panel {
   property string toast: ""
   property bool toastError: false
   property string confirmMode: ""
+  property string composeMode: ""
+  property string composeText: ""
+  property bool composeEditing: false
   property int methodIndex: 0
   property bool deleteBranch: false
   property bool actionRunning: false
@@ -234,6 +237,7 @@ Panel {
     root.cancelConfirm()
     root.filterOpen = false
     root.resetSearchState()
+    root.resetComposeState()
     root.toast = ""
     root.detailOpen = false
     root.detailKey = ""
@@ -259,6 +263,7 @@ Panel {
     root.cancelConfirm()
     root.filterOpen = false
     root.resetSearchState()
+    root.resetComposeState()
     root.toast = ""
     if (root.detailOpen) root.closeDetail()
   }
@@ -550,6 +555,11 @@ Panel {
     if (content && content.scrollToTop) content.scrollToTop()
   }
 
+  function scrollToBottom() {
+    var content = panel.loadedContent
+    if (content && content.scrollToBottom) content.scrollToBottom()
+  }
+
   function moveSelection(dy) {
     if (root.detailOpen || dy === 0) return
     var next = Model.nextId(root.rowsData, root.selectedId, dy)
@@ -647,6 +657,68 @@ Panel {
     root.searchEditing = false
     var content = panel.loadedContent
     if (content && content.resetSearchField) content.resetSearchField()
+  }
+
+  function composeTitle() {
+    if (!root.detail) return ""
+    var args = [root.detail.repo, String(root.detail.number)]
+    if (root.composeMode === "comment") return strings.t("compose.comment").arg(args[0]).arg(args[1])
+    if (root.composeMode === "request-changes") return strings.t("compose.changes").arg(args[0]).arg(args[1])
+    return ""
+  }
+
+  function composePlaceholder() {
+    return strings.t(root.composeMode === "comment" ? "compose.comment_placeholder" : "compose.changes_placeholder")
+  }
+
+  function startCompose(mode) {
+    if (!root.detail || root.actionRunning || !root.canApprove) return
+    if (mode !== "comment" && mode !== "request-changes") return
+    root.cancelConfirm()
+    root.composeMode = mode
+    root.composeText = ""
+    root.composeEditing = true
+    root.toast = ""
+    root.focusComposeField()
+    Qt.callLater(function() { root.scrollToBottom() })
+  }
+
+  function focusComposeField() {
+    Qt.callLater(function() {
+      var content = panel.loadedContent
+      if (content && content.focusComposeField) content.focusComposeField()
+    })
+  }
+
+  function resetComposeState() {
+    root.composeMode = ""
+    root.composeText = ""
+    root.composeEditing = false
+    var content = panel.loadedContent
+    if (content && content.resetComposeField) content.resetComposeField()
+  }
+
+  function finishCompose() {
+    root.resetComposeState()
+    var content = panel.loadedContent
+    if (content) content.forceActiveFocus()
+  }
+
+  function cancelCompose() {
+    root.finishCompose()
+  }
+
+  function submitCompose() {
+    if (!root.detail || root.actionRunning || root.composeMode === "") return
+    var mode = root.composeMode
+    var body = root.composeText.trim()
+    if (mode === "comment" && body === "") {
+      root.showToast(strings.t("compose.empty"), true)
+      return
+    }
+    var args = [mode, "--repo", root.detail.repo, "--number", String(root.detail.number), "--body", body]
+    root.runAction(mode, args)
+    root.finishCompose()
   }
 
   function filterOptionIndex(key) {
@@ -771,6 +843,7 @@ Panel {
     root.detailPending = false
     root.detail = null
     root.cancelConfirm()
+    root.resetComposeState()
     Qt.callLater(function() { root.revealRow(root.selectedId) })
   }
 
@@ -821,6 +894,7 @@ Panel {
     }
     root.confirmMode = mode
     root.deleteBranch = false
+    Qt.callLater(function() { root.scrollToBottom() })
   }
 
   function cancelConfirm() {
@@ -887,6 +961,21 @@ Panel {
     if (kind === "open") return
     if (kind === "copy") {
       root.showToast(strings.t("pr.copied"), false)
+      return
+    }
+    if (kind === "comment" || kind === "request-changes") {
+      var reviewTarget = root.detail
+      if (reviewTarget) {
+        var reviewLabel = kind === "comment"
+          ? strings.t("toast.commented").arg(reviewTarget.repo).arg(Commons.I18n.formatNumber(reviewTarget.number))
+          : strings.t("toast.changes_requested").arg(reviewTarget.repo).arg(Commons.I18n.formatNumber(reviewTarget.number))
+        root.showToast(reviewLabel, false)
+      }
+      root.cancelConfirm()
+      root.resetComposeState()
+      root.detailLoading = false
+      root.fetchDetail()
+      root.refresh(true)
       return
     }
     var target = root.detail
@@ -998,10 +1087,14 @@ Panel {
       id: keyCatcher
       implicitHeight: mainColumn.implicitHeight
       anchors.fill: parent
-      blocked: root.searchEditing
+      blocked: root.searchEditing || root.composeEditing
 
       function scrollToTop() {
         flick.contentY = 0
+      }
+
+      function scrollToBottom() {
+        flick.contentY = Math.max(0, flick.contentHeight - flick.height)
       }
 
       function focusSearchField() {
@@ -1011,6 +1104,15 @@ Panel {
 
       function resetSearchField() {
         searchField.text = ""
+      }
+
+      function focusComposeField() {
+        composeField.forceActiveFocus()
+        composeField.selectAll()
+      }
+
+      function resetComposeField() {
+        composeField.text = ""
       }
 
       function revealRow(id) {
@@ -1070,8 +1172,10 @@ Panel {
             return
           }
           if (t === "o" || t === "O") root.actionOpen()
-          else if (t === "c" || t === "C") root.actionCopy()
+          else if (t === "c") root.actionCopy()
           else if (t === "a" || t === "A") root.startConfirm("approve")
+          else if (t === "C") root.startCompose("comment")
+          else if (t === "R") root.startCompose("request-changes")
           else if (t === "m" || t === "M") root.startConfirm("merge")
           else if (t === "f") root.toggleFilter()
           else if (t === "F") root.toggleFocusMode()
@@ -1089,6 +1193,7 @@ Panel {
         }
       }
       onCloseRequested: function() {
+        if (root.composeMode !== "") { root.cancelCompose(); return }
         if (root.searchEditing) { root.finishSearchEdit(); return }
         if (root.filterOpen) { root.filterOpen = false; return }
         if (root.confirmMode !== "") { root.cancelConfirm(); return }
@@ -1916,7 +2021,19 @@ Panel {
                     .arg(Commons.I18n.formatNumber(root.detail.changedFiles))
                     .arg(Commons.I18n.formatNumber(root.detail.additions))
                     .arg(Commons.I18n.formatNumber(root.detail.deletions))
-                    + " · " + strings.tn("pr.comments", root.detail.comments).arg(Commons.I18n.formatNumber(root.detail.comments))
+                  : ""
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.detail
+                  ? strings.tn("pr.comments", root.detail.comments).arg(Commons.I18n.formatNumber(root.detail.comments))
+                    + " · " + strings.tn("pr.inline_comments", root.detail.inlineComments).arg(Commons.I18n.formatNumber(root.detail.inlineComments))
+                    + (root.detail.inlinePartial ? " " + strings.t("detail.partial") : "")
                   : ""
                 color: root.dimForeground
                 font.family: root.contentFontFamily
@@ -2089,6 +2206,74 @@ Panel {
               }
             }
 
+            // ---- Files -----------------------------------------------------
+            Column {
+              visible: root.detail !== null
+              width: parent.width
+              spacing: Style.space(4)
+
+              Text {
+                textFormat: Text.PlainText
+                text: strings.t("detail.files").toUpperCase()
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                font.letterSpacing: 1
+              }
+              Text {
+                visible: root.detail !== null && root.detail.files.length === 0
+                textFormat: Text.PlainText
+                text: strings.t("detail.no_files")
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Repeater {
+                model: root.detail && root.detail.files ? root.detail.files.slice(0, 8) : []
+                Item {
+                  required property var modelData
+                  width: detailColumn.width
+                  height: filePath.implicitHeight
+
+                  Text {
+                    id: filePath
+                    textFormat: Text.PlainText
+                    anchors.left: parent.left
+                    anchors.right: fileStats.left
+                    anchors.rightMargin: Style.space(8)
+                    elide: Text.ElideMiddle
+                    text: modelData.path
+                    color: root.contentForeground
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.bodySmall
+                  }
+                  Text {
+                    id: fileStats
+                    textFormat: Text.PlainText
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: strings.t("detail.file_stats")
+                      .arg(Commons.I18n.formatNumber(modelData.additions))
+                      .arg(Commons.I18n.formatNumber(modelData.deletions))
+                    color: root.dimForeground
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.caption
+                  }
+                }
+              }
+              Text {
+                visible: root.detail !== null && root.detail.totalFiles > 8
+                textFormat: Text.PlainText
+                text: root.detail !== null && root.detail.totalFiles > 8
+                  ? strings.t("detail.files_more").arg(Commons.I18n.formatNumber(Math.max(0, root.detail.totalFiles - 8)))
+                  : ""
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+              }
+            }
+
             // ---- Reviews ---------------------------------------------------
             Column {
               visible: root.detail !== null
@@ -2144,6 +2329,95 @@ Panel {
                 color: root.dimForeground
                 font.family: root.contentFontFamily
                 font.pixelSize: Style.font.bodySmall
+              }
+            }
+
+            // ---- Review composer ------------------------------------------
+            Rectangle {
+              visible: root.composeMode !== ""
+              width: parent.width
+              height: composeColumn.implicitHeight + Style.space(20)
+              radius: Style.cornerRadius
+              color: Util.alpha(root.accentColor, 0.12)
+              border.width: 1
+              border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+              Column {
+                id: composeColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: Style.space(12)
+                anchors.rightMargin: Style.space(12)
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Style.space(8)
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  wrapMode: Text.WordWrap
+                  text: root.composeTitle()
+                  color: root.contentForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.body
+                  font.bold: true
+                }
+
+                TextField {
+                  id: composeField
+                  width: parent.width
+                  placeholderText: root.composePlaceholder()
+                  foreground: root.contentForeground
+                  font.family: root.contentFontFamily
+                  maximumLength: 2000
+                  onTextChanged: {
+                    if (root.composeText !== text) root.composeText = text
+                  }
+                  Keys.onPressed: function(event) {
+                    if (event.key === Qt.Key_Escape) {
+                      root.cancelCompose()
+                      event.accepted = true
+                    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                      root.submitCompose()
+                      event.accepted = true
+                    }
+                  }
+                }
+
+                Flow {
+                  width: parent.width
+                  spacing: Style.space(6)
+
+                  Button {
+                    text: strings.t("compose.submit")
+                    selected: true
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    enabled: !root.actionRunning
+                      && (root.composeMode !== "comment" || root.composeText.trim() !== "")
+                    opacity: enabled ? 1 : 0.45
+                    onClicked: root.submitCompose()
+                  }
+                  Button {
+                    text: strings.t("compose.cancel")
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    onClicked: root.cancelCompose()
+                  }
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  wrapMode: Text.WordWrap
+                  text: strings.t("compose.hint")
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.caption
+                }
               }
             }
 
@@ -2270,6 +2544,28 @@ Panel {
                   enabled: !root.actionRunning
                   opacity: enabled ? 1 : 0.45
                   onClicked: root.startConfirm("approve")
+                }
+                Button {
+                  visible: root.canApprove
+                  text: strings.t("pr.comment")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startCompose("comment")
+                }
+                Button {
+                  visible: root.canApprove
+                  text: strings.t("pr.request_changes")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startCompose("request-changes")
                 }
                 Button {
                   text: strings.t("pr.merge")

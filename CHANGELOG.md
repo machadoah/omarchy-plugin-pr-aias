@@ -3,6 +3,22 @@
 All notable changes to `io.github.machadoah.prs` (repository
 `omarchy-plugin-pr-aias`).
 
+## [Unreleased]
+
+### Added
+
+- Inline review actions in the PR detail: **Comment** (`C`) and **Request
+  changes** (`R`) with a composer (comment body required, request-changes body
+  optional, validated and capped at 2000 chars); only shown on other people's
+  PRs and blocked in demo mode.
+- Helper commands `comment` and `request-changes` (`gh pr review`; no shell;
+  control characters rejected).
+- Detail files summary (`files` + `totalFiles` + `filesTruncated`, up to 50
+  files from the first 100) and separate discussion vs inline comment counts
+  (`inlineComments`, `inlineThreads`, `inlinePartial`) rendered in the panel.
+- Auto-scroll to the composer and confirmation strip in long detail views.
+- 45 tests (new helper/model tests for review actions, files and inline counts).
+
 ## [0.2.0] - 2026-12-30
 
 ### Added

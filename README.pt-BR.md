@@ -41,11 +41,15 @@ configurado, lido, guardado ou passado em argumentos.
   `sort:updated-desc` se faltarem). Query inválida volta ao padrão com aviso.
 - **Detalhe** buscado só ao abrir: descrição, branches (`head → base`),
   arquivos/linhas, estado de merge, checks por nome (falhando/rodando/passando),
-  revisores, labels, contagem de comentários e head commit.
+  revisores, labels, contagem de comentários de discussão e inline, resumo de
+  arquivos (caminho, +/−, até 50 vindos da request) e head commit.
 - **Ações confirmadas em dois passos**: abrir (`o`), copiar link (`c`), aprovar
-  (`a`, só em PR de outra pessoa), merge (`m`, só métodos permitidos pelo
-  repositório, fixado ao head commit exibido com `--match-head-commit`, sem
-  `--admin`) e fechar (`x`, opcional apagar branch com `d`).
+  (`a`, só em PR de outra pessoa), **comentar** (`C`) e **pedir mudanças**
+  (`R`) por um compositor inline (comentário exige texto; pedir mudanças aceita
+  corpo opcional; ambos validados e limitados a 2000 chars), merge (`m`, só
+  métodos permitidos pelo repositório, fixado ao head commit exibido com
+  `--match-head-commit`, sem `--admin`) e fechar (`x`, opcional apagar branch
+  com `d`). Ações de review só aparecem em PRs de outra pessoa.
 - **Notificações em transições**: novo pedido de revisão, CI começando a falhar
   e PR pronto para merge. Nunca repete no restart; PR privado não expõe repo,
   número ou título.
@@ -106,9 +110,11 @@ Teclado no painel:
 | `r` | atualizar agora |
 | `Esc` | limpar busca, fechar filtro, voltar do detalhe ou fechar o painel |
 
-No detalhe: `o`, `c`, `a` (aprovar), `m` (merge), `x` (fechar PR), `d`
-(alternar apagar branch na confirmação de fechar), `←`/`→` alternam o método de
-merge na confirmação, `Esc` volta.
+No detalhe: `o`, `c`, `a` (aprovar), `C` (comentar), `R` (pedir mudanças), `m`
+(merge), `x` (fechar PR), `d` (alternar apagar branch na confirmação de fechar),
+`←`/`→` alternam o método de merge na confirmação, `Esc` volta. Comentar/pedir
+mudanças abre um compositor (`Enter` envia, `Esc` cancela); comentário exige
+texto, pedir mudanças aceita comentário opcional.
 
 Clique direito no ícone da barra força a atualização. O menu de filtro lista os
 donos, o toggle de modo foco e checkboxes para marcar donos/repos do foco.
@@ -172,10 +178,13 @@ shell:
   configurado, deduplicando por `repo#number`. Erro de página seguinte retorna
   resultado parcial sem atualizar cache, estado de eventos ou notificações.
   Flags de query customizada são validadas e entram na chave do cache.
-- `detail`: descrição, revisores, checks individuais, labels e métodos de merge
-  do repositório, buscados só ao abrir o PR.
-- `merge` / `close` / `approve`: validados, com confirmação em dois passos, sem
-  shell; merge fixado com `--match-head-commit`.
+- `detail`: descrição, revisores, checks individuais, labels, resumo de
+  arquivos (limitado a 50 entradas das primeiras 100) e contagens de
+  comentários de discussão/inline e métodos de merge do repositório, buscados
+  só ao abrir o PR.
+- `merge` / `close` / `approve` / `comment` / `request-changes`: validados,
+  com confirmação em dois passos, sem shell; merge fixado com
+  `--match-head-commit`.
 - `open` / `copy`: abrem/copiam apenas URLs `https://github.com/...` validadas.
 
 Cache, estado de eventos e política de backoff ficam em `~/.cache/omarchy-prs/`
@@ -200,7 +209,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 44 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
+A suíte tem 45 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
 em Node e checagens estáticas de fontes/i18n/manifest. O CI roda o mesmo script
 no GitHub Actions.
 

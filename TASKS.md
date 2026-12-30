@@ -21,9 +21,9 @@ estão à frente hoje.
 | Fase | Foco | Tasks | Feitas |
 | --- | --- | --- | --- |
 | P0 | Paridade mínima com os líderes | 12 | 11 |
-| P1 | Review e ciclo completo do PR | 9 | 0 |
+| P1 | Review e ciclo completo do PR | 9 | 2 |
 | P2 | Paridade estrutural e expansão | 8 | 0 |
-| **Total** | | **29** | **11** |
+| **Total** | | **29** | **13** |
 
 ---
 
@@ -165,24 +165,31 @@ estão à frente hoje.
 
 ### P1.1 Review inline leve
 
-- [ ] **P1.1.1 — Pedir mudanças e comentar pelo detalhe** (`M`)
+- [x] **P1.1.1 — Pedir mudanças e comentar pelo detalhe** (`M`)
   - Depende: P0.1.1 (erros/rate limit).
   - Área: helper (`review` subcommand), `Panel.qml`, i18n, testes.
-  - Fazer: `request-changes` com corpo de texto opcional (modal/editor inline
-    ou input no painel) e `comment`; confirmação explícita; validar repo/número/
-    corpo limitado; nunca passar corpo por shell; só habilitar quando o PR não
-    é do próprio viewer; após sucesso refrescar detalhe/lista.
-  - Aceite: testes com `gh` fake conferindo argv e recusa de input inválido;
-    texto plain; confirmação/`Esc` cancela sem chamar `gh`; mensagens i18n.
+  - Feito: comandos `comment` e `request-changes` no helper (`gh pr review
+    --comment/--request-changes --body`, sem shell, corpo validado até 2000
+    chars, caracteres de controle rejeitados, comentário obrigatório, pedir
+    mudanças opcional, bloqueados em demo); atalhos `C`/`R` e botões no
+    detalhe só quando o PR não é do viewer; compositor inline com `Enter`
+    envia/`Esc` cancela, foco automático e scroll até o compositor; toast e
+    refresh do detalhe/lista após sucesso; i18n en/pt-BR; testes de argv,
+    validação, erro de auth, demo e fontes.
+  - Aceite atendido.
 
-- [ ] **P1.1.2 — Arquivos/diff resumido e contagem de comentários** (`M`)
-  - Área: query `detail` (`files`/`changedFiles`, comments), helper, `Model.js`,
-    `Panel.qml`.
-  - Fazer: listar até N arquivos com additions/deletions (sem carregar diff
-    completo no bar); separar comentários de discussão vs review inline quando
-    a API fornecer; link para abrir o PR no GitHub.
-  - Aceite: limite de itens/tamanho de resposta; estados “sem arquivos/parcial”;
-    testes de parsing e render plain.
+- [x] **P1.1.2 — Arquivos/diff resumido e contagem de comentários** (`M`)
+  - Área: query `detail` (`files`/`comments`/`reviewThreads`), helper,
+    `Model.js`, `Panel.qml`.
+  - Feito: query GraphQL busca `files(first:100)` e `reviewThreads(first:100)`;
+    helper devolve `files` (até 50), `totalFiles`, `filesTruncated`,
+    `inlineComments`, `inlineThreads`, `inlinePartial` e mantém `comments`
+    (discussão); Model normaliza/limita a 50 arquivos; detalhe renderiza
+    seção de arquivos (caminho elidido no meio, +/−, até 8 + contagem de
+    restantes) e linha separada de comentários de discussão vs inline com
+    marca de parcial; botão Open já abre o PR no GitHub; testes de parsing,
+    truncamento, limites, demo e i18n.
+  - Aceite atendido.
 
 - [ ] **P1.1.3 — Threads de review e resolver/dismiss** (`G`)
   - Depende: P1.1.1/P1.1.2.

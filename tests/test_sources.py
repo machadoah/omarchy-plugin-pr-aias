@@ -88,6 +88,11 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("persistFilter", panel)
         self.assertIn("updateEntryInline", panel)
         self.assertIn("syncFilterFromSettings", panel)
+        self.assertIn("startCompose", panel)
+        self.assertIn("submitCompose", panel)
+        self.assertIn("request-changes", panel)
+        self.assertIn("detail.files", panel)
+        self.assertIn("inline_comments", panel)
         self.assertIn("filterOwner", (ROOT / "manifest.json").read_text(encoding="utf-8"))
 
 

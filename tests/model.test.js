@@ -216,6 +216,16 @@ test("parseDetail validates, clips and normalizes the detail payload", () => {
       reviewRequests: ["carol", "team:core"],
       labels: ["bug"],
       comments: 2,
+      inlineComments: 4,
+      inlineThreads: 3,
+      inlinePartial: true,
+      files: [
+        { path: "src/a.ts", additions: 5, deletions: 1, changeType: "MODIFIED" },
+        { path: "", additions: 99, deletions: 99, changeType: "ADDED" },
+        "bad"
+      ],
+      totalFiles: 9,
+      filesTruncated: true,
       additions: 5,
       deletions: 1,
       changedFiles: 2
@@ -227,6 +237,29 @@ test("parseDetail validates, clips and normalizes the detail payload", () => {
   assert.deepEqual(parsed.pr.checkItems.map(item => item.name), ["lint", "test"])
   assert.equal(parsed.pr.checkItems[0].url, "")
   assert.equal(parsed.pr.checkItems[1].url, "https://github.com/acme/app/runs/1")
+  assert.deepEqual(parsed.pr.files, [{ path: "src/a.ts", additions: 5, deletions: 1, changeType: "MODIFIED" }])
+  assert.equal(parsed.pr.totalFiles, 9)
+  assert.equal(parsed.pr.filesTruncated, true)
+  assert.equal(parsed.pr.comments, 2)
+  assert.equal(parsed.pr.inlineComments, 4)
+  assert.equal(parsed.pr.inlineThreads, 3)
+  assert.equal(parsed.pr.inlinePartial, true)
+
+  const manyFiles = {
+    ok: true,
+    pr: {
+      repo: "acme/app", number: 8, title: "Many files", url: "https://github.com/acme/app/pull/8",
+      files: Array.from({ length: 60 }, (_, index) => ({
+        path: `file-${index}.txt`, additions: 1, deletions: 0, changeType: "ADDED"
+      })),
+      totalFiles: 60,
+      filesTruncated: false
+    }
+  }
+  const capped = M.parseDetail(JSON.stringify(manyFiles))
+  assert.equal(capped.pr.files.length, 50)
+  assert.equal(capped.pr.totalFiles, 60)
+  assert.equal(capped.pr.filesTruncated, true)
   const groups = M.detailReviewGroups(parsed.pr)
   assert.deepEqual(groups.approved, ["bob"])
   assert.deepEqual(groups.requested, ["carol", "team:core"])

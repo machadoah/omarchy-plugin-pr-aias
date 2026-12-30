@@ -259,6 +259,24 @@ function normalizeDetail(raw) {
   }
   if (methods.length === 0) methods = ["merge"]
 
+  var files = []
+  var rawFiles = toArray(raw.files)
+  for (var f = 0; f < rawFiles.length; f++) {
+    var file = rawFiles[f]
+    if (!file || typeof file !== "object") continue
+    var path = clip(file.path, 300)
+    if (!path) continue
+    files.push({
+      path: path,
+      additions: toInt(file.additions, 0),
+      deletions: toInt(file.deletions, 0),
+      changeType: clip(file.changeType, 20)
+    })
+    if (files.length >= 50) break
+  }
+  var totalFiles = Math.max(toInt(raw.totalFiles, files.length), files.length)
+  var filesTruncated = raw.filesTruncated === true || totalFiles > files.length
+
   var normalizedChecks = normalChecks(checksRaw)
   normalizedChecks.total = items.length
 
@@ -287,6 +305,12 @@ function normalizeDetail(raw) {
     reviewers: reviewers,
     reviewRequests: requested,
     comments: toInt(raw.comments, 0),
+    inlineComments: toInt(raw.inlineComments, 0),
+    inlineThreads: toInt(raw.inlineThreads, 0),
+    inlinePartial: raw.inlinePartial === true,
+    files: files,
+    totalFiles: totalFiles,
+    filesTruncated: filesTruncated,
     labels: labels,
     mergeMethods: methods,
     state: clip(raw.state, 32)
