@@ -920,8 +920,10 @@ def parse_notification(thread):
 def fetch_notifications(cache):
     previous_items = []
     previous_etag = ""
+    previous_last_modified = ""
     if isinstance(cache, dict):
         previous_etag = clean_text(cache.get("notificationsEtag"), 200)
+        previous_last_modified = clean_text(cache.get("notificationsLastModified"), 100)
         cached_data = cache.get("data") if isinstance(cache.get("data"), dict) else {}
         cached_inbox = cached_data.get("inbox") if isinstance(cached_data.get("inbox"), dict) else {}
         raw_previous = cached_inbox.get("notifications")
@@ -930,28 +932,49 @@ def fetch_notifications(cache):
     args = ["api", "--include"]
     if previous_etag:
         args.extend(["-H", "If-None-Match: " + previous_etag])
+    if previous_last_modified:
+        args.extend(["-H", "If-Modified-Since: " + previous_last_modified])
     args.append(NOTIFICATIONS_API)
+    fallback = {
+        "items": previous_items,
+        "etag": previous_etag,
+        "lastModified": previous_last_modified,
+        "warning": "",
+        "truncated": False,
+        "notModified": False,
+    }
     try:
         raw = run_gh(args, timeout=GH_TIMEOUT)
     except HelperError as error:
-        return {"items": previous_items, "etag": previous_etag, "warning": error.code, "truncated": False}
+        fallback["warning"] = error.code
+        return fallback
     body, headers = parse_http_response(raw)
     first_line = raw.splitlines()[0] if raw else ""
     status_match = re.match(r"^HTTP/\S+\s+(\d{3})", first_line)
     status = int(status_match.group(1)) if status_match else 200
     etag = clean_text(headers.get("etag"), 200) or previous_etag
+    last_modified = clean_text(headers.get("last-modified"), 100) or previous_last_modified
     if status == 304:
-        return {"items": previous_items, "etag": etag, "warning": "", "truncated": False}
+        return {
+            "items": previous_items,
+            "etag": etag,
+            "lastModified": last_modified,
+            "warning": "",
+            "truncated": False,
+            "notModified": True,
+        }
     try:
         doc = json.loads(body)
     except ValueError:
-        return {"items": previous_items, "etag": previous_etag, "warning": "api_error", "truncated": False}
+        fallback["warning"] = "api_error"
+        return fallback
     if not isinstance(doc, list):
         message = ""
         if isinstance(doc, dict) and doc.get("message"):
             message = str(doc.get("message"))
         code = classify_message(message) if message else "api_error"
-        return {"items": previous_items, "etag": previous_etag, "warning": code, "truncated": False}
+        fallback["warning"] = code
+        return fallback
     items = []
     seen = set()
     for thread in doc:
@@ -965,7 +988,14 @@ def fetch_notifications(cache):
         if len(items) >= MAX_INBOX_ITEMS:
             break
     truncated = len(items) >= MAX_INBOX_ITEMS or len(doc) >= 50
-    return {"items": items, "etag": etag, "warning": "", "truncated": truncated}
+    return {
+        "items": items,
+        "etag": etag,
+        "lastModified": last_modified,
+        "warning": "",
+        "truncated": truncated,
+        "notModified": False,
+    }
 
 
 def inbox_state_path(path, key):
@@ -1194,13 +1224,14 @@ def fetch_list(limit, authored_query_override="", review_query_override="", cach
             "mentionsTruncated": mentions_truncated,
             "assignedTruncated": assigned_truncated,
             "warning": notifications["warning"],
+            "notModified": notifications["notModified"] is True,
         },
         "rateLimit": rate_limit,
         "partial": partial_error is not None,
         "partialError": partial_error.code if partial_error is not None else "",
         "queryWarning": query_warning,
     }
-    return payload, partial_error, notifications["etag"]
+    return payload, partial_error, notifications
 
 
 def make_event(kind, pr):
@@ -1823,7 +1854,7 @@ def cmd_list(args):
                 return apply_inbox_restore(cached, path, key, now)
 
         try:
-            payload, partial_error, notifications_etag = fetch_list(
+            payload, partial_error, notifications_meta = fetch_list(
                 limit, authored_query, review_query, cache
             )
         except HelperError as error:
@@ -1879,7 +1910,8 @@ def cmd_list(args):
                 "login": login,
                 "authoredQuery": authored_query,
                 "reviewQuery": review_query,
-                "notificationsEtag": notifications_etag,
+                "notificationsEtag": notifications_meta.get("etag", ""),
+                "notificationsLastModified": notifications_meta.get("lastModified", ""),
                 "data": cache_data,
             },
         )

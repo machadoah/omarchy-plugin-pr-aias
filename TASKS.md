@@ -20,10 +20,10 @@ estão à frente hoje.
 
 | Fase | Foco | Tasks | Feitas |
 | --- | --- | --- | --- |
-| P0 | Paridade mínima com os líderes | 12 | 11 |
+| P0 | Paridade mínima com os líderes | 12 | 12 |
 | P1 | Review e ciclo completo do PR | 9 | 9 |
 | P2 | Paridade estrutural e expansão | 8 | 0 |
-| **Total** | | **29** | **20** |
+| **Total** | | **29** | **21** |
 
 ---
 
@@ -44,14 +44,18 @@ estão à frente hoje.
     exponencial com teto, headers via `gh api --include`, cache stale servido
     durante a pausa, contagem regressiva no painel e 6 testes de helper.
 
-- [ ] **P0.1.2b — Cache condicional (ETag/304) para endpoints REST** (`P`)
-  - Depende: P1.3.1 (notificações REST).
-  - Fazer: guardar ETag/Last-Modified por conta e enviar `If-None-Match`/`
-    If-Modified-Since` nas chamadas REST (ex.: notificações), tratando 304 como
-    resposta sem custo e sem disparar eventos; GraphQL search não oferece ETag,
-    então o cache por fingerprint continua cobrindo o `list`.
-  - Aceite: teste com `gh` fake devolvendo 304 não conta chamada nova, não
-    altera `generatedAt` além do esperado e mantém permissões privadas.
+- [x] **P0.1.2b — Cache condicional (ETag/304) para endpoints REST** (`P`)
+  - Feito: cache por conta (`cache-<login>.json`, `600`) guarda
+    `notificationsEtag` e `notificationsLastModified`; `fetch_notifications`
+    envia `If-None-Match` e/ou `If-Modified-Since` conforme disponível; 304
+    devolve os itens em cache com `inbox.notModified: true`, sem custo de
+    rate limit, sem warning e sem disparar eventos; 200 atualiza os dois
+    validadores; erro/rate limit preserva os validadores e cai no fallback
+    existente; `generatedAt` continua vindo do fetch/cache do `list` (cache hit
+    preserva, fetch novo atualiza como esperado); testes cobrindo ETag,
+    Last-Modified isolado, ambos os headers, 304 sem eventos/rateLimit alterado,
+    `generatedAt` em cache hit e permissões `600` de cache/estado.
+  - Aceite atendido.
 
 - [x] **P0.1.2a — Fingerprint de conta no cache/estado** (`P`)
   - Área: `bin/prs-helper`, testes.

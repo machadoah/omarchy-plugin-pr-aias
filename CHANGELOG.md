@@ -64,9 +64,13 @@ All notable changes to `io.github.machadoah.prs` (repository
 - Optional daily summary ("Today: X merged · Y closed") in the footer and bar
   tooltip, bucketed by local timezone day; it never changes the bar badge or
   active state and recent items do not pollute the PR counts.
-- 61 tests (new helper tests for recent parsing/limits/truncation and model
-  tests for time window, sorting, limits, timezone day boundaries and
-  non-pollution of summary).
+- Conditional REST cache per account now stores both **ETag** and
+  **Last-Modified** validators and sends `If-None-Match` / `If-Modified-Since`
+  on notifications requests. A `304 Not Modified` reuses cached notifications
+  (`inbox.notModified`), costs no rate-limit budget and fires no events; `200`
+  refreshes both validators; cache/state files stay private (`600`).
+- 62 tests (new helper test for Last-Modified/ETag conditional requests, 304
+  without events/budget changes, generatedAt cache behavior and permissions).
 
 ## [0.2.0] - 2026-12-30
 

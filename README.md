@@ -80,8 +80,9 @@ configured, read, stored or passed as an argument.
   `gh pr edit --add/remove-label/--add/remove-assignee/--add/remove-reviewer`
   and the detail refreshes after each change.
 - **Inbox**: unread GitHub **notifications** (conditional REST request with
-  persisted ETag/`If-None-Match`; 304 reuses cached items, errors/rate limits
-  degrade without breaking the list), **mentions** (`mentions:@me`) and
+  persisted ETag and Last-Modified sending `If-None-Match`/`If-Modified-Since`;
+  304 reuses cached items at no rate-limit cost and fires no events; errors/rate
+  limits degrade without breaking the list), **mentions** (`mentions:@me`) and
   **assigned issues** (`is:issue assignee:@me`) in separate sections with
   counters. Sections stay hidden when empty, are bounded to 30 stored items,
   respect the owner filter, focus/hidden rules, search, sort and grouping, and
@@ -232,10 +233,12 @@ by argv without a shell:
   without updating cache, event state or notifications. Custom query flags are
   validated and included in the cache key. Unread notifications are fetched
   with `gh api --include notifications?all=false&per_page=50` using a stored
-  `If-None-Match` ETag (304 reuses cached items; payloads are validated, only
-  issue/PR subjects are kept and private flags are preserved), bounded to 30
-  items per inbox section. Recent closed/merged PRs are bounded to 20 stored
-  entries (the panel keeps the 72h window / 10 newest).
+  `If-None-Match` ETag and `If-Modified-Since` Last-Modified validators stored
+  per account (304 reuses cached items, costs no rate-limit budget and fires no
+  events; payloads are validated, only issue/PR subjects are kept and private
+  flags are preserved), bounded to 30 items per inbox section. Recent
+  closed/merged PRs are bounded to 20 stored entries (the panel keeps the 72h
+  window / 10 newest).
 - `detail`: description, reviewers, individual checks, labels, assignees,
   files summary (bounded to 50 entries from the first 100), discussion/inline
   comment counts, review threads (up to 50 stored from 100 with open count and
@@ -278,7 +281,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 61 tests: helper contract tests against a fake `gh` on `PATH`,
+The suite has 62 tests: helper contract tests against a fake `gh` on `PATH`,
 pure model tests in Node, and static source/i18n/manifest checks. CI runs the
 same script on GitHub Actions.
 

@@ -1071,6 +1071,7 @@ class HelperTest(unittest.TestCase):
         self.assertFalse(inbox["notificationsTruncated"])
         self.assertFalse(inbox["mentionsTruncated"])
         self.assertFalse(inbox["assignedTruncated"])
+        self.assertFalse(inbox["notModified"])
         notification_calls = [
             call for call in self.gh_calls()
             if call["argv"] and call["argv"][0] == "api"
@@ -1086,6 +1087,7 @@ class HelperTest(unittest.TestCase):
         cached = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
         self.assertTrue(cached["ok"])
         self.assertEqual(cached["inbox"]["warning"], "")
+        self.assertTrue(cached["inbox"]["notModified"])
         self.assertEqual(len(cached["inbox"]["notifications"]), 2)
         self.assertEqual(cached["inbox"]["notifications"][0]["id"], "9001")
         notification_calls = [
@@ -1403,6 +1405,117 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(len(capped["recent"]), 20)
         self.assertEqual(capped["totalRecent"], 26)
         self.assertTrue(capped["recentTruncated"])
+
+    def test_rest_conditional_last_modified_304_no_events_and_permissions(self):
+        notification = {
+            "id": "9100", "unread": True, "reason": "mention",
+            "updated_at": "2026-12-29T12:00:00Z",
+            "subject": {
+                "title": "Cached notification",
+                "url": "https://api.github.com/repos/acme/api/pulls/44",
+                "type": "PullRequest",
+            },
+            "repository": {"full_name": "acme/api", "private": False},
+        }
+        rate_limit = {
+            "limit": 5000, "cost": 1, "remaining": 4321,
+            "resetAt": "2026-12-30T22:00:00Z",
+        }
+        scenario = {
+            "list": self.list_response([pr_node(1)], [], rate_limit=rate_limit),
+            "notifications": [notification],
+            "notifications_headers": {"Last-Modified": "Wed, 30 Dec 2026 20:00:00 GMT"},
+        }
+        self.set_scenario(scenario)
+        first = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertTrue(first["ok"])
+        self.assertEqual(first["events"], [])
+        self.assertFalse(first["inbox"]["notModified"])
+        self.assertEqual([item["id"] for item in first["inbox"]["notifications"]], ["9100"])
+        first_generated = first["generatedAt"]
+        cache_path = self.state_dir / "cache-tester.json"
+        self.assertEqual(stat.S_IMODE(cache_path.stat().st_mode), 0o600)
+        wrapper = json.loads(cache_path.read_text(encoding="utf-8"))
+        self.assertEqual(wrapper["notificationsLastModified"], "Wed, 30 Dec 2026 20:00:00 GMT")
+        self.assertEqual(wrapper["notificationsEtag"], "")
+        self.assertEqual(stat.S_IMODE((self.state_dir / "state-tester.json").stat().st_mode), 0o600)
+
+        def data_calls():
+            return [
+                call for call in self.gh_calls()
+                if call["argv"][:2] == ["api", "graphql"]
+                or (call["argv"] and call["argv"][0] == "api"
+                    and any(arg.startswith("notifications") for arg in call["argv"]))
+            ]
+        calls_before = len(data_calls())
+        cached = self.run_helper("list", "--limit", "10", "--cache-seconds", "60")
+        self.assertTrue(cached["cacheHit"])
+        self.assertEqual(cached["generatedAt"], first_generated)
+        self.assertEqual(len(data_calls()), calls_before)
+
+        # 304 with only Last-Modified: send If-Modified-Since, reuse cache, no events/cost.
+        scenario["notifications_status"] = 304
+        scenario["notifications"] = []
+        scenario["notifications_headers"] = {
+            "Last-Modified": "Wed, 30 Dec 2026 20:00:00 GMT",
+            "x-ratelimit-remaining": "4999",
+        }
+        self.set_scenario(scenario)
+        second = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertTrue(second["ok"])
+        self.assertEqual(second["events"], [])
+        self.assertTrue(second["inbox"]["notModified"])
+        self.assertEqual(second["inbox"]["warning"], "")
+        self.assertEqual([item["id"] for item in second["inbox"]["notifications"]], ["9100"])
+        self.assertEqual(second["rateLimit"]["remaining"], 4321)
+        self.assertGreaterEqual(second["generatedAt"], first_generated)
+        self.assertEqual(stat.S_IMODE(cache_path.stat().st_mode), 0o600)
+        notification_calls = [
+            call["argv"] for call in self.gh_calls()
+            if call["argv"] and call["argv"][0] == "api"
+            and any(arg.startswith("notifications") for arg in call["argv"])
+        ]
+        latest = notification_calls[-1]
+        self.assertIn("-H", latest)
+        headers = [latest[i + 1] for i, value in enumerate(latest[:-1]) if value == "-H"]
+        self.assertIn("If-Modified-Since: Wed, 30 Dec 2026 20:00:00 GMT", headers)
+        self.assertFalse(any(h.startswith("If-None-Match:") for h in headers))
+
+        # Store both validators, then verify both are sent on the next conditional call.
+        scenario["notifications_status"] = 200
+        scenario["notifications"] = [notification]
+        scenario["notifications_headers"] = {
+            "ETag": '"etag-two"',
+            "Last-Modified": "Wed, 30 Dec 2026 21:00:00 GMT",
+        }
+        self.set_scenario(scenario)
+        third = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertFalse(third["inbox"]["notModified"])
+        wrapper = json.loads(cache_path.read_text(encoding="utf-8"))
+        self.assertEqual(wrapper["notificationsEtag"], '"etag-two"')
+        self.assertEqual(wrapper["notificationsLastModified"], "Wed, 30 Dec 2026 21:00:00 GMT")
+        scenario["notifications_status"] = 304
+        scenario["notifications"] = []
+        scenario["notifications_headers"] = {
+            "ETag": '"etag-two"',
+            "Last-Modified": "Wed, 30 Dec 2026 21:00:00 GMT",
+        }
+        self.set_scenario(scenario)
+        fourth = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertTrue(fourth["inbox"]["notModified"])
+        self.assertEqual(fourth["events"], [])
+        self.assertEqual([item["id"] for item in fourth["inbox"]["notifications"]], ["9100"])
+        self.assertEqual(stat.S_IMODE(cache_path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE((self.state_dir / "state-tester.json").stat().st_mode), 0o600)
+        self.assertFalse((self.state_dir / "inbox-tester.json").exists())
+        latest = [
+            call["argv"] for call in self.gh_calls()
+            if call["argv"] and call["argv"][0] == "api"
+            and any(arg.startswith("notifications") for arg in call["argv"])
+        ][-1]
+        headers = [latest[i + 1] for i, value in enumerate(latest[:-1]) if value == "-H"]
+        self.assertIn('If-None-Match: "etag-two"', headers)
+        self.assertIn("If-Modified-Since: Wed, 30 Dec 2026 21:00:00 GMT", headers)
 
     def test_demo_mode_serves_fixture_and_blocks_actions_without_gh(self):
         self.set_scenario({})

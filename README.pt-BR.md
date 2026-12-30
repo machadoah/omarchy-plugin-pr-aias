@@ -79,8 +79,10 @@ configurado, lido, guardado ou passado em argumentos.
   --add/remove-label/--add/remove-assignee/--add/remove-reviewer`, com refresh
   do detalhe após cada mudança.
 - **Inbox**: **notificações** não lidas do GitHub (request REST condicional com
-  ETag/`If-None-Match` persistido; 304 reutiliza o cache, erros/rate limit
-  degradam sem quebrar a lista), **menções** (`mentions:@me`) e **issues
+  ETag e Last-Modified persistidos, enviando `If-None-Match`/`If-Modified-Since`;
+  304 reutiliza o cache sem custo de rate limit e sem disparar eventos; erros/
+  rate limit degradam sem quebrar a lista), **menções** (`mentions:@me`) e
+  **issues
   atribuídas** (`is:issue assignee:@me`) em seções separadas com contadores.
   Seções ficam ocultas quando vazias, limitadas a 30 itens armazenados,
   respeitam filtro por dono, foco/ocultos, busca, ordenação e agrupamento, e
@@ -230,11 +232,13 @@ shell:
   `repo#number`. Erro de página seguinte retorna resultado parcial sem atualizar
   cache, estado de eventos ou notificações. Flags de query customizada são
   validadas e entram na chave do cache. Notificações não lidas são buscadas com
-  `gh api --include notifications?all=false&per_page=50` usando ETag
-  `If-None-Match` armazenado (304 reutiliza o cache; payloads são validados, só
-  assuntos issue/PR são mantidos e flags de privado preservadas), limitadas a
-  30 itens por seção. PRs recentes fechados/mergeados são limitados a 20
-  entradas guardadas (o painel aplica a janela de 72h / 10 mais novos).
+  `gh api --include notifications?all=false&per_page=50` usando validadores
+  `If-None-Match` (ETag) e `If-Modified-Since` (Last-Modified) armazenados por
+  conta (304 reutiliza o cache, sem custo de rate limit e sem disparar eventos;
+  payloads são validados, só assuntos issue/PR são mantidos e flags de privado
+  preservadas), limitadas a 30 itens por seção. PRs recentes fechados/mergeados
+  são limitados a 20 entradas guardadas (o painel aplica a janela de 72h / 10
+  mais novos).
 - `detail`: descrição, revisores, checks individuais, labels, responsáveis,
   resumo de arquivos (limitado a 50 entradas das primeiras 100), contagens de
   comentários de discussão/inline, threads de review (até 50 de 100 com
@@ -277,7 +281,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 61 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
+A suíte tem 62 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
 em Node e checagens estáticas de fontes/i18n/manifest. O CI roda o mesmo script
 no GitHub Actions.
 
