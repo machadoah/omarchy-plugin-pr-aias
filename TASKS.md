@@ -61,7 +61,7 @@ estão à frente hoje.
     (`repo#number`), com indicador correto de truncado quando ainda faltar;
     testes com fake paginado (2–3 páginas) e falha na página 2.
 
-- [ ] **P0.1.4 — Orçamento de API visível e estados de erro ricos** (`S`? usar `P`/`M`: `P`)
+- [ ] **P0.1.4 — Orçamento de API visível e estados de erro ricos** (`P`)
   - Área: `Panel.qml` (header/rodapé), helper, i18n.
   - Fazer: mostrar no rodapé/erro quando houver rate limit, último refresh
     bem-sucedido, idade do cache e “modo pausado até HH:mm”; mensagens
