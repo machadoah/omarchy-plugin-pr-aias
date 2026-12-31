@@ -203,6 +203,7 @@ Panel {
   property bool fileDiffLoading: false
   property string fileDiffError: ""
   property int fileDiffCursor: 0
+  property int fileDiffAnchor: 0
   property bool fileComposeOpen: false
   property string fileComposeText: ""
   property bool issueOpen: false
@@ -1240,6 +1241,7 @@ Panel {
     root.fileDiff = null
     root.fileDiffError = ""
     root.fileDiffCursor = 0
+    root.fileDiffAnchor = 0
     root.fileComposeOpen = false
     root.fileComposeText = ""
     root.fetchFileDiff()
@@ -1281,6 +1283,7 @@ Panel {
       for (var i = 0; i < result.file.lines.length; i++) {
         if (root.fileDiffLineCommentable(i)) {
           root.fileDiffCursor = i
+          root.fileDiffAnchor = i
           break
         }
       }
@@ -1297,12 +1300,27 @@ Panel {
     return line.newLine > 0 || line.oldLine > 0
   }
 
-  function moveFileDiffCursor(delta) {
+  function moveFileDiffCursor(delta, extend) {
     if (!root.fileDiff || !root.fileDiff.lines || root.fileDiff.lines.length === 0) return
     var next = root.fileDiffCursor + delta
     while (next >= 0 && next < root.fileDiff.lines.length && !root.fileDiffLineCommentable(next)) next += delta
     if (next < 0 || next >= root.fileDiff.lines.length) return
     root.fileDiffCursor = next
+    if (extend !== true) root.fileDiffAnchor = next
+  }
+
+  function selectFileDiffLine(index, extend) {
+    if (!root.fileDiff || !root.fileDiff.lines) return
+    if (index < 0 || index >= root.fileDiff.lines.length) return
+    if (!root.fileDiffLineCommentable(index)) return
+    root.fileDiffCursor = index
+    if (extend !== true) root.fileDiffAnchor = index
+  }
+
+  function fileDiffSelected(index) {
+    var low = Math.min(root.fileDiffAnchor, root.fileDiffCursor)
+    var high = Math.max(root.fileDiffAnchor, root.fileDiffCursor)
+    return index >= low && index <= high
   }
 
   function selectedFileDiffLine() {
@@ -1311,8 +1329,66 @@ Panel {
     return root.fileDiff.lines[root.fileDiffCursor]
   }
 
+  function selectedFileDiffRange() {
+    if (!root.fileDiff || !root.fileDiff.lines) return null
+    var low = Math.min(root.fileDiffAnchor, root.fileDiffCursor)
+    var high = Math.max(root.fileDiffAnchor, root.fileDiffCursor)
+    var first = -1
+    var last = -1
+    for (var i = low; i <= high; i++) {
+      if (root.fileDiffLineCommentable(i)) {
+        if (first < 0) first = i
+        last = i
+      }
+    }
+    if (first < 0 || last < 0) return null
+    var lastLine = root.fileDiff.lines[last]
+    var side = lastLine.newLine > 0 ? "RIGHT" : "LEFT"
+    var startLine = 0
+    var endLine = 0
+    var count = 0
+    for (var j = first; j <= last; j++) {
+      var candidate = root.fileDiff.lines[j]
+      if (side === "RIGHT" ? candidate.newLine > 0 : candidate.oldLine > 0) {
+        if (count === 0) startLine = side === "RIGHT" ? candidate.newLine : candidate.oldLine
+        endLine = side === "RIGHT" ? candidate.newLine : candidate.oldLine
+        count += 1
+      }
+    }
+    if (startLine <= 0 || endLine <= 0) return null
+    if (startLine > endLine) {
+      var swap = startLine
+      startLine = endLine
+      endLine = swap
+    }
+    return {
+      startLine: startLine,
+      endLine: endLine,
+      side: side,
+      multi: count > 1
+    }
+  }
+
+  function fileComposeTitle() {
+    if (!root.fileDiff) return ""
+    var range = root.selectedFileDiffRange()
+    if (!range) return ""
+    if (range.multi && range.startLine !== range.endLine) {
+      return strings.t("file.compose_range")
+        .arg(root.fileDiffPath)
+        .arg(Commons.I18n.formatNumber(range.startLine))
+        .arg(Commons.I18n.formatNumber(range.endLine))
+    }
+    return strings.t("file.compose_title")
+      .arg(root.fileDiffPath)
+      .arg(Commons.I18n.formatNumber(range.endLine))
+  }
+
   function startFileCompose() {
-    if (!root.selectedFileDiffLine() || root.actionRunning) return
+    if (!root.selectedFileDiffRange() || root.actionRunning) {
+      if (!root.selectedFileDiffRange()) root.showToast(strings.t("file.invalid_range"), true)
+      return
+    }
     root.fileComposeOpen = true
     root.fileComposeText = ""
     var content = panel.loadedContent
@@ -1320,20 +1396,25 @@ Panel {
   }
 
   function submitFileCompose() {
-    if (!root.detail || !root.fileDiff || !root.selectedFileDiffLine()
-        || root.actionRunning || root.fileComposeText.trim() === "") {
-      if (root.fileComposeText.trim() === "") root.showToast(strings.t("compose.empty"), true)
+    var range = root.selectedFileDiffRange()
+    if (!root.detail || !root.fileDiff || !range || root.actionRunning) {
+      if (!range) root.showToast(strings.t("file.invalid_range"), true)
       return
     }
-    var line = root.selectedFileDiffLine()
-    var side = line.newLine > 0 ? "RIGHT" : "LEFT"
-    var lineNumber = line.newLine > 0 ? line.newLine : line.oldLine
+    if (root.fileComposeText.trim() === "") {
+      root.showToast(strings.t("compose.empty"), true)
+      return
+    }
     root.fileComposeOpen = false
-    root.runAction("inline-comment", [
+    var args = [
       "inline-comment", "--repo", root.detail.repo, "--number", String(root.detail.number),
-      "--path", root.fileDiffPath, "--line", String(lineNumber), "--side", side,
+      "--path", root.fileDiffPath, "--line", String(range.endLine), "--side", range.side,
       "--commit", root.detail.headSha, "--body", root.fileComposeText
-    ])
+    ]
+    if (range.multi && range.startLine < range.endLine) {
+      args.push("--start-line", String(range.startLine), "--start-side", range.side)
+    }
+    root.runAction("inline-comment", args)
     root.fileComposeText = ""
   }
 
@@ -2922,6 +3003,8 @@ Panel {
         if (root.fileDiffOpen) {
           if (root.fileComposeOpen) return
           if (t === "c" || t === "C" || t === "i" || t === "I") root.startFileCompose()
+          else if (t === "J") root.moveFileDiffCursor(1, true)
+          else if (t === "K") root.moveFileDiffCursor(-1, true)
           else if (t === "r" || t === "R") root.fetchFileDiff()
           return
         }
@@ -6139,12 +6222,14 @@ Panel {
                     width: Math.max(diffFlick.width, diffLineRow.implicitWidth + Style.space(20))
                     height: diffLineRow.implicitHeight + Style.space(4)
                     color: index === root.fileDiffCursor
-                      ? Util.alpha(root.accentColor, 0.18)
-                      : (modelData.kind === "add"
-                        ? Util.alpha(root.accentColor, 0.06)
-                        : (modelData.kind === "del"
-                          ? Util.alpha(root.urgentColor, 0.08)
-                          : "transparent"))
+                      ? Util.alpha(root.accentColor, 0.24)
+                      : (root.fileDiffSelected(index)
+                        ? Util.alpha(root.accentColor, 0.16)
+                        : (modelData.kind === "add"
+                          ? Util.alpha(root.accentColor, 0.06)
+                          : (modelData.kind === "del"
+                            ? Util.alpha(root.urgentColor, 0.08)
+                            : "transparent")))
 
                     Row {
                       id: diffLineRow
@@ -6186,9 +6271,12 @@ Panel {
                       anchors.fill: parent
                       enabled: root.fileDiffLineCommentable(index)
                       cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                      onClicked: root.fileDiffCursor = index
+                      onClicked: function(mouse) {
+                        var extend = (mouse.modifiers & Qt.ShiftModifier) !== 0
+                        root.selectFileDiffLine(index, extend)
+                      }
                       onDoubleClicked: {
-                        root.fileDiffCursor = index
+                        root.selectFileDiffLine(index, false)
                         root.startFileCompose()
                       }
                     }
@@ -6220,14 +6308,7 @@ Panel {
                   textFormat: Text.PlainText
                   width: parent.width
                   elide: Text.ElideRight
-                  text: root.selectedFileDiffLine()
-                    ? strings.t("file.compose_title")
-                      .arg(root.fileDiffPath)
-                      .arg(Commons.I18n.formatNumber(
-                        root.selectedFileDiffLine().newLine > 0
-                          ? root.selectedFileDiffLine().newLine
-                          : root.selectedFileDiffLine().oldLine))
-                    : ""
+                  text: root.fileComposeTitle()
                   color: root.contentForeground
                   font.family: root.contentFontFamily
                   font.pixelSize: Style.font.bodySmall

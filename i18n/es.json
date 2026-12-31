@@ -414,7 +414,9 @@
   "file.close": "Cerrar",
   "file.loading": "Cargando cambios del archivo…",
   "file.no_diff": "Sin diff disponible para este archivo.",
-  "file.diff_hint": "j/k línea · Enter/I comentar en la línea · Esc cerrar",
+  "file.diff_hint": "j/k línea · J/K o Shift+clic extender · Enter/I comentar · Esc cerrar",
   "file.compose_title": "Comentario inline en %1:%2",
-  "file.truncated": "Diff truncado"
+  "file.truncated": "Diff truncado",
+  "file.compose_range": "Comentario multilínea en %1:%2–%3",
+  "file.invalid_range": "Selecciona líneas del mismo lado del diff."
 }

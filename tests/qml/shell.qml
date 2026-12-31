@@ -315,8 +315,15 @@ ShellRoot {
       var firstLine = panel.fileDiffCursor
       keyItem.moveRequested(0, 1)
       if (!expect(panel.fileDiffCursor > firstLine, "j should move to the next diff line")) return
+      var secondLine = panel.fileDiffCursor
+      keyItem.textKey("J", 0)
+      keyItem.textKey("J", 0)
+      if (!expect(panel.fileDiffCursor > secondLine && panel.fileDiffAnchor === secondLine,
+        "J should extend the diff selection while keeping the anchor")) return
       keyItem.activateRequested(0)
       if (!expect(panel.fileComposeOpen, "Enter on a diff line should open the inline composer")) return
+      if (!expect(panel.selectedFileDiffRange().multi === true,
+        "extended selection should produce a multi-line range")) return
       panel.fileComposeText = "Inline note"
       if (!expect(panel.fileComposeText === "Inline note", "inline comment text should be editable")) return
       keyItem.closeRequested()

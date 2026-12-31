@@ -5267,6 +5267,22 @@ def cmd_inline_comment(args):
     side = str(getattr(args, "side", "RIGHT") or "RIGHT").upper()
     if side not in ("LEFT", "RIGHT"):
         side = "RIGHT"
+    try:
+        start_line = int(getattr(args, "start_line", 0) or 0)
+    except (TypeError, ValueError):
+        start_line = 0
+    start_side = str(getattr(args, "start_side", "") or side).upper()
+    if start_side not in ("LEFT", "RIGHT"):
+        start_side = side
+    if start_line < 0 or start_line > 100000:
+        raise HelperError("bad_request", "invalid start line")
+    if start_line > 0:
+        if platform == "gitlab":
+            raise HelperError("bad_request", "multi-line comments are not supported on GitLab")
+        if start_line > line:
+            raise HelperError("bad_request", "invalid line range")
+        if start_line == line:
+            start_line = 0
     host, _login, _accounts = resolve_identity(
         getattr(args, "host", ""), getattr(args, "account", "")
     )
@@ -5282,6 +5298,11 @@ def cmd_inline_comment(args):
         "-F", "line=%d" % line,
         "-f", "side=" + side,
     ])
+    if start_line > 0:
+        api_args.extend([
+            "-F", "start_line=%d" % start_line,
+            "-f", "start_side=" + start_side,
+        ])
     try:
         run_gh(api_args, timeout=ACTION_TIMEOUT)
     except HelperError as error:
@@ -6405,6 +6426,8 @@ def build_parser():
     inline_cmd.add_argument("--commit", required=True)
     inline_cmd.add_argument("--body", default="")
     inline_cmd.add_argument("--side", default="RIGHT")
+    inline_cmd.add_argument("--start-line", default="0")
+    inline_cmd.add_argument("--start-side", default="")
     inline_cmd.set_defaults(handler=cmd_inline_comment)
 
     comment_cmd = with_identity(sub.add_parser("comment"))

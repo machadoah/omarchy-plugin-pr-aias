@@ -61,8 +61,10 @@ configurado, lido, guardado ou passado em argumentos.
   **Ver alterações**) para abrir uma janela de diff com o patch e números de
   linha. Selecione uma linha (`j/k` ou clique) e pressione `Enter`/`I` (ou
   clique duas vezes) para postar comentário inline ancorado no head commit;
-  **Dispensar review** e **Aprovar com comentário** têm fluxos de confirmação/
-  compositor. A seção de revisões lista autor/estado/corpo de cada review.
+  selecione um intervalo com `J/K` ou `Shift+clique` para comentário
+  multi-linha (`start_line`/`line`). **Dispensar review** e **Aprovar com
+  comentário** têm fluxos de confirmação/compositor. A seção de revisões lista
+  autor/estado/corpo de cada review.
 - **Issues e ações na inbox**: issues atribuídas/mencionadas abrem um detalhe
   (corpo, etiquetas, responsáveis, comentários recentes) com ações confirmadas
   de comentar, fechar/reabrir e adicionar/remover etiqueta/responsável.
@@ -456,7 +458,7 @@ omarchy-shell shell reloadPlugins
 A suíte tem 83 testes unitários/de integração: contrato do helper com
 `gh`/`glab` falsos no `PATH`, modelo puro em Node e checagens estáticas de
 fontes/i18n/manifest. Também roda um teste QML offscreen do Quickshell
-(`tests/qml`, 142 checks) que exercita a `PanelKeyCatcher` real com dados demo —
+(`tests/qml`, 144 checks) que exercita a `PanelKeyCatcher` real com dados demo —
 sem chamadas reais de API — cobrindo lista/filtro/configurações/pin, detalhe/
 review/ciclo, janela de diff/compositores inline/dismiss/approve, detalhe/ações
 de issue, filtros/undo da inbox, actions/alerts/insights, docket e invariantes

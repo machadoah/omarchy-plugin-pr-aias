@@ -3388,6 +3388,24 @@ class HelperTest(unittest.TestCase):
         self.assertIn("line=10", inline_call["argv"])
         self.assertIn("side=RIGHT", inline_call["argv"])
 
+        multiline = self.run_helper(
+            "inline-comment", "--repo", "acme/app", "--number", "12",
+            "--path", "src/a.py", "--line", "11", "--side", "RIGHT",
+            "--start-line", "10", "--start-side", "RIGHT",
+            "--commit", "a" * 40, "--body", "Range comment",
+        )
+        self.assertTrue(multiline["ok"])
+        multi_call = [c for c in self.gh_calls() if any("pulls/12/comments" in a for a in c["argv"])][-1]
+        self.assertIn("start_line=10", multi_call["argv"])
+        self.assertIn("start_side=RIGHT", multi_call["argv"])
+        self.assertIn("line=11", multi_call["argv"])
+        bad_range = self.run_helper(
+            "inline-comment", "--repo", "acme/app", "--number", "12",
+            "--path", "src/a.py", "--line", "10", "--start-line", "11",
+            "--commit", "a" * 40, "--body", "Bad range",
+        )
+        self.assertEqual(bad_range["error"], "bad_request")
+
         no_confirm = self.run_helper("dismiss-review", "--review-id", "PRR_kwDO123", "--message", "nope")
         self.assertEqual(no_confirm["error"], "bad_request")
         dismissed = self.run_helper(

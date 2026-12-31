@@ -669,7 +669,7 @@ estão à frente hoje.
     no CI sem compositor real.
 
 - [x] **P3.5.4 — QA final, docs e release dos recursos P3** (`P`)
-  - Feito: suíte 83 testes + 142 checks QML verde, READMEs/CHANGELOG/TASKS atualizados e releases v0.3.0/v0.3.1.
+  - Feito: suíte 83 testes + 144 checks QML verde, READMEs/CHANGELOG/TASKS atualizados e releases v0.3.0/v0.3.1.
   - Depende: P3.1–P3.4.
   - Área: READMEs, `CHALLENGE.md`, `TASKS.md`, `CHANGELOG.md`, CI, manifest.
   - Fazer: rodar `./tests/run.sh` + `omarchy plugin validate .` + checagem manual

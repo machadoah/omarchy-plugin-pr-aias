@@ -3,6 +3,21 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.3.3] - 2026-12-31
+
+### Added
+
+- Multi-line inline comments in the file diff overlay: extend the selection
+  with `J`/`K` or `Shift+click` (same-side diff lines), the composer shows the
+  line range and sends `start_line`/`start_side` with `line`/`side` to GitHub.
+  Single-line comments keep the existing flow; mixed-side ranges resolve to the
+  selected side and invalid ranges show a clear message.
+
+### Tests
+
+- Helper assertions for `start_line`/`start_side` and invalid ranges; QML flow
+  extended to 144 checks for range selection and multi-line composer.
+
 ## [0.3.2] - 2026-12-31
 
 ### Fixed
