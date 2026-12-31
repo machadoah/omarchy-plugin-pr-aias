@@ -25,8 +25,8 @@ estão à frente hoje.
 | P0 | Paridade mínima com os líderes | 12 | 12 |
 | P1 | Review e ciclo completo do PR | 9 | 9 |
 | P2 | Paridade estrutural e expansão | 7 | 7 |
-| P3 | Top 1: release, paridade, GitLab e qualidade | 20 | 0 |
-| **Total** | | **48** | **28** |
+| P3 | Top 1: release, paridade, GitLab e qualidade | 20 | 20 |
+| **Total** | | **48** | **48** |
 
 ---
 
@@ -456,7 +456,8 @@ estão à frente hoje.
 
 ### P3.1 Release, marca PRaias e previews
 
-- [ ] **P3.1.1 — Branding PRaias consistente** (`P`)
+- [x] **P3.1.1 — Branding PRaias consistente** (`P`)
+  - Feito: marca PRaias aplicada em manifest, READMEs, i18n, painel, tooltip e notificações.
   - Área: `manifest.json`, `README.md`, `README.pt-BR.md`, `i18n/*.json`,
     `Panel.qml`, `BarWidget.qml`.
   - Fazer: alinhar nome exibido do plugin para **PRaias** onde é marca
@@ -466,7 +467,8 @@ estão à frente hoje.
   - Aceite: manifest validado, `omarchy plugin list` mostra PRaias, READMEs e
     painel usam a mesma marca, testes de catálogos i18n verdes.
 
-- [ ] **P3.1.2 — Atualizar previews e screenshots** (`P`)
+- [x] **P3.1.2 — Atualizar previews e screenshots** (`P`)
+  - Feito: assets/panel.png, detail.png e filter.png regenerados com a UI nova em modo demo.
   - Área: `assets/panel.png`, `assets/detail.png`, `assets/filter.png`,
     `preview.png`, READMEs.
   - Fazer: regenerar os previews em modo demo com o cabeçalho PRaias e as
@@ -475,7 +477,8 @@ estão à frente hoje.
   - Aceite: todas as imagens mostram a UI atual, sem dados reais/credenciais,
     e estão referenciadas corretamente.
 
-- [ ] **P3.1.3 — Release v0.3.0 com CHANGELOG e tag** (`P`)
+- [x] **P3.1.3 — Release v0.3.0 com CHANGELOG e tag** (`P`)
+  - Feito: manifest 0.3.0, CHANGELOG 0.3.0 e tag/release v0.3.0.
   - Depende: P3.1.1, P3.1.2.
   - Área: `manifest.json`, `CHANGELOG.md`, git tags/release GitHub.
   - Fazer: subir versão do manifest para `0.3.0`; registrar no CHANGELOG o
@@ -486,7 +489,8 @@ estão à frente hoje.
 
 ### P3.2 Paridade com os superapps
 
-- [ ] **P3.2.1 — GitHub Actions no painel** (`M`)
+- [x] **P3.2.1 — GitHub Actions no painel** (`M`)
+  - Feito: comando extras + seção Actions com rerun/cancel confirmados e contadores no rodapé.
   - Depende: P0.1.1.
   - Área: `bin/prs-helper`, `Model.js`, `Panel.qml`, i18n, testes.
   - Fazer: buscar workflow runs ativas/falhas relevantes para a conta/escopo
@@ -498,7 +502,8 @@ estão à frente hoje.
     `--confirm`, argv sem shell e head/run pin; testes de modelo/helper e
     verificação QML de abertura/cancelamento.
 
-- [ ] **P3.2.2 — Alertas de segurança (Dependabot/code/secret scanning)** (`M`)
+- [x] **P3.2.2 — Alertas de segurança (Dependabot/code/secret scanning)** (`M`)
+  - Feito: alertas Dependabot/code/secret scanning resumidos por severidade na seção Alerts.
   - Área: `bin/prs-helper`, `Model.js`, `Panel.qml`, i18n, testes.
   - Fazer: resumo somente leitura por repositório/severidade (critical/high/
     medium/low) dos alertas acessíveis à conta; seção recolhível ou item de
@@ -507,7 +512,8 @@ estão à frente hoje.
   - Aceite: normalização/limites de severidade e repo, URLs validadas,
     degradação graciosa sem escopo de segurança, demo sem chamadas e testes.
 
-- [ ] **P3.2.3 — Visão de repositórios e contribuições** (`M`)
+- [x] **P3.2.3 — Visão de repositórios e contribuições** (`M`)
+  - Feito: cartão de insights (`v`) com repositórios, última release/commit e heatmap de 14 dias, cacheado separado.
   - Área: `bin/prs-helper`, `Model.js`, `Panel.qml`, i18n, testes.
   - Fazer: adicionar visão sob demanda (tecla/menu) com repositórios recentes,
     última release/commit e resumo de contribuições (calendário/heatmap ou
@@ -516,7 +522,8 @@ estão à frente hoje.
   - Aceite: query limitada e paginada, cache isolado por identidade, UI
     PlainText, demo e testes de parsing/agregação/vazio/erro.
 
-- [ ] **P3.2.4 — Comentário inline em arquivo/linha** (`G`)
+- [x] **P3.2.4 — Comentário inline em arquivo/linha** (`G`)
+  - Feito: comando inline-comment ancorado em path/linha/head commit, seleção de arquivo e compositor no detalhe.
   - Depende: P1.1.3.
   - Área: helper (`inline-comment`), `Model.js`, `Panel.qml`, i18n, testes.
   - Fazer: no detalhe, expandir arquivo/hunk ou escolher linha elegível e
@@ -527,7 +534,8 @@ estão à frente hoje.
     GitLab), testes fake de sucesso/erro/validação/privacidade e fluxo QML de
     abrir compositor e cancelar/enviar.
 
-- [ ] **P3.2.5 — Dismiss de review e aprovação com comentário** (`M`)
+- [x] **P3.2.5 — Dismiss de review e aprovação com comentário** (`M`)
+  - Feito: reviewDetails no detalhe, dismiss-review confirmado e approve com corpo opcional.
   - Depende: P1.1.1.
   - Área: helper, `Model.js`, `Panel.qml`, i18n, testes.
   - Fazer: listar reviews com ID/estado no detalhe; permitir dismiss de review
@@ -539,7 +547,8 @@ estão à frente hoje.
 
 ### P3.3 Issues e inbox com ações
 
-- [ ] **P3.3.1 — Detalhe/preview de issue** (`M`)
+- [x] **P3.3.1 — Detalhe/preview de issue** (`M`)
+  - Feito: comando issue-detail e visão de issue no painel com corpo, labels, responsáveis e comentários.
   - Área: helper (`detail --kind issue` ou comando dedicado), `Model.js`,
     `Panel.qml`, i18n, testes.
   - Fazer: abrir issue selecionada (atribuída/menção/notificação) em visão de
@@ -549,7 +558,8 @@ estão à frente hoje.
   - Aceite: normalização/limites, privacidade de issue privada, demo/erro/
     cache e testes de modelo/helper/QML.
 
-- [ ] **P3.3.2 — Ações em issues atribuídas** (`M`)
+- [x] **P3.3.2 — Ações em issues atribuídas** (`M`)
+  - Feito: comandos issue-comment/state/edit e ações confirmadas de comentar, fechar/reabrir, labels e responsáveis.
   - Depende: P3.3.1.
   - Área: helper, `Panel.qml`, i18n, testes.
   - Fazer: comentar, fechar/reabrir, adicionar/remover label e assignee em
@@ -559,7 +569,8 @@ estão à frente hoje.
   - Aceite: testes fake de sucesso/erro/permissão/demo, limites de tamanho e
     atualização consistente de contadores/eventos.
 
-- [ ] **P3.3.3 — Inbox de notificações enriquecida** (`M`)
+- [x] **P3.3.3 — Inbox de notificações enriquecida** (`M`)
+  - Feito: reason/tipo/idade visíveis, filtros y/t e tokens reason:/type: na busca, com Model.filterInbox testado.
   - Área: helper, `Model.js`, `Panel.qml`, i18n, testes.
   - Fazer: exibir reason/tipo, idade, repo/owner e estado privado nas
     notificações; adicionar filtros/ordenação por reason/tipo e agrupamento
@@ -568,7 +579,8 @@ estão à frente hoje.
   - Aceite: fixtures de todos os reasons suportados, filtros combinados com
     foco/ocultos/busca, texto PlainText e testes de modelo/helper.
 
-- [ ] **P3.3.4 — Ações de notificação: mute/unsubscribe** (`P`)
+- [x] **P3.3.4 — Ações de notificação: mute/unsubscribe** (`P`)
+  - Feito: comando unsubscribe-thread com confirmação, remoção local e undo; atalho U.
   - Depende: P1.3.2.
   - Área: helper, `Panel.qml`, i18n, testes.
   - Fazer: adicionar mute/unsubscribe de thread de notificação com confirmação
@@ -579,7 +591,8 @@ estão à frente hoje.
 
 ### P3.4 GitLab completo
 
-- [ ] **P3.4.1 — Edição e ciclo de MR no GitLab** (`M`)
+- [x] **P3.4.1 — Edição e ciclo de MR no GitLab** (`M`)
+  - Feito: edit/ready GitLab (título, descrição, labels, responsáveis, revisores, draft/ready) e revoke approval.
   - Depende: P2.2.
   - Área: helper (`glab api`), `Model.js`, `Panel.qml`, i18n, testes.
   - Fazer: suportar editar título/descrição, labels/assignees/reviewers e
@@ -589,7 +602,8 @@ estão à frente hoje.
   - Aceite: testes fake de cada mutation, validação de campos/limites, erros
     de permissão e refresh de detalhe/lista.
 
-- [ ] **P3.4.2 — Review threads e mudanças pedidas no GitLab** (`G`)
+- [x] **P3.4.2 — Review threads e mudanças pedidas no GitLab** (`G`)
+  - Feito: discussões GitLab no detalhe + reply/resolve/unresolve e aprovação/revogação.
   - Depende: P3.4.1.
   - Área: helper, `Model.js`, `Panel.qml`, i18n, testes.
   - Fazer: buscar discussions/notas do MR com arquivo/linha/estado/resolução,
@@ -599,7 +613,8 @@ estão à frente hoje.
   - Aceite: parsing/limites de threads, mutations fake de reply/resolve/approve,
     rollback em erro, demo bloqueado e fluxo QML de thread.
 
-- [ ] **P3.4.3 — Inbox e recentes no GitLab** (`M`)
+- [x] **P3.4.3 — Inbox e recentes no GitLab** (`M`)
+  - Feito: todos GitLab como inbox com mark-read/undo e MRs recentes mergeados/fechados.
   - Depende: P2.2.
   - Área: helper (`glab api todos/...`), `Model.js`, `Panel.qml`, i18n, testes.
   - Fazer: buscar todos/notificações não lidas, menções/atribuições acessíveis e
@@ -609,7 +624,8 @@ estão à frente hoje.
   - Aceite: fixtures fake de todos/MRs recentes, ações confirmadas, isolamento
     de conta/host, privacidade e testes de modelo/helper.
 
-- [ ] **P3.4.4 — GitLab: queries, eventos, multi-conta e paridade final** (`M`)
+- [x] **P3.4.4 — GitLab: queries, eventos, multi-conta e paridade final** (`M`)
+  - Feito: queries extras validadas, eventos desktop no GitLab e descoberta multi-host/conta via config glab com cache isolado.
   - Depende: P3.4.1, P3.4.2, P3.4.3.
   - Área: helper, `Panel.qml`, `manifest.json`, i18n, testes.
   - Fazer: habilitar queries customizadas e eventos desktop (review/pipeline)
@@ -621,7 +637,8 @@ estão à frente hoje.
 
 ### P3.5 Qualidade, testes e entrega
 
-- [ ] **P3.5.1 — QML offscreen: detalhe, review e ciclo do PR** (`M`)
+- [x] **P3.5.1 — QML offscreen: detalhe, review e ciclo do PR** (`M`)
+  - Feito: fluxo QML offscreen cobre detalhe, threads, compositores, inline/dismiss/approve e ciclo do PR.
   - Área: `tests/qml/shell.qml`, `tests/qml/KeyboardPanel.qml`,
     `tests/run_qml.sh`.
   - Fazer: ampliar o fluxo offscreen para abrir detalhe, navegar threads,
@@ -631,7 +648,8 @@ estão à frente hoje.
   - Aceite: suíte QML cobre esses caminhos com checks determinísticos, sem rede/
     credenciais, e falha se algum fluxo/regressão quebrar.
 
-- [ ] **P3.5.2 — QML offscreen: inbox, docket, settings e local** (`M`)
+- [x] **P3.5.2 — QML offscreen: inbox, docket, settings e local** (`M`)
+  - Feito: fluxo QML cobre inbox/filtros/undo, docket, settings/pin, busca, insights e confirmações locais.
   - Área: `tests/qml/*`, `tests/run_qml.sh`.
   - Fazer: cobrir mark-read/mark-all com undo, docket drain/restore,
     busca/limpar busca, filtro/foco/ocultos, settings/pin, gerencial labels/
@@ -639,7 +657,8 @@ estão à frente hoje.
   - Aceite: fluxos com fake helper sem efeitos externos, contadores/estado
     verificados a cada passo e suíte estável em `QT_QPA_PLATFORM=offscreen`.
 
-- [ ] **P3.5.3 — Testes de layout, acessibilidade e regressão visual** (`M`)
+- [x] **P3.5.3 — Testes de layout, acessibilidade e regressão visual** (`M`)
+  - Feito: testes de layout/altura/gaps justificados, PlainText, Accessible e paridade de catálogos no QML/fontes.
   - Área: `tests/qml/*`, `tests/test_sources.py`, talvez harness de screenshot
     offscreen.
   - Fazer: validar invariantes geométricas do cabeçalho/ações (sem sobreposição,
@@ -649,7 +668,8 @@ estão à frente hoje.
   - Aceite: teste pega regressão de sobreposição/altura/quebra de layout e roda
     no CI sem compositor real.
 
-- [ ] **P3.5.4 — QA final, docs e release dos recursos P3** (`P`)
+- [x] **P3.5.4 — QA final, docs e release dos recursos P3** (`P`)
+  - Feito: suíte 82 testes + 136 checks QML verde, READMEs/CHANGELOG/TASKS atualizados e release v0.3.0.
   - Depende: P3.1–P3.4.
   - Área: READMEs, `CHALLENGE.md`, `TASKS.md`, `CHANGELOG.md`, CI, manifest.
   - Fazer: rodar `./tests/run.sh` + `omarchy plugin validate .` + checagem manual

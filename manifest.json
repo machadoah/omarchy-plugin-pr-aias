@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.machadoah.omarchy-plugin-pr-aias",
   "name": "PRaias",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "machadoah",
   "license": "MIT",
   "homepage": "https://github.com/machadoah/omarchy-plugin-pr-aias",
@@ -165,7 +165,7 @@
         "key": "platform",
         "type": "enum",
         "label": "Platform",
-        "description": "GitHub (via gh) or GitLab (via glab, first version). Switching in the panel account selector updates this together with host and account.",
+        "description": "GitHub (via gh) or GitLab (via glab). Switching in the panel account selector updates this together with host and account.",
         "options": [
           "github",
           "gitlab"

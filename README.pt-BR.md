@@ -34,19 +34,40 @@ configurado, lido, guardado ou passado em argumentos.
   selecionado, ações usam `HOST/OWNER/REPO`, e links canônicos, checks,
   notificações e `open`/`copy` são validados por host. Cache, estado de eventos,
   política e undo da inbox ficam isolados por host+conta.
-- **GitLab (primeira versão, opcional)**: defina `platform` como `gitlab` (ou
-  alterne no seletor de conta do painel) com `glab auth login` configurado.
-  Lista merge requests autorais e pedidos de review via `glab api`, resume o
-  pipeline principal e mapeia jobs para checks nomeados no detalhe; suporta
-  detalhe (descrição, branches, labels, responsáveis, revisores, sha) e ações
-  confirmadas **merge** (fixado no `sha`, squash/auto-merge/remover branch
-  opcionais), **close**, **reopen**, **approve** e **comment**. Caminhos de
-  projeto aninhados são suportados. Não suportado nesta primeira versão
-  (oculto no painel para GitLab): pedir mudanças, editar título/descrição/
-  labels/revisores, threads de review, seções inbox/recentes, queries
-  customizadas, draft/ready, eventos desktop e múltiplas contas GitLab por host
-  (o seletor usa a conta ativa do `glab`; `--account` precisa bater com ela).
-  Modo demo sempre usa GitHub.
+- **GitLab (opcional)**: defina `platform` como `gitlab` (ou alterne no seletor
+  de conta do painel) com `glab auth login` configurado. Lista merge requests
+  autorais e pedidos de review via `glab api`, resume o pipeline principal e
+  mapeia jobs para checks nomeados no detalhe; suporta detalhe (descrição,
+  branches, labels, responsáveis, revisores, sha), **merge** (fixado no `sha`,
+  squash/auto-merge/remover branch opcionais), **close**, **reopen**,
+  **approve**/revogar aprovação, **comment**, **edit** de título/corpo/labels/
+  responsáveis/revisores, draft/ready, discussões de review (listar, responder,
+  resolver/reabrir), todos pendentes como notificações da inbox (marcar lida/
+  desfazer), MRs recentes mergeados/fechados, parâmetros extras de query
+  (`--authored-query` / `--review-query`, ex. `labels=bug&milestone=v1`), eventos
+  desktop e múltiplos hosts/contas GitLab descobertos da config do `glab`.
+  Caminhos de projeto aninhados são suportados. O `glab` guarda um token por
+  host; pedir mudanças, comentário inline e dismiss-review continuam só no
+  GitHub e ficam ocultos no painel para GitLab. Modo demo sempre usa GitHub.
+- **Actions, alertas de segurança e insights de repos**: `v` abre um cartão de
+  insights sob demanda (repositórios recentes, última release/commit e heatmap
+  de contribuições de 14 dias) carregado por um comando `extras` separado e
+  cacheado, sem inflar o refresh normal da lista. A lista ganha também uma seção
+  **Actions** com workflow runs recentes (abrir URL, `A` reexecutar ou `x`
+  cancelar após confirmação) e **Alertas de segurança** resumindo alertas
+  abertos de Dependabot, code scanning e secret scanning por severidade,
+  respeitando filtro/foco/ocultos e privacidade de repo privado.
+- **Review inline**: escolha um arquivo no detalhe e pressione `I` (ou
+  **Comentário inline**) para postar comentário ancorado na linha do head
+  commit; **Dispensar review** e **Aprovar com comentário** têm fluxos de
+  confirmação/compositor. A seção de revisões lista autor/estado/corpo de cada
+  review.
+- **Issues e ações na inbox**: issues atribuídas/mencionadas abrem um detalhe
+  (corpo, etiquetas, responsáveis, comentários recentes) com ações confirmadas
+  de comentar, fechar/reabrir e adicionar/remover etiqueta/responsável.
+  Notificações expõem reason/tipo/idade e podem ser filtradas com `y` (motivo),
+  `t` (tipo) ou tokens `reason:`/`type:`; `U` silencia/descadastra uma thread de
+  notificação com confirmação e o mesmo undo local do mark-read.
 - **Relatório Ask agent**: no detalhe pressione `i` (ou **Perguntar ao
   agente**) para gerar e copiar um prompt limitado em Markdown ou JSON
   (`agentReportFormat`) com schema `omarchy-prs-agent-report/v1` e aviso
@@ -227,6 +248,9 @@ Teclado no painel:
 | `p` | fixar/soltar o painel (ignora cliques fora enquanto fixado) |
 | `s` | alternar ordenação: status → data → atualização → mais antigos |
 | `g` | alternar agrupamento: dono → repositório → desligado |
+| `y` / `t` | alternar filtro de motivo / tipo da inbox |
+| `U` | silenciar/descadastrar a notificação selecionada (confirmar) |
+| `v` | abrir/fechar cartão de repositórios/contribuições |
 | `F` | ligar/desligar modo foco (`focusOwners`) |
 | `z` | drenar/snoozar o PR selecionado até ele mudar (`updatedAt`/head) |
 | `Z` | restaurar todos os PRs drenados da conta ativa |
@@ -277,7 +301,7 @@ Settings > Plugins:
 | `openLinks` | `browser` | `browser` (xdg-open) ou `webapp` (omarchy-launch-webapp). |
 | `maxItems` | `50` | Máximo de PRs por seção (10–300, paginado em lotes de 100). |
 | `filterOwner` | `""` | Dono selecionado no filtro; vazio = todos. Atualizado pelo painel. |
-| `platform` | `github` | `github` (via `gh`) ou `gitlab` (via `glab`, primeira versão). Atualizado pelo seletor de conta do painel. |
+| `platform` | `github` | `github` (via `gh`) ou `gitlab` (via `glab`). Atualizado pelo seletor de conta do painel. |
 | `host` | `github.com` | Hostname GitHub/GitLab (HTTPS, sem scheme/path/porta), ex. `ghe.example.com` ou `gitlab.example.com`; GitLab usa `gitlab.com` por padrão. Autentique com `gh auth login --hostname <host>` ou `glab auth login --hostname <host>`. |
 | `account` | `""` | Login no host selecionado; vazio usa a conta ativa do `gh`. Atualizado pelo seletor de conta/host do painel. |
 | `sortBy` | `status` | `status`, `date`, `updated`, `age` ou `clock` (mais antigos primeiro). Alternar com `s`. |
@@ -404,13 +428,13 @@ trocar entre contas do mesmo host altera a conta ativa global do `gh`
 assuntos issue/PR; assuntos não suportados são descartados do payload. O fluxo local exige o repositório já clonado em um dos diretórios de `localRoot` (sem
 auto-clone; checkouts symlink são ignorados; worktrees ficam no primeiro
 diretório) e o editor não aceita argumentos.
-Escopo da primeira versão GitLab: uma conta `glab` ativa por host (`--account` precisa
-bater; troque com `glab auth login`), MRs autorais e review requests via
-`reviewer_username`, checks do pipeline/jobs, e ações merge/close/reopen/
-approve/comment; pedir mudanças, edições de label/responsável/revisor/título/
-corpo, threads de review, inbox/recentes, eventos desktop, draft/ready e
-queries customizadas ainda não são suportados no GitLab. Modo demo sempre usa
-`github.com`.
+GitLab usa um token `glab` por host configurado e descobre hosts/contas extras
+da config do `glab`; a troca usa arquivos de cache/estado isolados. São
+suportados MRs autorais, review requests, checks de pipeline/jobs, merge/close/
+reopen/approve/unapprove/comment, edições de título/corpo/label/responsável/
+revisor, draft/ready, discussões de review, todos pendentes e MRs recentes
+mergeados/fechados; pedir mudanças, comentário inline e dismiss-review seguem
+só no GitHub. Modo demo sempre usa `github.com`.
 
 Falhas e rate limit usam backoff progressivo (1m → 2m → 4m… teto 15m) e leem
 `Retry-After`/`X-RateLimit-Reset` do `gh api --include` mais o campo `rateLimit`

@@ -174,6 +174,16 @@ Panel {
   property var extras: null
   property bool extrasLoading: false
   property bool insightsOpen: false
+  readonly property var contributionDays: {
+    if (!extras || !extras.contributions || !extras.contributions.weeks) return []
+    var out = []
+    var weeks = extras.contributions.weeks
+    for (var i = 0; i < weeks.length; i++) {
+      var days = weeks[i].days || []
+      for (var j = 0; j < days.length; j++) out.push(days[j])
+    }
+    return out.slice(-14)
+  }
   property string sortMode: "status"
   property string groupBy: "owner"
   property string searchQuery: ""
@@ -5732,6 +5742,22 @@ Panel {
                 font.family: root.contentFontFamily
                 font.pixelSize: Style.font.bodySmall
                 font.bold: true
+              }
+              Row {
+                visible: root.contributionDays.length > 0
+                spacing: Style.space(2)
+                Repeater {
+                  model: root.contributionDays
+                  Rectangle {
+                    required property var modelData
+                    width: Style.space(10)
+                    height: Style.space(10)
+                    radius: 2
+                    color: modelData.count > 0
+                      ? Util.alpha(root.accentColor, Math.min(1, 0.25 + modelData.count * 0.15))
+                      : Util.alpha(root.contentForeground, 0.08)
+                  }
+                }
               }
               Text {
                 visible: root.extras && root.extras.warning !== ""

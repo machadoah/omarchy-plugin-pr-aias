@@ -3,10 +3,14 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-31
 
 ### Fixed
 
+- Header no longer overlaps: the title/updated block and action row are
+  separate rows, actions use internal width with a compact external gap, all
+  header/detail/issue buttons share equal heights per row, and the header
+  heading is **PRaias** in every locale.
 - Detail `l` now opens the local checkout: `PanelKeyCatcher` maps plain
   `l`/Right to a horizontal move, so the detail view handles `dx > 0` as
   `local-open` instead of swallowing the key.
@@ -18,6 +22,28 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 
 ### Added
 
+- P3 top-1 release: consistent **PRaias** branding in manifest/READMEs/panel/
+  notifications; refreshed demo screenshots (`assets/panel.png`,
+  `detail.png`, `filter.png`); cached on-demand `extras` command adding an
+  **Actions** section (workflow runs, open URL, confirm-first rerun/cancel),
+  **Security alerts** section (Dependabot/code-scanning/secret-scanning by
+  severity) and a `v` insights card with recent repositories, latest release/
+  commit and a 14-day contribution heatmap.
+- Inline review comments anchored to file/line/head commit (`I` in detail),
+  review details list, dismiss-review and approve-with-comment flows, with
+  helper validation and demo blocking.
+- Issue detail view with confirm-first comment, close/reopen and label/
+  assignee add/remove actions; enriched inbox display/filters (`y` reason,
+  `t` type, `reason:`/`type:` search tokens) and notification mute/
+  unsubscribe (`U`) with confirmation and local undo.
+- GitLab parity expansion: title/body/label/assignee/reviewer edits, draft/
+  ready, revoke approval, review discussions list/reply/resolve/reopen,
+  pending todos as inbox with mark-read/undo, recent merged/closed MRs, custom
+  query parameters, desktop events and multi-host/account discovery from glab
+  config with isolated cache/state.
+- Offscreen QML flow expanded to 136 checks covering detail/review/cycle,
+  inline/dismiss/approve composers, issue detail/actions, inbox filters/undo,
+  actions/alerts/insights, docket and layout/accessibility invariants.
 - Inline review actions in the PR detail: **Comment** (`C`) and **Request
   changes** (`R`) with a composer (comment body required, request-changes body
   optional, validated and capped at 2000 chars); only shown on other people's
@@ -152,8 +178,8 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   offscreen Quickshell QML flow test (`tests/qml`, 38 checks) covering
   open/close, keyboard filter, click-outside, settings, pin, detail and
   merge/close confirmations with demo data only.
-- 72 tests (37 helper, 28 model, 7 static source/i18n/manifest) plus the
-  offscreen QML flow suite; catalog parity now covers en, pt-BR and es.
+- 82 tests (43 helper, 31 model, 8 static source/i18n/manifest) plus the
+  offscreen QML flow suite (136 checks); catalog parity covers en, pt-BR and es.
 
 ## [0.2.0] - 2026-12-30
 
