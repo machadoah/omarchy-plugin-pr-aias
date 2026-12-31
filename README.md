@@ -47,6 +47,16 @@ configured, read, stored or passed as an argument.
   draft conversion, desktop events, and multiple GitLab accounts per host
   (the selector uses the active `glab` account; `--account` must match it).
   Demo mode always uses GitHub.
+- **Docket prioritization**: separate "Waiting for your review" (waiting on
+  you) from "Your pull requests (waiting on others)", show `waiting <age>` and
+  an `overdue` marker on review requests past `docketDueHours` (configurable,
+  default 24h), and sort by review clock (`clock`). Press `z` to snooze/drain
+  the selected PR until its `updatedAt` or head SHA changes, and `Z` to restore
+  all snoozed PRs for the account. Snoozed state lives per
+  platform/host/account in `docket-<key>.json` and is applied to fresh, cached
+  and stale lists; snoozed PRs disappear from sections, bar count and
+  notifications, and come back automatically when they change. Overdue/snoozed
+  counts appear only in the panel footer, never as extra bar pollution.
 - **Persistent owner filter** (`f`): all, `@you` or an organization in your
   PRs. Stored in `shell.json` (`filterOwner`) and applied globally to the bar,
   tooltip and notifications.
@@ -175,6 +185,8 @@ Keyboard in the panel:
 | `s` | Cycle sort: status → date (created) → recently updated → oldest |
 | `g` | Cycle group: owner → repository → off |
 | `F` | Toggle focus mode (`focusOwners`) |
+| `z` | Snooze/drain the selected PR until it changes (`updatedAt`/head) |
+| `Z` | Restore all snoozed PRs for the active account |
 | `r` | Refresh now |
 | `Esc` | Clear search, close filter, go back from detail or close the panel |
 
@@ -218,7 +230,8 @@ Settings > Plugins:
 | `platform` | `github` | `github` (via `gh`) or `gitlab` (via `glab`, first version). Updated by the panel account selector. |
 | `host` | `github.com` | GitHub/GitLab hostname (HTTPS, no scheme/path/port), e.g. `ghe.example.com` or `gitlab.example.com`; GitLab defaults to `gitlab.com`. Authenticate with `gh auth login --hostname <host>` or `glab auth login --hostname <host>` first. |
 | `account` | `""` | Login to use on the selected host; empty uses the active `gh` account. Updated by the panel account/host selector. |
-| `sortBy` | `status` | `status`, `date`, `updated` or `age`. Cycle with `s`. |
+| `sortBy` | `status` | `status`, `date`, `updated`, `age` or `clock` (oldest waiting first). Cycle with `s`. |
+| `docketDueHours` | `24` | Review requests waiting longer than this many hours (1–720) are marked overdue in the docket view. |
 | `groupBy` | `owner` | `owner`, `repo` or `none`. Cycle with `g`. |
 | `focusMode` | `false` | Restrict panel/bar/notifications to `focusOwners`. Empty list is a no-op. |
 | `focusOwners` | `[]` | Focus rules: `["acme", "beta/repo", "!acme/secret"]`. |
@@ -284,6 +297,10 @@ by argv without a shell:
   `PATCH /notifications/threads/{id}` / `PUT /notifications`, never without
   confirmation; `undo-read --thread-id ID|all` only restores locally from the
   per-account undo snapshot (no GitHub mutation).
+- `docket-drain --repo --number --updated-at --head-sha` /
+  `docket-undrain --all|--repo --number`: per-account snooze state; `list`
+  filters matching PRs and drops the entry when `updatedAt` or `headSha`
+  changes.
 - `open` / `copy`: launch/copy only URLs validated against the selected host
   and platform (`https://<host>/.../pull/...`, `.../-/merge_requests/...`,
   `.../-/issues/...`).
@@ -304,7 +321,9 @@ Cache, event state, inbox undo and backoff policy live in
 `policy-<login>.json`, `inbox-<login>.json` on github.com;
 `cache-<host>_<login>.json` and matching `state-`/`policy-`/`inbox-` files on
 Enterprise hosts; `cache-gitlab_<host>_<login>.json` and
-`policy-gitlab_<host>_<login>.json` for GitLab). The account list comes from
+`policy-gitlab_<host>_<login>.json` for GitLab; snoozed PRs live in
+`docket-<key>.json` using the same per-account key, including
+`docket-gitlab_<host>_<login>.json`). The account list comes from
 `gh auth status --json hosts`; no token is read or stored. A short fresh cache
 avoids duplicate requests across monitors. Events are emitted only by the
 request that advances the state, so notifications do not repeat.
@@ -337,7 +356,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 66 tests: helper contract tests against a fake `gh` on `PATH`,
+The suite has 68 tests: helper contract tests against a fake `gh` on `PATH`,
 pure model tests in Node, and static source/i18n/manifest checks. CI runs the
 same script on GitHub Actions.
 

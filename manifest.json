@@ -53,6 +53,7 @@
       "host": "github.com",
       "account": "",
       "sortBy": "status",
+      "docketDueHours": 24,
       "groupBy": "owner",
       "focusMode": false,
       "focusOwners": [],
@@ -189,9 +190,20 @@
           "status",
           "date",
           "updated",
-          "age"
+          "age",
+          "clock"
         ],
         "defaultValue": "status"
+      },
+      {
+        "key": "docketDueHours",
+        "type": "integer",
+        "label": "Docket overdue threshold (hours)",
+        "description": "Review requests waiting for your review longer than this are marked overdue in the docket view (1 to 720 hours).",
+        "min": 1,
+        "max": 720,
+        "step": 1,
+        "defaultValue": 24
       },
       {
         "key": "groupBy",

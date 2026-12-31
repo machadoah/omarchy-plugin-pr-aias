@@ -47,6 +47,16 @@ configurado, lido, guardado ou passado em argumentos.
   customizadas, draft/ready, eventos desktop e múltiplas contas GitLab por host
   (o seletor usa a conta ativa do `glab`; `--account` precisa bater com ela).
   Modo demo sempre usa GitHub.
+- **Priorização tipo Docket**: separa "Aguardando sua revisão" (esperando por
+  você) de "Seus pull requests (aguardando outros)", mostra `aguardando <idade>`
+  e marcador `atrasado` em review requests acima de `docketDueHours` (prazo
+  configurável, padrão 24h), e ordena pelo relógio de review (`clock`). `z`
+  drena/snooza o PR selecionado até mudar (`updatedAt`/head SHA) e `Z` restaura
+  todos os drenados da conta. O estado fica por plataforma/host/conta em
+  `docket-<key>.json` e é aplicado em listas fresh/cache/stale; PRs drenados
+  somem das seções, contagem da barra e notificações e voltam automaticamente
+  quando mudam. Contadores de atrasados/drenados aparecem só no rodapé do
+  painel, sem poluir a barra.
 - **Filtro persistente por dono** (`f`): todos, `@você` ou uma organização
   presente nos PRs; salvo em `shell.json` (`filterOwner`) e aplicado
   globalmente.
@@ -173,6 +183,8 @@ Teclado no painel:
 | `s` | alternar ordenação: status → data → atualização → mais antigos |
 | `g` | alternar agrupamento: dono → repositório → desligado |
 | `F` | ligar/desligar modo foco (`focusOwners`) |
+| `z` | drenar/snoozar o PR selecionado até ele mudar (`updatedAt`/head) |
+| `Z` | restaurar todos os PRs drenados da conta ativa |
 | `r` | atualizar agora |
 | `Esc` | limpar busca, fechar filtro, voltar do detalhe ou fechar o painel |
 
@@ -217,7 +229,8 @@ Settings > Plugins:
 | `platform` | `github` | `github` (via `gh`) ou `gitlab` (via `glab`, primeira versão). Atualizado pelo seletor de conta do painel. |
 | `host` | `github.com` | Hostname GitHub/GitLab (HTTPS, sem scheme/path/porta), ex. `ghe.example.com` ou `gitlab.example.com`; GitLab usa `gitlab.com` por padrão. Autentique com `gh auth login --hostname <host>` ou `glab auth login --hostname <host>`. |
 | `account` | `""` | Login no host selecionado; vazio usa a conta ativa do `gh`. Atualizado pelo seletor de conta/host do painel. |
-| `sortBy` | `status` | `status`, `date`, `updated` ou `age`. Alternar com `s`. |
+| `sortBy` | `status` | `status`, `date`, `updated`, `age` ou `clock` (mais antigos primeiro). Alternar com `s`. |
+| `docketDueHours` | `24` | Review requests aguardando mais que essas horas (1–720) ficam marcados como atrasados na visão Docket. |
 | `groupBy` | `owner` | `owner`, `repo` ou `none`. Alternar com `g`. |
 | `focusMode` | `false` | Restringe painel/barra/notificações a `focusOwners`. Lista vazia não altera nada. |
 | `focusOwners` | `[]` | Regras de foco: `["acme", "beta/repo", "!acme/secret"]`. |
@@ -284,6 +297,10 @@ shell:
   `PATCH /notifications/threads/{id}` / `PUT /notifications`, nunca sem
   confirmação; `undo-read --thread-id ID|all` só restaura localmente pelo
   snapshot de undo por conta (sem mutation no GitHub).
+- `docket-drain --repo --number --updated-at --head-sha` /
+  `docket-undrain --all|--repo --number`: estado de snooze por conta; `list`
+  filtra PRs correspondentes e remove a entrada quando `updatedAt` ou
+  `headSha` mudam.
 - `open` / `copy`: abrem/copiam apenas URLs validadas contra o host e
   plataforma selecionados (`https://<host>/.../pull/...`,
   `.../-/merge_requests/...`, `.../-/issues/...`).
@@ -304,7 +321,8 @@ conta do `gh` (`cache-<login>.json`, `state-<login>.json`, `policy-<login>.json`
 `inbox-<login>.json` em github.com; `cache-<host>_<login>.json` e arquivos
 `state-`/`policy-`/`inbox-` equivalentes em hosts Enterprise;
 `cache-gitlab_<host>_<login>.json` e `policy-gitlab_<host>_<login>.json` para
-GitLab). A lista de contas
+GitLab; PRs drenados ficam em `docket-<key>.json` usando a mesma chave por
+conta, inclusive `docket-gitlab_<host>_<login>.json`). A lista de contas
 vem de `gh auth status --json hosts`; nenhum token é lido ou salvo. Um cache
 curto evita requisições duplicadas entre monitores. Eventos saem só na
 requisição que avança o estado, então notificações não repetem.
@@ -337,7 +355,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 66 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
+A suíte tem 68 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
 em Node e checagens estáticas de fontes/i18n/manifest. O CI roda o mesmo script
 no GitHub Actions.
 

@@ -98,8 +98,17 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   GitLab actions (request changes, edits, review threads, inbox, ready/draft)
   are hidden in the panel and rejected clearly by the helper. Demo mode stays
   on GitHub.
-- 66 tests (new fake `glab` helper test covering list/detail/pipelines/actions/
-  cache/errors/platform URLs and model test for GitLab URLs/platform).
+- Docket-style prioritization: review requests show waiting age and an
+  `overdue` marker against the new `docketDueHours` setting (default 24h);
+  authored PRs are labelled as waiting on others; new `clock` sort orders by
+  oldest created; the footer shows overdue/snoozed counts without changing the
+  bar badge or active state. `z` snoozes/drains the selected PR until its
+  `updatedAt` or head SHA changes, `Z` restores all snoozed PRs; helper
+  commands `docket-drain`/`docket-undrain` persist per-account state in
+  `docket-<key>.json` (including GitLab), filter cached and fresh lists, prune
+  the drain when the PR changes and compute events on the filtered list.
+- 68 tests (new helper Docket state/return-on-change/account-isolation test and
+  model clock/overdue/bar-inert test).
 
 ## [0.2.0] - 2026-12-30
 

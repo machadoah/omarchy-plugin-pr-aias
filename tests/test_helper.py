@@ -1963,6 +1963,26 @@ class HelperTest(unittest.TestCase):
         self.assertTrue(cached["cacheHit"])
         self.assertEqual(len([c for c in self.glab_calls() if c["argv"][1].startswith("merge_requests?")]), 2)
 
+        gl_drain = self.run_helper(
+            "docket-drain", "--platform", "gitlab", "--repo", "group/project", "--number", "5",
+            "--updated-at", "2026-12-29T10:00:00Z", "--head-sha", "c" * 40,
+        )
+        self.assertTrue(gl_drain["ok"])
+        gl_hidden = self.run_helper(
+            "list", "--platform", "gitlab", "--limit", "10", "--cache-seconds", "60"
+        )
+        self.assertEqual([item["number"] for item in gl_hidden["authored"]], [6])
+        self.assertEqual(gl_hidden["snoozedCount"], 1)
+        self.assertTrue((self.state_dir / "docket-gitlab_gitlab.com_gluser.json").exists())
+        gl_restore = self.run_helper(
+            "docket-undrain", "--platform", "gitlab", "--all"
+        )
+        self.assertEqual(gl_restore["restored"], 1)
+        gl_back = self.run_helper(
+            "list", "--platform", "gitlab", "--limit", "10", "--cache-seconds", "60"
+        )
+        self.assertEqual(sorted(item["number"] for item in gl_back["authored"]), [5, 6])
+
         detail = self.run_helper(
             "detail", "--platform", "gitlab", "--repo", "group/project", "--number", "5"
         )
@@ -2102,6 +2122,111 @@ class HelperTest(unittest.TestCase):
             "list", "--platform", "gitlab", "--limit", "10", "--cache-seconds", "0", env=env,
         )
         self.assertEqual(missing["error"], "glab_missing")
+
+    def test_docket_drain_returns_on_change_per_account_and_reset(self):
+        review_pr = pr_node(10, "Review me", author="bob", updated="2026-12-29T09:00:00Z", head="b" * 40)
+        authored_pr = pr_node(20, "Mine", author="tester", updated="2026-12-29T10:00:00Z", head="a" * 40)
+        scenario = {"list": self.list_response([authored_pr], [review_pr])}
+        self.set_scenario(scenario)
+        first = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertEqual(len(first["authored"]), 1)
+        self.assertEqual(len(first["reviewRequests"]), 1)
+        self.assertEqual(first["snoozedCount"], 0)
+
+        invalid_cases = (
+            ("docket-drain", "--repo", "acme/app", "--number", "10"),
+            ("docket-drain", "--repo", "acme/app", "--number", "10", "--head-sha", "zzz"),
+            ("docket-drain", "--repo", "acme/app;rm", "--number", "10", "--updated-at", "2026-12-29T09:00:00Z"),
+            ("docket-drain", "--repo", "acme/app", "--number", "0", "--updated-at", "2026-12-29T09:00:00Z"),
+        )
+        calls_before = len(self.gh_calls())
+        for args in invalid_cases:
+            res = self.run_helper(*args)
+            self.assertEqual(res["error"], "bad_request", args)
+        demo = self.run_helper(
+            "--demo", "docket-drain", "--repo", "acme/app", "--number", "10",
+            "--updated-at", "2026-12-29T09:00:00Z",
+        )
+        self.assertEqual(demo["error"], "action_failed")
+        self.assertEqual(len(self.gh_calls()), calls_before)
+
+        drained = self.run_helper(
+            "docket-drain", "--repo", "acme/app", "--number", "10",
+            "--updated-at", "2026-12-29T09:00:00Z", "--head-sha", "b" * 40,
+        )
+        self.assertTrue(drained["ok"])
+        self.assertEqual(drained["snoozedCount"], 1)
+        docket_file = self.state_dir / "docket-tester.json"
+        self.assertTrue(docket_file.exists())
+        self.assertEqual(stat.S_IMODE(docket_file.stat().st_mode), 0o600)
+        state = json.loads(docket_file.read_text(encoding="utf-8"))
+        self.assertEqual(state["drained"]["acme/app#10"]["updatedAt"], "2026-12-29T09:00:00Z")
+        self.assertEqual(state["drained"]["acme/app#10"]["headSha"], "b" * 40)
+
+        hidden = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertEqual(len(hidden["authored"]), 1)
+        self.assertEqual(hidden["reviewRequests"], [])
+        self.assertEqual(hidden["snoozedCount"], 1)
+        self.assertEqual(hidden["snoozedHidden"], 1)
+        self.assertEqual(hidden["events"], [])
+
+        cached = self.run_helper("list", "--limit", "10", "--cache-seconds", "60")
+        self.assertTrue(cached["cacheHit"])
+        self.assertEqual(cached["reviewRequests"], [])
+        self.assertEqual(cached["snoozedCount"], 1)
+
+        # PR comes back when updatedAt changes and the drain entry is pruned.
+        updated_pr = dict(review_pr, updatedAt="2026-12-29T10:30:00Z")
+        self.set_scenario({"list": self.list_response([authored_pr], [updated_pr])})
+        returned = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertEqual(len(returned["reviewRequests"]), 1)
+        self.assertEqual(returned["snoozedCount"], 0)
+        self.assertTrue(any(ev["kind"] == "review_request" for ev in returned["events"]))
+        state = json.loads(docket_file.read_text(encoding="utf-8"))
+        self.assertEqual(state["drained"], {})
+
+        # Head change also brings it back even if updatedAt is unchanged.
+        self.run_helper(
+            "docket-drain", "--repo", "acme/app", "--number", "10",
+            "--updated-at", "2026-12-29T10:30:00Z", "--head-sha", "b" * 40,
+        )
+        head_changed = dict(updated_pr, sha="c" * 40)
+        # pr_node uses head to build headSha; rebuild with new head and same updatedAt.
+        head_changed = pr_node(10, "Review me", author="bob", updated="2026-12-29T10:30:00Z", head="c" * 40)
+        self.set_scenario({"list": self.list_response([authored_pr], [head_changed])})
+        returned_head = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertEqual(len(returned_head["reviewRequests"]), 1)
+        self.assertEqual(returned_head["snoozedCount"], 0)
+
+        # Snoozed state is per account and reset works per account.
+        self.run_helper(
+            "docket-drain", "--repo", "acme/app", "--number", "20",
+            "--updated-at", "2026-12-29T10:00:00Z", "--head-sha", "a" * 40,
+        )
+        self.assertEqual(
+            len(self.run_helper("list", "--limit", "10", "--cache-seconds", "0")["authored"]), 0
+        )
+        self.set_scenario({"login": "other", "list": self.list_response([authored_pr], [review_pr])})
+        other = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
+        self.assertEqual(len(other["authored"]), 1)
+        self.assertEqual(len(other["reviewRequests"]), 1)
+        self.assertEqual(other["snoozedCount"], 0)
+        self.assertFalse((self.state_dir / "docket-other.json").exists())
+        self.assertTrue((self.state_dir / "docket-tester.json").exists())
+
+        self.set_scenario({"login": "tester", "list": self.list_response([authored_pr], [review_pr])})
+        restored = self.run_helper("docket-undrain", "--all")
+        self.assertTrue(restored["ok"])
+        self.assertEqual(restored["restored"], 1)
+        back = self.run_helper("list", "--limit", "10", "--cache-seconds", "60")
+        self.assertEqual(len(back["authored"]), 1)
+        self.assertEqual(back["snoozedCount"], 0)
+        self.assertEqual(
+            json.loads((self.state_dir / "docket-tester.json").read_text(encoding="utf-8"))["drained"],
+            {},
+        )
+        missing = self.run_helper("docket-undrain", "--repo", "acme/app", "--number", "20")
+        self.assertEqual(missing["error"], "not_found")
 
     def test_demo_mode_serves_fixture_and_blocks_actions_without_gh(self):
         self.set_scenario({})

@@ -22,8 +22,8 @@ estão à frente hoje.
 | --- | --- | --- | --- |
 | P0 | Paridade mínima com os líderes | 12 | 12 |
 | P1 | Review e ciclo completo do PR | 9 | 9 |
-| P2 | Paridade estrutural e expansão | 7 | 2 |
-| **Total** | | **28** | **23** |
+| P2 | Paridade estrutural e expansão | 7 | 3 |
+| **Total** | | **28** | **24** |
 
 ---
 
@@ -349,12 +349,25 @@ estão à frente hoje.
     erros/URLs) e Model; README documenta requisitos, escopo e limitações.
   - Aceite atendido.
 
-- [ ] **P2.3 — Priorização tipo Docket (review clock, snooze/drain)** (`M`)
-  - Fazer: separar “esperando por mim” de “esperando por outros”, ordenar por
-    idade, marcar overdue por prazo configurável, drenar/snooze um PR até ele
-    mudar (`updatedAt`/head), tudo persistido por conta e respeitando filtro.
-  - Aceite: PR drenado volta quando muda; reset por conta; testes de modelo e
-    estado; UI clara sem poluir a barra.
+- [x] **P2.3 — Priorização tipo Docket (review clock, snooze/drain)** (`M`)
+  - Feito: seções separam “Waiting for your review” (esperando por mim) de
+    “Your pull requests (waiting on others)”; cada review request mostra
+    `waiting <idade>` e `overdue` quando passa do prazo configurável
+    `docketDueHours` (padrão 24h, 1–720); novo modo de ordenação `clock` ordena
+    por `createdAt` mais antigo; footer mostra contagem de overdue e drenados
+    sem alterar badge/estado ativo/tooltip da barra; `z` drena o PR selecionado
+    até ele mudar e `Z` restaura todos os drenados; helper `docket-drain`
+    guarda fingerprint `updatedAt`/`headSha` em `docket-<chave-da-conta>.json`
+    (arquivo `600`, por plataforma/host/conta, inclusive `docket-gitlab_...`),
+    filtra authored/reviewRequests em fresh/cache/stale e remove o dreno
+    automaticamente quando `updatedAt` ou `headSha` muda (PR volta e pode
+    notificar); `docket-undrain --all`/`--repo --number` restaura por conta;
+    eventos são calculados sobre a lista filtrada; filtro/foco/ocultos/busca
+    continuam aplicados; Model `docketInfo`/`docketOverdueCount` e
+    `snoozedCount`; i18n en/pt-BR; testes de helper (drenar, cache hit, volta
+    por updatedAt/head, isolamento/reset por conta, GitLab, validação/demo) e
+    modelo (clock, overdue, dueHours, barra sem poluição).
+  - Aceite atendido.
 
 - [ ] **P2.4 — Fluxo local: worktree/checkout/abrir no editor-agente** (`M`)
   - Fazer: detectar checkout local do repo do PR selecionado, oferecer copiar

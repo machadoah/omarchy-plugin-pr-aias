@@ -1153,6 +1153,195 @@ def apply_inbox_restore(payload, path, key, now=None):
     return out
 
 
+def docket_state_path(path, key):
+    return os.path.join(path, "docket-%s.json" % key)
+
+
+def read_docket_state(path, key, now=None):
+    now = time.time() if now is None else now
+    data = read_json_file(docket_state_path(path, key), 512 * 1024)
+    out = {"drained": {}}
+    raw = data.get("drained") if isinstance(data, dict) and isinstance(data.get("drained"), dict) else {}
+    for item_key, entry in raw.items():
+        if not isinstance(entry, dict):
+            continue
+        text_key = str(item_key or "").strip()
+        if "#" not in text_key:
+            continue
+        repo, number = text_key.rsplit("#", 1)
+        if not valid_repo(repo) or not valid_number(number):
+            continue
+        updated_at = clean_text(entry.get("updatedAt"), 40)
+        head_sha = str(entry.get("headSha") or "").strip().lower()
+        if head_sha and not SHA_RE.match(head_sha):
+            head_sha = ""
+        if not updated_at and not head_sha:
+            continue
+        out["drained"][text_key] = {
+            "updatedAt": updated_at,
+            "headSha": head_sha,
+            "drainedAt": clean_text(entry.get("drainedAt"), 40),
+            "platform": clip_identifier(entry.get("platform"), 16) or "github",
+        }
+        if len(out["drained"]) >= 200:
+            break
+    return out
+
+
+def write_docket_state(path, key, state):
+    write_json_file(docket_state_path(path, key), state)
+
+
+def docket_item_key(item):
+    if not isinstance(item, dict):
+        return ""
+    repo = valid_repo(item.get("repo"))
+    number = valid_number(item.get("number"))
+    return "%s#%d" % (repo, number) if repo and number else ""
+
+
+def docket_entry_matches(entry, item):
+    if not isinstance(entry, dict) or not isinstance(item, dict):
+        return False
+    stored_updated = str(entry.get("updatedAt") or "")
+    current_updated = str(item.get("updatedAt") or "")
+    stored_sha = str(entry.get("headSha") or "").lower()
+    current_sha = str(item.get("headSha") or "").lower()
+    if stored_updated and current_updated and stored_updated != current_updated:
+        return False
+    if stored_sha and current_sha and stored_sha != current_sha:
+        return False
+    return bool(stored_updated or stored_sha)
+
+
+def apply_docket_filter(payload, path, key, now=None):
+    if not isinstance(payload, dict):
+        return payload
+    now = time.time() if now is None else now
+    state = read_docket_state(path, key, now)
+    drained = state["drained"]
+    if not drained:
+        out = dict(payload)
+        out["snoozedCount"] = 0
+        out["snoozedHidden"] = 0
+        return out
+    authored = [item for item in (payload.get("authored") or []) if isinstance(item, dict)]
+    reviews = [item for item in (payload.get("reviewRequests") or []) if isinstance(item, dict)]
+    current = {}
+    for item in authored + reviews:
+        item_key = docket_item_key(item)
+        if item_key:
+            current[item_key] = item
+    keep_hidden = set()
+    changed = False
+    for item_key, entry in list(drained.items()):
+        item = current.get(item_key)
+        if item is None:
+            continue
+        if docket_entry_matches(entry, item):
+            keep_hidden.add(item_key)
+        else:
+            drained.pop(item_key, None)
+            changed = True
+    if changed:
+        write_docket_state(path, key, state)
+    filtered_authored = [item for item in authored if docket_item_key(item) not in keep_hidden]
+    filtered_reviews = [item for item in reviews if docket_item_key(item) not in keep_hidden]
+    out = dict(payload)
+    out["authored"] = filtered_authored
+    out["reviewRequests"] = filtered_reviews
+    removed_authored = len(authored) - len(filtered_authored)
+    removed_reviews = len(reviews) - len(filtered_reviews)
+    out["totalAuthored"] = max(
+        len(filtered_authored),
+        int_or_zero(payload.get("totalAuthored")) - removed_authored,
+    )
+    out["totalReviewRequests"] = max(
+        len(filtered_reviews),
+        int_or_zero(payload.get("totalReviewRequests")) - removed_reviews,
+    )
+    out["snoozedCount"] = len(drained)
+    out["snoozedHidden"] = removed_authored + removed_reviews
+    return out
+
+
+def finalize_github_payload(payload, path, key, host, now=None):
+    restored = apply_inbox_restore(payload, path, key, now)
+    return apply_docket_filter(restored, path, key, now)
+
+
+def docket_identity(args):
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if platform == "gitlab":
+        host, login, _accounts = resolve_gitlab_identity(
+            getattr(args, "host", ""), getattr(args, "account", "")
+        )
+    else:
+        host, login, _accounts = resolve_identity(
+            getattr(args, "host", ""), getattr(args, "account", "")
+        )
+    return platform, host, login, account_key(host, login, platform)
+
+
+def cmd_docket_drain(args):
+    demo_block(args)
+    repo = valid_repo(getattr(args, "repo", ""))
+    number = valid_number(getattr(args, "number", ""))
+    if not repo or not number:
+        raise HelperError("bad_request", "invalid repository or number")
+    updated_at = clean_text(getattr(args, "updated_at", ""), 40)
+    head_sha = str(getattr(args, "head_sha", "") or "").strip().lower()
+    if head_sha and not SHA_RE.match(head_sha):
+        raise HelperError("bad_request", "invalid head sha")
+    if not updated_at and not head_sha:
+        raise HelperError("bad_request", "missing change fingerprint")
+    platform, _host, _login, key = docket_identity(args)
+    with locked() as path:
+        state = read_docket_state(path, key)
+        item_key = "%s#%d" % (repo, number)
+        state["drained"][item_key] = {
+            "updatedAt": updated_at,
+            "headSha": head_sha,
+            "drainedAt": iso_now(),
+            "platform": platform,
+        }
+        write_docket_state(path, key, state)
+        count = len(state["drained"])
+    return {
+        "ok": True,
+        "message": "Snoozed %s until it changes" % item_key,
+        "snoozedCount": count,
+    }
+
+
+def cmd_docket_undrain(args):
+    demo_block(args)
+    platform, _host, _login, key = docket_identity(args)
+    with locked() as path:
+        state = read_docket_state(path, key)
+        if getattr(args, "all", False):
+            restored = len(state["drained"])
+            state["drained"] = {}
+        else:
+            repo = valid_repo(getattr(args, "repo", ""))
+            number = valid_number(getattr(args, "number", ""))
+            if not repo or not number:
+                raise HelperError("bad_request", "invalid repository or number")
+            item_key = "%s#%d" % (repo, number)
+            restored = 1 if item_key in state["drained"] else 0
+            if restored == 0:
+                raise HelperError("not_found", "nothing snoozed for %s" % item_key)
+            del state["drained"][item_key]
+        write_docket_state(path, key, state)
+    return {
+        "ok": True,
+        "message": "Restored %d snoozed pull requests" % restored,
+        "restored": restored,
+    }
+
+
 def notification_cache_path(path, key):
     return os.path.join(path, "cache-%s.json" % key)
 
@@ -1998,6 +2187,8 @@ def demo_list_payload(limit):
         "reviewRequests": reviews,
         "totalAuthored": len(authored),
         "totalReviewRequests": len(reviews),
+        "snoozedCount": 0,
+        "snoozedHidden": 0,
         "rateLimit": {
             "limit": 5000,
             "remaining": 4875,
@@ -2312,7 +2503,9 @@ def cmd_list_gitlab(args, limit, cache_seconds, authored_query, review_query):
             if not allow_manual:
                 warning = policy["lastError"] or "rate_limited"
                 if cache_ok:
-                    return stale_response(cache, warning, policy["retryAt"], now)
+                    return apply_docket_filter(
+                        stale_response(cache, warning, policy["retryAt"], now), path, key, now
+                    )
                 return error_response(warning, policy["message"], policy["retryAt"], now)
         if (
             not args.force
@@ -2339,7 +2532,7 @@ def cmd_list_gitlab(args, limit, cache_seconds, authored_query, review_query):
                 cached["partialError"] = ""
                 cached["retryAt"] = ""
                 cached["retrySeconds"] = 0
-                return cached
+                return apply_docket_filter(cached, path, key, now)
         try:
             fetched = fetch_gitlab_list(limit, host, login)
         except HelperError as error:
@@ -2348,7 +2541,9 @@ def cmd_list_gitlab(args, limit, cache_seconds, authored_query, review_query):
             retry_until = now + delay
             write_policy(policy_path, failures, retry_until, error.code, error.message)
             if cache_ok:
-                return stale_response(cache, error.code, retry_until, now)
+                return apply_docket_filter(
+                    stale_response(cache, error.code, retry_until, now), path, key, now
+                )
             return error_response(error.code, error.message, retry_until, now)
         write_policy(policy_path, 0, 0.0, "", "")
         payload = {
@@ -2394,7 +2589,7 @@ def cmd_list_gitlab(args, limit, cache_seconds, authored_query, review_query):
                 "data": cache_data,
             },
         )
-        return payload
+        return apply_docket_filter(payload, path, key, time.time())
 
 
 def cmd_detail_gitlab(repo, number, host):
@@ -2668,8 +2863,8 @@ def cmd_list(args):
             if not allow_manual:
                 warning = policy["lastError"] or "rate_limited"
                 if cache_ok:
-                    return apply_inbox_restore(
-                        stale_response(cache, warning, policy["retryAt"], now), path, key, now
+                    return finalize_github_payload(
+                        stale_response(cache, warning, policy["retryAt"], now), path, key, host, now
                     )
                 return error_response(warning, policy["message"], policy["retryAt"], now)
 
@@ -2694,7 +2889,7 @@ def cmd_list(args):
                 cached["partialError"] = ""
                 cached["retryAt"] = ""
                 cached["retrySeconds"] = 0
-                return apply_inbox_restore(cached, path, key, now)
+                return finalize_github_payload(cached, path, key, host, now)
 
         try:
             payload, partial_error, notifications_meta = fetch_list(
@@ -2710,8 +2905,8 @@ def cmd_list(args):
             retry_until = now + delay
             write_policy(policy_path, failures, retry_until, error.code, error.message)
             if cache_ok:
-                return apply_inbox_restore(
-                    stale_response(cache, error.code, retry_until, now), path, key, now
+                return finalize_github_payload(
+                    stale_response(cache, error.code, retry_until, now), path, key, host, now
                 )
             return error_response(error.code, error.message, retry_until, now)
 
@@ -2727,10 +2922,11 @@ def cmd_list(args):
             payload["warning"] = partial_error.code
             payload["retryAt"] = iso_epoch(retry_until)
             payload["retrySeconds"] = seconds_until(retry_until, now)
-            return apply_inbox_restore(payload, path, key, now)
+            return finalize_github_payload(payload, path, key, host, now)
 
         write_policy(policy_path, 0, 0.0, "", "")
-        events, more = compute_events(payload, path, state_path)
+        events_payload = apply_docket_filter(payload, path, key, now)
+        events, more = compute_events(events_payload, path, state_path)
         payload["events"] = events
         payload["eventsMore"] = more
         payload["cacheHit"] = False
@@ -2764,7 +2960,7 @@ def cmd_list(args):
                 "data": cache_data,
             },
         )
-        return apply_inbox_restore(payload, path, key, time.time())
+        return finalize_github_payload(payload, path, key, host, time.time())
 
 def parse_check_items(rollup, host="github.com"):
     items = []
@@ -3768,6 +3964,19 @@ def build_parser():
     undo_read_cmd = with_identity(sub.add_parser("undo-read"))
     undo_read_cmd.add_argument("--thread-id", required=True)
     undo_read_cmd.set_defaults(handler=cmd_undo_read)
+
+    docket_drain_cmd = with_identity(sub.add_parser("docket-drain"))
+    docket_drain_cmd.add_argument("--repo", required=True)
+    docket_drain_cmd.add_argument("--number", required=True)
+    docket_drain_cmd.add_argument("--updated-at", default="")
+    docket_drain_cmd.add_argument("--head-sha", default="")
+    docket_drain_cmd.set_defaults(handler=cmd_docket_drain)
+
+    docket_undrain_cmd = with_identity(sub.add_parser("docket-undrain"))
+    docket_undrain_cmd.add_argument("--all", action="store_true")
+    docket_undrain_cmd.add_argument("--repo", default="")
+    docket_undrain_cmd.add_argument("--number", default="")
+    docket_undrain_cmd.set_defaults(handler=cmd_docket_undrain)
 
     reopen_cmd = with_identity(sub.add_parser("reopen"))
     reopen_cmd.add_argument("--repo", required=True)

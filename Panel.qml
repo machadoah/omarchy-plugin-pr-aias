@@ -47,6 +47,7 @@ Panel {
 
   readonly property int refreshSeconds: Math.max(30, Math.min(3600, settingInt("refreshIntervalSec", 120)))
   readonly property int maxItems: Math.max(10, Math.min(300, settingInt("maxItems", 50)))
+  readonly property int docketDueHours: Math.max(1, Math.min(720, settingInt("docketDueHours", 24)))
   readonly property string badgeMode: String(setting("badge", "attention") || "attention")
   readonly property bool countDrafts: settingBool("countDrafts", false)
   readonly property bool showLabel: settingBool("showLabel", true)
@@ -167,6 +168,11 @@ Panel {
     { hidden: hiddenRules, focusMode: focusMode, focusOwners: focusRules }
   )
   readonly property var recentSummary: Model.recentSummary(scopedRecent, { now: Date.now() })
+  readonly property int overdueCount: Model.docketOverdueCount(filteredReviews, {
+    now: Date.now(),
+    dueHours: docketDueHours
+  })
+  readonly property int snoozedCount: data ? Math.max(0, Number(data.snoozedCount) || 0) : 0
   readonly property var scopedInbox: {
     return {
       notifications: scopedNotifications,
@@ -285,6 +291,13 @@ Panel {
       parts.push(strings.t("recent.summary")
         .arg(Commons.I18n.formatNumber(root.recentSummary.todayMerged))
         .arg(Commons.I18n.formatNumber(root.recentSummary.todayClosed)))
+    }
+    if (root.overdueCount > 0) {
+      parts.push(strings.t("docket.overdue_count").arg(Commons.I18n.formatNumber(root.overdueCount)))
+    }
+    if (root.snoozedCount > 0) {
+      parts.push(strings.t("docket.snoozed_count").arg(Commons.I18n.formatNumber(root.snoozedCount))
+        + " · " + strings.t("docket.restore_hint"))
     }
     if (root.rawInbox && root.rawInbox.warning) {
       parts.push(strings.t("inbox.warning").arg(strings.t("error." + root.rawInbox.warning)))
@@ -569,7 +582,7 @@ Panel {
     return root.dimForeground
   }
 
-  function prMeta(pr) {
+  function prMeta(pr, section) {
     if (!pr) return ""
     if (pr.recent === true) {
       var recentParts = [pr.repo + "#" + Commons.I18n.formatNumber(pr.number)]
@@ -588,6 +601,13 @@ Panel {
     if (pr.isDraft) parts.push(strings.t("pr.draft"))
     var rk = Model.reviewKey(pr.reviewDecision)
     if (rk !== "") parts.push(strings.t("pr.review." + rk))
+    if (section === "review") {
+      var info = Model.docketInfo(pr, "me", { now: Date.now(), dueHours: root.docketDueHours })
+      parts.push(strings.t("docket.waiting_age").arg(root.ageText(pr.createdAt || pr.updatedAt)))
+      if (info.overdue) parts.push(strings.t("docket.overdue"))
+    } else if (section === "mine") {
+      parts.push(strings.t("docket.waiting_others"))
+    }
     parts.push(strings.t("pr.updated").arg(root.ageText(pr.updatedAt)))
     return parts.join(" · ")
   }
@@ -674,6 +694,9 @@ Panel {
         || root.actionKind === "undo-read") {
       return strings.t("action.saving")
     }
+    if (root.actionKind === "docket-drain" || root.actionKind === "docket-undrain") {
+      return strings.t("action.saving")
+    }
     return ""
   }
 
@@ -748,7 +771,7 @@ Panel {
   }
 
   function toggleSort() {
-    var order = ["status", "date", "updated", "age"]
+    var order = ["status", "date", "updated", "age", "clock"]
     var index = order.indexOf(root.sortMode)
     root.sortMode = order[(index + 1) % order.length]
     root.persistSetting("sortBy", root.sortMode)
@@ -1092,7 +1115,7 @@ Panel {
       root.filterCursor = 0
     }
     var sort = String(setting("sortBy", "status") || "status")
-    if (["status", "date", "updated", "age"].indexOf(sort) < 0) sort = "status"
+    if (["status", "date", "updated", "age", "clock"].indexOf(sort) < 0) sort = "status"
     if (root.sortMode !== sort) root.sortMode = sort
     var group = String(setting("groupBy", "owner") || "owner")
     if (["owner", "repo", "none"].indexOf(group) < 0) group = "owner"
@@ -1239,6 +1262,61 @@ Panel {
   function undoLastRead() {
     if (!root.undoAvailable || root.undoThreadId === "" || root.actionRunning) return
     root.runAction("undo-read", ["undo-read", "--thread-id", root.undoThreadId])
+  }
+
+  function drainSelected() {
+    var pr = root.selectedPr
+    if (!pr || pr.inbox === true || pr.recent === true || root.actionRunning) {
+      root.showToast(strings.t("docket.select_pr"), true)
+      return
+    }
+    if (!pr.updatedAt && !pr.headSha) {
+      root.showToast(strings.t("docket.select_pr"), true)
+      return
+    }
+    root.runAction("docket-drain", [
+      "docket-drain",
+      "--repo", pr.repo,
+      "--number", String(pr.number),
+      "--updated-at", pr.updatedAt || "",
+      "--head-sha", pr.headSha || ""
+    ])
+  }
+
+  function restoreDrained() {
+    if (root.actionRunning) return
+    if (root.snoozedCount <= 0) {
+      root.showToast(strings.t("docket.none"), false)
+      return
+    }
+    root.runAction("docket-undrain", ["docket-undrain", "--all"])
+  }
+
+  function removeSelectedPrLocal(pr) {
+    if (!root.data || !pr) return
+    var nextData = {}
+    for (var key in root.data) nextData[key] = root.data[key]
+    var authored = (root.data.authored || []).filter(function(item) {
+      return !(item.repo === pr.repo && item.number === pr.number)
+    })
+    var reviews = (root.data.reviewRequests || []).filter(function(item) {
+      return !(item.repo === pr.repo && item.number === pr.number)
+    })
+    var removedAuthored = (root.data.authored || []).length - authored.length
+    var removedReviews = (root.data.reviewRequests || []).length - reviews.length
+    nextData.authored = authored
+    nextData.reviewRequests = reviews
+    nextData.totalAuthored = Math.max(
+      authored.length,
+      Number(root.data.totalAuthored || 0) - removedAuthored
+    )
+    nextData.totalReviewRequests = Math.max(
+      reviews.length,
+      Number(root.data.totalReviewRequests || 0) - removedReviews
+    )
+    nextData.snoozedCount = Number(root.data.snoozedCount || 0) + 1
+    nextData.snoozedHidden = Number(root.data.snoozedHidden || 0) + 1
+    root.data = nextData
   }
 
   function identityPlatform() {
@@ -1523,6 +1601,21 @@ Panel {
     if (kind === "open") return
     if (kind === "copy") {
       root.showToast(strings.t("pr.copied"), false)
+      return
+    }
+    if (kind === "docket-drain") {
+      var drainTarget = root.selectedPr
+      root.removeSelectedPrLocal(drainTarget)
+      if (drainTarget) {
+        root.showToast(strings.t("toast.snoozed")
+          .arg(drainTarget.repo)
+          .arg(Commons.I18n.formatNumber(drainTarget.number)), false)
+      }
+      return
+    }
+    if (kind === "docket-undrain") {
+      root.showToast(strings.t("toast.docket_restored"), false)
+      root.refresh(true)
       return
     }
     if (kind === "mark-read" || kind === "mark-all-read") {
@@ -1850,6 +1943,8 @@ Panel {
           else if (t === "m") root.startMarkReadConfirm()
           else if (t === "M") root.startMarkAllReadConfirm()
           else if (t === "u" || t === "U") root.undoLastRead()
+          else if (t === "z") root.drainSelected()
+          else if (t === "Z") root.restoreDrained()
           else if (t === "r" || t === "R") root.refresh(true)
         }
       }
@@ -2559,7 +2654,7 @@ Panel {
                         textFormat: Text.PlainText
                         width: parent.width
                         elide: Text.ElideRight
-                        text: modelData.pr ? root.prMeta(modelData.pr) : ""
+                        text: modelData.pr ? root.prMeta(modelData.pr, modelData.section) : ""
                         color: root.dimForeground
                         font.family: root.contentFontFamily
                         font.pixelSize: Style.font.bodySmall

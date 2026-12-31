@@ -6,6 +6,7 @@ var HOST_RE = /^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)
 var SHA_RE = /^[0-9a-f]{40}$/
 var RECENT_WINDOW_HOURS = 72
 var RECENT_MAX_ITEMS = 10
+var DOCKET_DEFAULT_DUE_HOURS = 24
 var EVENT_KINDS = { review_request: true, ci_failed: true, ready: true }
 var ERROR_CODES = {
   gh_missing: true,
@@ -391,7 +392,9 @@ function parseList(raw) {
       inbox: normalizeInbox(doc.inbox, host, platform),
       recent: recent,
       totalRecent: Math.max(toInt(doc.totalRecent, 0), recent.length),
-      recentTruncated: doc.recentTruncated === true
+      recentTruncated: doc.recentTruncated === true,
+      snoozedCount: Math.max(0, toInt(doc.snoozedCount, 0)),
+      snoozedHidden: Math.max(0, toInt(doc.snoozedHidden, 0))
     }
   }
 }
@@ -880,6 +883,14 @@ function sortPrs(list, mode) {
     if (sortMode === "age") {
       return updatedMs(a) - updatedMs(b)
     }
+    if (sortMode === "clock") {
+      var clockA = Date.parse(String(a.createdAt || ""))
+      var clockB = Date.parse(String(b.createdAt || ""))
+      if (!isFinite(clockA)) clockA = updatedMs(a)
+      if (!isFinite(clockB)) clockB = updatedMs(b)
+      if (clockA !== clockB) return clockA - clockB
+      return updatedMs(a) - updatedMs(b)
+    }
     if (sortMode === "date") {
       var createdA = Date.parse(String(a.createdAt || ""))
       var createdB = Date.parse(String(b.createdAt || ""))
@@ -1112,6 +1123,36 @@ function recentSummary(list, options) {
   }
 }
 
+function docketInfo(pr, waitingOn, options) {
+  var opts = options && typeof options === "object" ? options : {}
+  var nowMs = resolveNowMs(opts.now)
+  var dueHours = opts.dueHours === undefined
+    ? DOCKET_DEFAULT_DUE_HOURS
+    : Math.max(1, Math.min(720, Number(opts.dueHours) || DOCKET_DEFAULT_DUE_HOURS))
+  var mode = waitingOn === "others" ? "others" : "me"
+  var created = Date.parse(String(pr && pr.createdAt ? pr.createdAt : ""))
+  if (!isFinite(created)) created = Date.parse(String(pr && pr.updatedAt ? pr.updatedAt : ""))
+  if (!isFinite(created)) created = nowMs
+  var ageMs = Math.max(0, nowMs - created)
+  var ageHours = ageMs / 3600000
+  return {
+    waitingOn: mode,
+    ageMs: ageMs,
+    ageHours: ageHours,
+    dueHours: dueHours,
+    overdue: mode === "me" && ageHours >= dueHours
+  }
+}
+
+function docketOverdueCount(list, options) {
+  var items = toArray(list)
+  var count = 0
+  for (var i = 0; i < items.length; i++) {
+    if (docketInfo(items[i], "me", options).overdue) count += 1
+  }
+  return count
+}
+
 function buildRows(authored, reviews, options) {
   var opts = options && typeof options === "object" ? options : {}
   var groupBy = String(opts.groupBy || "none")
@@ -1291,6 +1332,9 @@ if (typeof module !== "undefined" && module.exports) {
     filterRecent: filterRecent,
     recentSummary: recentSummary,
     localDayStart: localDayStart,
+    docketInfo: docketInfo,
+    docketOverdueCount: docketOverdueCount,
+    DOCKET_DEFAULT_DUE_HOURS: DOCKET_DEFAULT_DUE_HOURS,
     RECENT_WINDOW_HOURS: RECENT_WINDOW_HOURS,
     RECENT_MAX_ITEMS: RECENT_MAX_ITEMS
   }

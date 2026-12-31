@@ -142,6 +142,7 @@ test("sortPrs orders by status, date, recently updated and oldest", () => {
   assert.deepEqual(M.sortPrs(list, "updated").map(item => item.number), [5, 4, 1, 2, 3])
   assert.deepEqual(M.sortPrs(list, "age").map(item => item.number), [3, 2, 1, 4, 5])
   assert.deepEqual(M.sortPrs(list, "date").map(item => item.number), [2, 5, 3, 4, 1])
+  assert.deepEqual(M.sortPrs(list, "clock").map(item => item.number), [1, 4, 3, 5, 2])
   assert.equal(M.sortPrs(list, "status")[0].status, "failing")
 })
 
@@ -720,6 +721,47 @@ test("GitLab platform validates merge request URLs and accounts", () => {
   assert.equal(detail.pr.url, "https://gitlab.com/group/project/-/merge_requests/5")
   assert.equal(detail.pr.checkItems[0].url, "https://gitlab.com/group/project/-/jobs/1")
   assert.equal(detail.pr.checkItems[1].url, "")
+})
+
+test("docket clock marks overdue review requests and snoozed state is inert for the bar", () => {
+  const now = "2026-12-30T12:00:00Z"
+  const reviewOld = pr({ number: 1, createdAt: "2026-12-29T10:00:00Z", updatedAt: "2026-12-30T11:00:00Z" })
+  const reviewFresh = pr({ number: 2, createdAt: "2026-12-30T03:00:00Z", updatedAt: "2026-12-30T11:00:00Z" })
+  const mineOld = pr({ number: 3, createdAt: "2026-12-20T10:00:00Z", updatedAt: "2026-12-30T11:00:00Z" })
+  const oldInfo = M.docketInfo(reviewOld, "me", { now })
+  assert.equal(oldInfo.overdue, true)
+  assert.equal(oldInfo.waitingOn, "me")
+  assert.equal(oldInfo.ageHours, 26)
+  assert.equal(oldInfo.dueHours, 24)
+  assert.equal(M.docketInfo(reviewFresh, "me", { now }).overdue, false)
+  assert.equal(M.docketInfo(mineOld, "others", { now }).overdue, false)
+  assert.equal(M.docketInfo(reviewOld, "me", { now, dueHours: 48 }).overdue, false)
+  assert.equal(M.docketInfo({ createdAt: "", updatedAt: "2026-12-29T10:00:00Z" }, "me", { now }).overdue, true)
+  assert.equal(M.docketOverdueCount([reviewOld, reviewFresh], { now }), 1)
+  assert.equal(M.docketOverdueCount([reviewOld], { now, dueHours: 48 }), 0)
+  assert.equal(M.DOCKET_DEFAULT_DUE_HOURS, 24)
+
+  const parsed = M.parseList(JSON.stringify({ ok: true, snoozedCount: 2, snoozedHidden: 1 }))
+  assert.equal(parsed.data.snoozedCount, 2)
+  assert.equal(parsed.data.snoozedHidden, 1)
+  const defaulted = M.parseList('{"ok":true}')
+  assert.equal(defaulted.data.snoozedCount, 0)
+  assert.equal(defaulted.data.snoozedHidden, 0)
+  const summary = M.summary({
+    authored: [M.decoratePr(mineOld)],
+    reviewRequests: [M.decoratePr(reviewOld)],
+    inbox: M.normalizeInbox({})
+  }, { badge: "attention" })
+  assert.equal(summary.reviewCount, 1)
+  assert.equal(summary.count, 1)
+  const withSnoozed = M.summary({
+    authored: [],
+    reviewRequests: [],
+    inbox: M.normalizeInbox({}),
+    snoozedCount: 4
+  }, { badge: "attention" })
+  assert.equal(withSnoozed.count, 0)
+  assert.equal(withSnoozed.active, false)
 })
 
 test("normalizeDetail caps and orders review threads", () => {
