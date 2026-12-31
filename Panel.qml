@@ -17,6 +17,91 @@ Panel {
   manageIpc: false
   LayoutMirroring.enabled: Commons.I18n.rightToLeft
 
+  // Wraps a list of buttons into rows and spreads each row across the full
+  // width by growing the buttons themselves, keeping a normal gap between
+  // them and a single height per row.
+  component JustifiedButtonFlow: Item {
+    id: flow
+    property real spacing: Style.space(6)
+    default property alias content: holder.children
+    implicitHeight: 0
+    height: implicitHeight
+
+    function scheduleRelayout() {
+      Qt.callLater(flow.relayout)
+    }
+
+    function relayout() {
+      if (flow.width <= 0) return
+      var kids = holder.children
+      var items = []
+      for (var i = 0; i < kids.length; i++) {
+        var kid = kids[i]
+        if (kid && kid.visible !== false && kid.implicitWidth !== undefined) items.push(kid)
+      }
+      if (items.length === 0) {
+        flow.implicitHeight = 0
+        return
+      }
+      var rows = []
+      var row = []
+      var rowWidth = 0
+      for (var j = 0; j < items.length; j++) {
+        var item = items[j]
+        var natural = item.implicitWidth
+        var needed = row.length === 0 ? natural : rowWidth + flow.spacing + natural
+        if (row.length > 0 && needed > flow.width) {
+          rows.push({ items: row, width: rowWidth })
+          row = []
+          rowWidth = natural
+        } else {
+          rowWidth = needed
+        }
+        row.push(item)
+      }
+      if (row.length > 0) rows.push({ items: row, width: rowWidth })
+
+      var y = 0
+      for (var r = 0; r < rows.length; r++) {
+        var rowItems = rows[r].items
+        var extra = Math.max(0, (flow.width - rows[r].width) / rowItems.length)
+        var rowHeight = 0
+        for (var h = 0; h < rowItems.length; h++)
+          rowHeight = Math.max(rowHeight, rowItems[h].implicitHeight)
+        var x = 0
+        for (var k = 0; k < rowItems.length; k++) {
+          var button = rowItems[k]
+          button.width = button.implicitWidth + extra
+          button.height = rowHeight
+          button.x = x
+          button.y = y
+          x += button.width + flow.spacing
+        }
+        y += rowHeight
+        if (r < rows.length - 1) y += flow.spacing
+      }
+      flow.implicitHeight = y
+    }
+
+    onWidthChanged: scheduleRelayout()
+    Component.onCompleted: {
+      var kids = holder.children
+      for (var i = 0; i < kids.length; i++) {
+        var kid = kids[i]
+        if (!kid || kid.implicitWidth === undefined) continue
+        kid.visibleChanged.connect(scheduleRelayout)
+        kid.implicitWidthChanged.connect(scheduleRelayout)
+        kid.implicitHeightChanged.connect(scheduleRelayout)
+      }
+      relayout()
+    }
+
+    Item {
+      id: holder
+      anchors.fill: parent
+    }
+  }
+
   property var anchorItem: null
   property var hostWidget: null
   readonly property var barIdentity: hostWidget || root
@@ -3863,7 +3948,7 @@ Panel {
               width: parent.width
               spacing: Style.space(6)
 
-              Flow {
+              JustifiedButtonFlow {
                 width: parent.width
                 spacing: Style.space(6)
 
