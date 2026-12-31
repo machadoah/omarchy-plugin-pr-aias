@@ -3,10 +3,10 @@
 [![Tests](https://github.com/machadoah/omarchy-plugin-pr-aias/actions/workflows/test.yml/badge.svg)](https://github.com/machadoah/omarchy-plugin-pr-aias/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Seus pull requests do GitHub na barra do Omarchy: PRs autorais e pedidos de
-revisão com status de CI/revisão, filtro persistente por dono, modo foco e
-regras de ocultação, busca ao vivo, detalhe sob demanda e ações de merge,
-fechar e aprovar com confirmação em dois passos.
+Seus pull requests do GitHub e merge requests do GitLab na barra do Omarchy:
+PRs/MRs autorais e pedidos de revisão com status de CI/revisão, filtro
+persistente por dono, modo foco e regras de ocultação, busca ao vivo, detalhe
+sob demanda e ações de merge, fechar e aprovar com confirmação em dois passos.
 
 A autenticação usa o login que você já tem no GitHub CLI (`gh`). Nenhum token é
 configurado, lido, guardado ou passado em argumentos.

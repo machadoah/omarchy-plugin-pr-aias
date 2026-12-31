@@ -115,9 +115,9 @@ Resumindo os gaps que aparecem em vários concorrentes:
    GitHub.com fixo; sem GitLab/Gitea/Forgejo.
 8. **Local + agentes**: worktree/checkout do PR, estado do branch local, abrir
    no editor/agente, Ask agent/MCP.
-9. **Distribuição e qualidade**: README em inglês, screenshots do painel/detalhe,
-   demo mode, CI no GitHub Actions, testes QML de UI/teclado, i18n além de
-   en/pt-BR, RTL, release/CHANGELOG.
+9. **Distribuição e qualidade**: resolvido — README em inglês, screenshots,
+   demo mode, CI, i18n en/pt-BR/es, RTL, testes QML offscreen, release/tags e
+   CHANGELOG.
 10. **Detalhes de UI**: resolvido no P2.7 — dropdown fecha ao clicar fora,
     linhas com 44px, settings in-panel, pin, acessibilidade QML e estados
     vazios refinados.

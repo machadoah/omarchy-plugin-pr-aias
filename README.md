@@ -3,9 +3,10 @@
 [![Tests](https://github.com/machadoah/omarchy-plugin-pr-aias/actions/workflows/test.yml/badge.svg)](https://github.com/machadoah/omarchy-plugin-pr-aias/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Your GitHub pull requests in the Omarchy bar: authored PRs and review requests
-with CI/review status, a persistent owner filter, focus/hidden rules, live
-search, on-demand details and confirm-first merge, close and approve actions.
+Your GitHub pull requests and GitLab merge requests in the Omarchy bar: authored
+PRs/MRs and review requests with CI/review status, persistent owner filter,
+focus/hidden rules, live search, on-demand details and confirm-first merge,
+close and approve actions.
 
 Authentication uses the GitHub CLI (`gh`) login you already have. No token is
 configured, read, stored or passed as an argument.
