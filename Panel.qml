@@ -2326,7 +2326,7 @@ Panel {
 
               Row {
                 id: headerActions
-                anchors.right: parent.right
+                anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Style.space(6)
 
