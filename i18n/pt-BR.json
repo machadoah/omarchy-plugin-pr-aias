@@ -9,7 +9,7 @@
   "bar.idle": "Nenhum pull request aberto",
   "bar.loading": "Carregando pull requests…",
   "bar.error": "PRs indisponível",
-  "header.title": "Pull requests",
+  "header.title": "PRaias",
   "header.refresh": "Atualizar",
   "account.tooltip": "Conta/host: %1 · clique para trocar (gh/glab auth login)",
   "account.none": "Nenhuma outra conta ou host autenticado.",

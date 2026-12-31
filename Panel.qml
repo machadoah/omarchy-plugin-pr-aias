@@ -2265,141 +2265,143 @@ Panel {
           spacing: Style.space(12)
 
           // ---- Header -----------------------------------------------------
-          Item {
+          Column {
+            id: header
             width: parent.width
-            height: headerRow.implicitHeight
+            spacing: Style.space(8)
 
-            Row {
-              id: headerRow
-              anchors.left: parent.left
-              anchors.right: headerActions.left
-              anchors.rightMargin: Style.space(10)
-              anchors.verticalCenter: parent.verticalCenter
-              spacing: Style.space(10)
+            Item {
+              width: parent.width
+              height: headerTitleRow.implicitHeight
 
-              Text {
-                textFormat: Text.PlainText
-                text: root.barIcon
-                color: root.contentForeground
-                font.family: root.contentFontFamily
-                font.pixelSize: Style.font.display
+              Row {
+                id: headerTitleRow
+                anchors.left: parent.left
+                anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-              }
+                spacing: Style.space(10)
 
-              Column {
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Style.space(1)
+                Text {
+                  id: headerIcon
+                  textFormat: Text.PlainText
+                  text: root.barIcon
+                  color: root.contentForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.display
+                  anchors.verticalCenter: parent.verticalCenter
+                }
 
-                Row {
-                  spacing: Style.space(6)
+                Column {
+                  width: Math.max(0, headerTitleRow.width - headerIcon.width - headerTitleRow.spacing)
+                  anchors.verticalCenter: parent.verticalCenter
+                  spacing: Style.space(1)
 
                   Text {
+                    width: parent.width
                     textFormat: Text.PlainText
                     text: strings.t("header.title")
+                    elide: Text.ElideRight
                     color: root.contentForeground
                     font.family: root.contentFontFamily
                     font.pixelSize: Style.font.title
                     font.bold: true
-                    anchors.baseline: viewerText.baseline
                   }
                   Text {
-                    id: viewerText
-                    visible: root.data && root.data.viewer !== ""
+                    width: parent.width
+                    visible: text !== ""
                     textFormat: Text.PlainText
-                    text: visible ? "@" + root.data.viewer : ""
+                    text: root.updatedLine()
+                    elide: Text.ElideRight
                     color: root.dimForeground
                     font.family: root.contentFontFamily
-                    font.pixelSize: Style.font.bodySmall
+                    font.pixelSize: Style.font.caption
                   }
-                }
-                Text {
-                  visible: text !== ""
-                  textFormat: Text.PlainText
-                  text: root.updatedLine()
-                  color: root.dimForeground
-                  font.family: root.contentFontFamily
-                  font.pixelSize: Style.font.caption
                 }
               }
             }
 
-            Row {
-              id: headerActions
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
-              spacing: Style.space(6)
+            Item {
+              width: parent.width
+              height: headerActions.implicitHeight
 
-              Button {
-                text: root.identityShortLabel()
-                tooltipText: strings.t("account.tooltip").arg(root.identityShortLabel())
-                Accessible.role: Accessible.Button
-                Accessible.name: strings.t("account.tooltip").arg(root.identityShortLabel())
-                fontSize: Style.font.bodySmall
-                bordered: true
-                foreground: root.contentForeground
-                fontFamily: root.contentFontFamily
-                enabled: root.identityList().length > 1
-                opacity: enabled ? 1 : 0.78
-                onClicked: root.cycleIdentity()
-              }
-              Button {
-                id: searchButton
-                iconText: "󰍉"
-                tooltipText: strings.t("search.button")
-                Accessible.role: Accessible.Button
-                Accessible.name: strings.t("search.button")
-                selected: root.searchEditing || root.searchQuery.trim() !== ""
-                bordered: true
-                foreground: root.contentForeground
-                fontFamily: root.contentFontFamily
-                onClicked: root.openSearch()
-              }
-              Button {
-                id: filterButton
-                text: strings.t("filter.button").arg(root.filterLabel)
-                selected: root.filterOpen
-                fontSize: Style.font.bodySmall
-                bordered: true
-                foreground: root.contentForeground
-                fontFamily: root.contentFontFamily
-                Accessible.role: Accessible.Button
-                Accessible.name: strings.t("filter.button").arg(root.filterLabel)
-                onClicked: root.toggleFilter()
-              }
-              Button {
-                id: sortButton
-                text: strings.t("sort." + root.sortMode)
-                fontSize: Style.font.bodySmall
-                bordered: true
-                foreground: root.contentForeground
-                fontFamily: root.contentFontFamily
-                Accessible.role: Accessible.Button
-                Accessible.name: strings.t("sort." + root.sortMode)
-                onClicked: root.toggleSort()
-              }
-              Button {
-                id: settingsButton
-                iconText: "󰒓"
-                tooltipText: strings.t("settings.button")
-                selected: root.settingsOpen
-                bordered: true
-                foreground: root.contentForeground
-                fontFamily: root.contentFontFamily
-                Accessible.role: Accessible.Button
-                Accessible.name: strings.t("settings.button")
-                onClicked: root.toggleSettings()
-              }
-              Button {
-                id: refreshButton
-                iconText: "󰑓"
-                iconSpinning: root.loading
-                tooltipText: strings.t("header.refresh")
-                bordered: true
-                foreground: root.contentForeground
-                fontFamily: root.contentFontFamily
-                Accessible.role: Accessible.Button
-                Accessible.name: strings.t("header.refresh")
-                onClicked: root.refresh(true)
+              Row {
+                id: headerActions
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Style.space(6)
+
+                Button {
+                  text: root.identityShortLabel()
+                  tooltipText: strings.t("account.tooltip").arg(root.identityShortLabel())
+                  Accessible.role: Accessible.Button
+                  Accessible.name: strings.t("account.tooltip").arg(root.identityShortLabel())
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: root.identityList().length > 1
+                  opacity: enabled ? 1 : 0.78
+                  onClicked: root.cycleIdentity()
+                }
+                Button {
+                  id: searchButton
+                  iconText: "󰍉"
+                  tooltipText: strings.t("search.button")
+                  Accessible.role: Accessible.Button
+                  Accessible.name: strings.t("search.button")
+                  selected: root.searchEditing || root.searchQuery.trim() !== ""
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  onClicked: root.openSearch()
+                }
+                Button {
+                  id: filterButton
+                  text: strings.t("filter.button").arg(root.filterLabel)
+                  selected: root.filterOpen
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  Accessible.role: Accessible.Button
+                  Accessible.name: strings.t("filter.button").arg(root.filterLabel)
+                  onClicked: root.toggleFilter()
+                }
+                Button {
+                  id: sortButton
+                  text: strings.t("sort." + root.sortMode)
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  Accessible.role: Accessible.Button
+                  Accessible.name: strings.t("sort." + root.sortMode)
+                  onClicked: root.toggleSort()
+                }
+                Button {
+                  id: settingsButton
+                  iconText: "󰒓"
+                  tooltipText: strings.t("settings.button")
+                  selected: root.settingsOpen
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  Accessible.role: Accessible.Button
+                  Accessible.name: strings.t("settings.button")
+                  onClicked: root.toggleSettings()
+                }
+                Button {
+                  id: refreshButton
+                  iconText: "󰑓"
+                  iconSpinning: root.loading
+                  tooltipText: strings.t("header.refresh")
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  Accessible.role: Accessible.Button
+                  Accessible.name: strings.t("header.refresh")
+                  onClicked: root.refresh(true)
+                }
               }
             }
           }

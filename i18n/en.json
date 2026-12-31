@@ -9,7 +9,7 @@
   "bar.idle": "No open pull requests",
   "bar.loading": "Loading pull requests…",
   "bar.error": "PRs unavailable",
-  "header.title": "Pull requests",
+  "header.title": "PRaias",
   "header.refresh": "Refresh",
   "account.tooltip": "Account/host: %1 · click to switch (gh/glab auth login)",
   "account.none": "No other signed-in accounts or hosts.",
