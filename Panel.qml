@@ -2327,15 +2327,31 @@ Panel {
               Row {
                 id: headerActions
                 anchors.left: parent.left
+                anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: Style.space(6)
+                readonly property real actionHeight: Math.max(
+                  accountButton.implicitHeight,
+                  searchButton.implicitHeight,
+                  filterButton.implicitHeight,
+                  sortButton.implicitHeight,
+                  settingsButton.implicitHeight,
+                  refreshButton.implicitHeight)
+                readonly property real actionsWidth: accountButton.implicitWidth
+                  + searchButton.implicitWidth
+                  + filterButton.implicitWidth
+                  + sortButton.implicitWidth
+                  + settingsButton.implicitWidth
+                  + refreshButton.implicitWidth
+                spacing: Math.max(Style.space(6), (width - actionsWidth) / 5)
 
                 Button {
+                  id: accountButton
                   text: root.identityShortLabel()
                   tooltipText: strings.t("account.tooltip").arg(root.identityShortLabel())
                   Accessible.role: Accessible.Button
                   Accessible.name: strings.t("account.tooltip").arg(root.identityShortLabel())
                   fontSize: Style.font.bodySmall
+                  height: headerActions.actionHeight
                   bordered: true
                   foreground: root.contentForeground
                   fontFamily: root.contentFontFamily
@@ -2350,6 +2366,7 @@ Panel {
                   Accessible.role: Accessible.Button
                   Accessible.name: strings.t("search.button")
                   selected: root.searchEditing || root.searchQuery.trim() !== ""
+                  height: headerActions.actionHeight
                   bordered: true
                   foreground: root.contentForeground
                   fontFamily: root.contentFontFamily
@@ -2360,6 +2377,7 @@ Panel {
                   text: strings.t("filter.button").arg(root.filterLabel)
                   selected: root.filterOpen
                   fontSize: Style.font.bodySmall
+                  height: headerActions.actionHeight
                   bordered: true
                   foreground: root.contentForeground
                   fontFamily: root.contentFontFamily
@@ -2371,6 +2389,7 @@ Panel {
                   id: sortButton
                   text: strings.t("sort." + root.sortMode)
                   fontSize: Style.font.bodySmall
+                  height: headerActions.actionHeight
                   bordered: true
                   foreground: root.contentForeground
                   fontFamily: root.contentFontFamily
@@ -2383,6 +2402,7 @@ Panel {
                   iconText: "󰒓"
                   tooltipText: strings.t("settings.button")
                   selected: root.settingsOpen
+                  height: headerActions.actionHeight
                   bordered: true
                   foreground: root.contentForeground
                   fontFamily: root.contentFontFamily
@@ -2395,6 +2415,7 @@ Panel {
                   iconText: "󰑓"
                   iconSpinning: root.loading
                   tooltipText: strings.t("header.refresh")
+                  height: headerActions.actionHeight
                   bordered: true
                   foreground: root.contentForeground
                   fontFamily: root.contentFontFamily
