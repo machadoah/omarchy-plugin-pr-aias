@@ -3013,6 +3013,22 @@ def valid_local_root(value):
     return os.path.normpath(expanded)
 
 
+def parse_local_roots(value):
+    raw = str(value or "").strip()
+    if not raw:
+        return []
+    parts = [part.strip() for part in raw.split(":")]
+    if not parts or any(not part for part in parts):
+        return []
+    roots = []
+    for part in parts:
+        root = valid_local_root(part)
+        if not root:
+            return []
+        roots.append(root)
+    return roots
+
+
 def valid_local_branch(value):
     text = str(value or "").strip()
     if not text or len(text) > 200:
@@ -3129,35 +3145,39 @@ def read_git_origin_urls(checkout):
 
 
 def local_repo_info(repo, host, platform, root_value, number=0):
-    root = valid_local_root(root_value) if root_value else ""
+    roots = parse_local_roots(root_value) if root_value else []
+    display_root = ", ".join(roots) if roots else ""
     empty = {
         "configured": bool(str(root_value or "").strip()),
-        "root": root,
+        "root": display_root,
         "checkout": "",
         "dirty": False,
         "worktree": "",
         "worktreeExists": False,
     }
-    if not root:
-        return empty
-    if not os.path.isdir(root):
+    if not roots:
         return empty
     checkout = ""
-    try:
-        entries = sorted(os.listdir(root))[:200]
-    except OSError:
-        entries = []
-    for name in entries:
-        if name.startswith("."):
+    for root in roots:
+        if not os.path.isdir(root):
             continue
-        candidate = os.path.join(root, name)
-        if os.path.islink(candidate) or not os.path.isdir(candidate):
-            continue
-        if not os.path.isdir(os.path.join(candidate, ".git")):
-            continue
-        urls = read_git_origin_urls(candidate)
-        if any(git_remote_matches(url, host, repo) for url in urls):
-            checkout = os.path.realpath(candidate)
+        try:
+            entries = sorted(os.listdir(root))[:200]
+        except OSError:
+            entries = []
+        for name in entries:
+            if name.startswith("."):
+                continue
+            candidate = os.path.join(root, name)
+            if os.path.islink(candidate) or not os.path.isdir(candidate):
+                continue
+            if not os.path.isdir(os.path.join(candidate, ".git")):
+                continue
+            urls = read_git_origin_urls(candidate)
+            if any(git_remote_matches(url, host, repo) for url in urls):
+                checkout = os.path.realpath(candidate)
+                break
+        if checkout:
             break
     dirty = False
     if checkout:
@@ -3165,13 +3185,14 @@ def local_repo_info(repo, host, platform, root_value, number=0):
             dirty = run_git(["status", "--porcelain"], cwd=checkout).strip() != ""
         except HelperError:
             dirty = False
+    primary = os.path.realpath(roots[0])
     slug = re.sub(r"[^A-Za-z0-9._-]", "-", repo.rsplit("/", 1)[-1])[:60] or "repo"
     worktree = ""
     if number:
-        worktree = os.path.join(os.path.realpath(root), "%s-pr-%d" % (slug, number))
+        worktree = os.path.join(primary, "%s-pr-%d" % (slug, number))
     return {
         "configured": True,
-        "root": os.path.realpath(root),
+        "root": display_root,
         "checkout": checkout,
         "dirty": dirty,
         "worktree": worktree,
@@ -3202,11 +3223,13 @@ def cmd_local_open(args):
     if not getattr(args, "confirm", False):
         raise HelperError("bad_request", "confirmation required")
     demo_block(args)
-    root = valid_local_root(getattr(args, "local_root", ""))
-    if not root or not os.path.isdir(root):
+    roots = parse_local_roots(getattr(args, "local_root", ""))
+    if not roots or not any(os.path.isdir(root) for root in roots):
         raise HelperError("bad_request", "invalid local root")
     path = str(getattr(args, "path", "") or "").strip()
-    if not path or not os.path.isdir(path) or not local_path_within(path, root):
+    if not path or not os.path.isdir(path) or not any(
+        local_path_within(path, root) for root in roots
+    ):
         raise HelperError("bad_request", "invalid local path")
     editor = valid_editor_command(getattr(args, "editor", ""))
     if not editor:
@@ -3225,8 +3248,11 @@ def cmd_local_checkout(args):
     mode = str(getattr(args, "mode", "checkout") or "checkout").strip().lower()
     if not repo or not number or not branch or mode not in ("checkout", "worktree"):
         raise HelperError("bad_request", "invalid local checkout request")
-    root = valid_local_root(getattr(args, "local_root", ""))
-    if not root or not os.path.isdir(root):
+    roots = parse_local_roots(getattr(args, "local_root", ""))
+    if not roots or not any(os.path.isdir(root) for root in roots):
+        raise HelperError("bad_request", "invalid local root")
+    primary_root = os.path.realpath(roots[0])
+    if mode == "worktree" and not os.path.isdir(primary_root):
         raise HelperError("bad_request", "invalid local root")
     editor_value = str(getattr(args, "editor", "") or "").strip()
     if editor_value and not valid_editor_command(editor_value):
@@ -3241,10 +3267,13 @@ def cmd_local_checkout(args):
             raise HelperError("bad_request", "invalid host")
     else:
         host = default_host_for(platform)
-    info = local_repo_info(repo, host, platform, root, number)
+    info = local_repo_info(repo, host, platform, getattr(args, "local_root", ""), number)
     checkout = info["checkout"]
     if not checkout or not os.path.isdir(checkout):
-        raise HelperError("local_error", "no local checkout found for %s under %s" % (repo, root))
+        raise HelperError(
+            "local_error",
+            "no local checkout found for %s under %s" % (repo, ", ".join(roots)),
+        )
     if mode == "checkout":
         if info["dirty"]:
             raise HelperError("local_error", "checkout has uncommitted changes; refusing to touch it")
@@ -3254,7 +3283,7 @@ def cmd_local_checkout(args):
         message = "Checked out %s in %s" % (branch, checkout)
     else:
         target = info["worktree"]
-        if not target or not local_path_within(target, root):
+        if not target or not local_path_within(target, primary_root):
             raise HelperError("local_error", "invalid worktree path")
         if os.path.exists(target):
             raise HelperError("local_error", "worktree path already exists: %s" % target)

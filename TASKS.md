@@ -384,10 +384,13 @@ estão à frente hoje.
     `--confirm`/bloqueado em demo; checkout recusa checkout sujo sem
     fetch/checkout/reset, worktree nunca usa reset/--force; git roda por argv
     (`GIT_TERMINAL_PROMPT=0`), editor via Popen `[editor, path]` sem shell;
-    validação de repo/número/branch/path/editor; Model normaliza `local` e
-    `parseAction` preserva `path`/`mode`; i18n en/pt-BR; testes fake git/editor
-    (detecção, sujo, confirmação, checkout, worktree, editor, path fora do
-    root, GitLab) e modelo.
+    validação de repo/número/branch/path/editor; `localRoot` aceita lista
+    separada por `:` (detecta em todos, cria worktree no primeiro); tecla `l`
+    no detalhe tratada também no `onMoveRequested` (`dx > 0`) porque o
+    `PanelKeyCatcher` consome `l`/Right como movimento horizontal; Model
+    normaliza `local` e `parseAction` preserva `path`/`mode`; i18n en/pt-BR;
+    testes fake git/editor (detecção, sujo, confirmação, checkout, worktree,
+    editor, path fora do root, GitLab, múltiplos roots) e modelo.
   - Aceite atendido.
 
 - [ ] **P2.5 — Relatório para agente / MCP opcional** (`M`)

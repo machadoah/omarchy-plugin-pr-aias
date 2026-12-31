@@ -57,7 +57,7 @@ configurado, lido, guardado ou passado em argumentos.
   nunca reset/force), ou criar worktree em `<root>/<repo>-pr-<numero>` na branch
   `pr-<numero>` (`w`). Git e editor rodam por argv sem shell; caminhos precisam
   ficar dentro de `localRoot` e branches são validadas. Sem auto-clone: clone o
-  repositório em `localRoot` uma vez.
+  repositório em um dos diretórios de `localRoot` uma vez.
 - **Priorização tipo Docket**: separa "Aguardando sua revisão" (esperando por
   você) de "Seus pull requests (aguardando outros)", mostra `aguardando <idade>`
   e marcador `atrasado` em review requests acima de `docketDueHours` (prazo
@@ -249,7 +249,7 @@ Settings > Plugins:
 | `focusMode` | `false` | Restringe painel/barra/notificações a `focusOwners`. Lista vazia não altera nada. |
 | `focusOwners` | `[]` | Regras de foco: `["acme", "beta/repo", "!acme/secret"]`. |
 | `hidden` | `[]` | Ocultos em tudo: `["acme", "!acme/keep"]` mantém `acme/keep` visível com a org oculta; `acme/secret` oculta um repo. |
-| `localRoot` | `~/Projects` | Diretório absoluto (ou `~/...`) escaneado por checkouts git correspondentes e onde worktrees de PR são criados; symlinks e `..` são rejeitados. |
+| `localRoot` | `~/Projects` | Um ou mais diretórios absolutos (ou `~/...`) separados por `:` escaneados por checkouts git correspondentes; worktrees de PR são criados no primeiro diretório. Symlinks e `..` são rejeitados. Ex.: `~/Projects:~/Courses`. |
 | `localEditor` | `omarchy-launch-editor` | Comando de editor/agente executado com o caminho do checkout como único argumento (sem shell, sem argumentos). Use comando no PATH ou executável absoluto. |
 | `demoMode` | `false` | Dados fictícios embutidos e ações bloqueadas (zero chamadas ao GitHub). |
 | `authoredQuery` | `""` | Busca customizada do GitHub para PRs autorais. Precisa de `is:pr`; inválida cai no padrão com aviso. |
@@ -355,8 +355,9 @@ requisição que avança o estado, então notificações não repetem.
 path e porta são rejeitados). O `gh` guarda uma conta ativa por host, então
 trocar entre contas do mesmo host altera a conta ativa global do `gh`
 (`gh auth switch`); hosts diferentes ficam independentes. Notificações aceitam
-assuntos issue/PR; assuntos não suportados são descartados do payload. O fluxo local exige o repositório já clonado em `localRoot` (sem
-auto-clone; checkouts symlink são ignorados) e o editor não aceita argumentos.
+assuntos issue/PR; assuntos não suportados são descartados do payload. O fluxo local exige o repositório já clonado em um dos diretórios de `localRoot` (sem
+auto-clone; checkouts symlink são ignorados; worktrees ficam no primeiro
+diretório) e o editor não aceita argumentos.
 Escopo da primeira versão GitLab: uma conta `glab` ativa por host (`--account` precisa
 bater; troque com `glab auth login`), MRs autorais e review requests via
 `reviewer_username`, checks do pipeline/jobs, e ações merge/close/reopen/

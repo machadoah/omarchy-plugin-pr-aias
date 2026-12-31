@@ -251,7 +251,7 @@
         "key": "localRoot",
         "type": "string",
         "label": "Local projects directory",
-        "description": "Directory scanned for existing git checkouts (matching the selected host/repo remote) and where PR worktrees are created. Must be an absolute path or start with ~/.",
+        "description": "Directory (or colon-separated list of directories) scanned for existing git checkouts matching the selected host/repo remote; PR worktrees are created in the first directory. Each entry must be absolute or start with ~/ (no ..).",
         "defaultValue": "~/Projects"
       },
       {

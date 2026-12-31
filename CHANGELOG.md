@@ -5,6 +5,12 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 
 ## [Unreleased]
 
+### Fixed
+
+- Detail `l` now opens the local checkout: `PanelKeyCatcher` maps plain
+  `l`/Right to a horizontal move, so the detail view handles `dx > 0` as
+  `local-open` instead of swallowing the key.
+
 ### Changed
 
 - Plugin id is now `io.github.machadoah.omarchy-plugin-pr-aias` (matches the
@@ -117,7 +123,9 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   `copy-ref`, `local-open`, `local-checkout` validate paths/branches/editor,
   require `--confirm`, never use a shell, refuse to touch dirty checkouts for
   branch checkout and never run reset/`--force`; editor launches via argv with
-  the directory only.
+  the directory only. `localRoot` accepts a colon-separated list of directories:
+  checkouts are detected across all of them and worktrees are created in the
+  first.
 - 69 tests (new fake git/editor helper test covering detection, dirty guard,
   confirmation, checkout/worktree argv, editor launch, path escape rejection
   and GitLab remotes).

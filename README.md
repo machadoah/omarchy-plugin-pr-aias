@@ -250,7 +250,7 @@ Settings > Plugins:
 | `focusMode` | `false` | Restrict panel/bar/notifications to `focusOwners`. Empty list is a no-op. |
 | `focusOwners` | `[]` | Focus rules: `["acme", "beta/repo", "!acme/secret"]`. |
 | `hidden` | `[]` | Hidden everywhere: `["acme", "!acme/keep"]` keeps `acme/keep` visible under a hidden org; `acme/secret` hides one repo. |
-| `localRoot` | `~/Projects` | Absolute (or `~/...`) directory scanned for matching local git checkouts and where PR worktrees are created; symlinks and `..` are rejected. |
+| `localRoot` | `~/Projects` | One or more absolute (or `~/...`) directories separated by `:` scanned for matching local git checkouts; PR worktrees are created in the first directory. Symlinks and `..` are rejected. Example: `~/Projects:~/Courses`. |
 | `localEditor` | `omarchy-launch-editor` | Editor/agent command launched with the checkout path as its only argument (no shell, no arguments). Use a command on PATH or an absolute executable. |
 | `demoMode` | `false` | Built-in fictional data and actions disabled (no GitHub calls). |
 | `authoredQuery` | `""` | Custom GitHub search for authored PRs. Must contain `is:pr`; invalid falls back to default with a warning. |
@@ -358,8 +358,9 @@ switching between accounts on the same host changes the active `gh` account
 globally (`gh auth switch`); different hosts stay independent. Notifications
 support issue/PR subjects; unsupported subjects are dropped from the inbox
 payload. Local workflow requires the repository to be cloned under
-`localRoot` first (no auto-clone; symlinked checkouts are skipped) and the
-editor setting cannot include arguments. GitLab first-version scope: one active `glab` account per host
+one of the `localRoot` directories first (no auto-clone; symlinked checkouts
+are skipped; worktrees go under the first directory) and the editor setting
+cannot include arguments. GitLab first-version scope: one active `glab` account per host
 (`--account` must match it; switch with `glab auth login`), MRs authored by you
 and reviewer requests via `reviewer_username`, head pipeline/job checks, and
 merge/close/reopen/approve/comment actions; request changes, label/assignee/

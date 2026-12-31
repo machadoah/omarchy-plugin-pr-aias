@@ -1357,20 +1357,24 @@ Panel {
     if (mode !== "local-open" && mode !== "local-checkout" && mode !== "local-worktree") return
     if (!local.checkout) {
       root.showToast(strings.t("local.not_found").arg(local.root || "—"), true)
+      Qt.callLater(function() { root.scrollToTop() })
       return
     }
     if (mode === "local-checkout" || mode === "local-worktree") {
       if (String(root.detail.headRef || "") === "") {
         root.showToast(strings.t("local.no_branch"), true)
+        Qt.callLater(function() { root.scrollToTop() })
         return
       }
     }
     if (mode === "local-checkout" && local.dirty) {
       root.showToast(strings.t("local.dirty_block"), true)
+      Qt.callLater(function() { root.scrollToTop() })
       return
     }
     if (mode === "local-worktree" && local.worktreeExists) {
       root.showToast(strings.t("local.worktree_exists").arg(local.worktree), true)
+      Qt.callLater(function() { root.scrollToTop() })
       return
     }
     root.confirmMode = mode
@@ -1969,6 +1973,9 @@ Panel {
         if (root.detailOpen) {
           if (root.confirmMode === "merge" && dx !== 0) root.cycleMethod(dx)
           else if (root.confirmMode === "" && dy !== 0) root.moveThreadCursor(dy)
+          // PanelKeyCatcher maps plain "l"/Right to horizontal move; in detail
+          // dx > 0 means open the local checkout.
+          else if (root.confirmMode === "" && dx > 0) root.startLocalConfirm("local-open")
           else if (dx < 0 && root.confirmMode === "") root.closeDetail()
           return
         }

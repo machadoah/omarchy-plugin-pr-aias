@@ -2511,6 +2511,44 @@ class HelperTest(unittest.TestCase):
         self.assertTrue(gl_ok["ok"])
         self.assertEqual(gl_ok["path"], str(gl_repo.resolve()))
 
+        # Colon-separated localRoot list: detect checkout in a later root,
+        # create worktrees in the first root.
+        multi_a = self.base / "multi-a"
+        multi_a.mkdir()
+        multi_b = self.base / "multi-b"
+        multi_repo = multi_b / "multi-project"
+        (multi_repo / ".git").mkdir(parents=True)
+        (multi_repo / ".git" / "config").write_text(
+            '[remote "origin"]\n\turl = git@github.com:acme/multi.git\n',
+            encoding="utf-8",
+        )
+        root_list = str(multi_a) + ":" + str(multi_b)
+        multi_payload = json.loads(json.dumps(detail))
+        multi_payload["repository"]["pullRequest"]["number"] = 9
+        multi_payload["repository"]["pullRequest"]["repository"]["nameWithOwner"] = "acme/multi"
+        self.set_scenario({"git_dirty": False, "detail": multi_payload})
+        multi_detail = self.run_helper(
+            "detail", "--repo", "acme/multi", "--number", "9",
+            "--local-root", root_list,
+        )
+        self.assertEqual(multi_detail["pr"]["local"]["checkout"], str(multi_repo.resolve()))
+        self.assertEqual(multi_detail["pr"]["local"]["root"], str(multi_a) + ", " + str(multi_b))
+        self.assertEqual(
+            multi_detail["pr"]["local"]["worktree"], str(multi_a.resolve() / "multi-pr-9")
+        )
+        multi_ok = self.run_helper(
+            "local-checkout", "--confirm", "--repo", "acme/multi", "--number", "9",
+            "--branch", "feature/multi", "--mode", "worktree",
+            "--local-root", root_list,
+        )
+        self.assertTrue(multi_ok["ok"])
+        self.assertEqual(multi_ok["path"], str(multi_a.resolve() / "multi-pr-9"))
+        bad_roots = self.run_helper(
+            "local-checkout", "--confirm", "--repo", "acme/multi", "--number", "9",
+            "--branch", "feature/multi", "--local-root", str(multi_a) + ":relative/dir",
+        )
+        self.assertEqual(bad_roots["error"], "bad_request")
+
     def test_demo_mode_serves_fixture_and_blocks_actions_without_gh(self):
         self.set_scenario({})
         demo = self.run_helper("--demo", "list", "--limit", "50", "--cache-seconds", "0")
