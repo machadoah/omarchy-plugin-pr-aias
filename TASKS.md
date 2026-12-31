@@ -6,13 +6,13 @@ pull requests/GitHub no Omarchy, fechando os eixos em que `robzolkos.github`,
 `karamble.omagihu`, `halmylyseas.github-status` e `viniciusfnery.github-inbox`
 estão à frente hoje.
 
-- **Atualizado em:** 30/12/2026
+- **Atualizado em:** 31/12/2026
 - **Base já entregue:** barra + painel completos (review requests/meus PRs/
   inbox/recentes), filtro/foco/ocultos/busca, ações confirmadas e ciclo do PR,
   threads de review, multi-conta/Enterprise/GitLab, docket, fluxo local,
   relatório para agente + MCP opcional, i18n en/pt-BR/es com RTL, settings
-  in-panel/pin/acessibilidade, helper Python com cache privado, 72 testes e
-  fluxo QML offscreen.
+  in-panel/pin/acessibilidade, cabeçalho PRaias com ações justificadas, helper
+  Python com cache privado, 72 testes e fluxo QML offscreen.
 - **Como ler:** cada task tem prioridade, esforço (`P` ≤ 1 dia, `M` 2–4 dias,
   `G` ≥ 5 dias), dependências e critério de aceite. Marque `[x]` ao concluir e
   rode `./tests/run.sh` + `omarchy plugin validate .` antes de fechar.
@@ -25,7 +25,8 @@ estão à frente hoje.
 | P0 | Paridade mínima com os líderes | 12 | 12 |
 | P1 | Review e ciclo completo do PR | 9 | 9 |
 | P2 | Paridade estrutural e expansão | 7 | 7 |
-| **Total** | | **28** | **28** |
+| P3 | Top 1: release, paridade, GitLab e qualidade | 20 | 0 |
+| **Total** | | **48** | **28** |
 
 ---
 
@@ -451,6 +452,215 @@ estão à frente hoje.
 
 ---
 
+## P3 — rumo ao top 1
+
+### P3.1 Release, marca PRaias e previews
+
+- [ ] **P3.1.1 — Branding PRaias consistente** (`P`)
+  - Área: `manifest.json`, `README.md`, `README.pt-BR.md`, `i18n/*.json`,
+    `Panel.qml`, `BarWidget.qml`.
+  - Fazer: alinhar nome exibido do plugin para **PRaias** onde é marca
+    (`manifest.name`/`barWidget.displayName`, títulos dos READMEs EN/PT, título
+    do painel), mantendo “PRs”/“pull requests” apenas onde for termo genérico;
+    revisar tooltip, notificações e alinhamento de chaves i18n.
+  - Aceite: manifest validado, `omarchy plugin list` mostra PRaias, READMEs e
+    painel usam a mesma marca, testes de catálogos i18n verdes.
+
+- [ ] **P3.1.2 — Atualizar previews e screenshots** (`P`)
+  - Área: `assets/panel.png`, `assets/detail.png`, `assets/filter.png`,
+    `preview.png`, READMEs.
+  - Fazer: regenerar os previews em modo demo com o cabeçalho PRaias e as
+    fileiras de botões justificadas/altura igual; incluir detalhe com ações e
+    filtro; conferir recorte/tamanho e links nos dois READMEs.
+  - Aceite: todas as imagens mostram a UI atual, sem dados reais/credenciais,
+    e estão referenciadas corretamente.
+
+- [ ] **P3.1.3 — Release v0.3.0 com CHANGELOG e tag** (`P`)
+  - Depende: P3.1.1, P3.1.2.
+  - Área: `manifest.json`, `CHANGELOG.md`, git tags/release GitHub.
+  - Fazer: subir versão do manifest para `0.3.0`; registrar no CHANGELOG o
+    ciclo P0–P2 e o polimento de UI (PRaias, cabeçalho/ações); criar tag
+    `v0.3.0` e publicar release com notas e link dos previews.
+  - Aceite: versão/tag/release batem, pipeline verde e `omarchy plugin update`
+    entrega a versão nova.
+
+### P3.2 Paridade com os superapps
+
+- [ ] **P3.2.1 — GitHub Actions no painel** (`M`)
+  - Depende: P0.1.1.
+  - Área: `bin/prs-helper`, `Model.js`, `Panel.qml`, i18n, testes.
+  - Fazer: buscar workflow runs ativas/falhas relevantes para a conta/escopo
+    ativo; mostrar seção/lista com workflow, branch/PR, estado e duração,
+    contadores no rodapé sem poluir a barra; abrir log/URL validada e oferecer
+    rerun/cancel com confirmação em dois passos; respeitar cache/rate limit,
+    filtro/foco/ocultos, demo bloqueado e privacidade de repo privado.
+  - Aceite: fixtures fake de runs failing/running/passed; ações com
+    `--confirm`, argv sem shell e head/run pin; testes de modelo/helper e
+    verificação QML de abertura/cancelamento.
+
+- [ ] **P3.2.2 — Alertas de segurança (Dependabot/code/secret scanning)** (`M`)
+  - Área: `bin/prs-helper`, `Model.js`, `Panel.qml`, i18n, testes.
+  - Fazer: resumo somente leitura por repositório/severidade (critical/high/
+    medium/low) dos alertas acessíveis à conta; seção recolhível ou item de
+    detalhe com contagem e links validados; cache/rate limit; nunca expor
+    detalhes de repo privado em notificação/tooltip.
+  - Aceite: normalização/limites de severidade e repo, URLs validadas,
+    degradação graciosa sem escopo de segurança, demo sem chamadas e testes.
+
+- [ ] **P3.2.3 — Visão de repositórios e contribuições** (`M`)
+  - Área: `bin/prs-helper`, `Model.js`, `Panel.qml`, i18n, testes.
+  - Fazer: adicionar visão sob demanda (tecla/menu) com repositórios recentes,
+    última release/commit e resumo de contribuições (calendário/heatmap ou
+    contagem por dia) para a conta ativa; respeitar host/Enterprise, cache por
+    conta, limites e privacidade; não aumentar o custo do refresh normal.
+  - Aceite: query limitada e paginada, cache isolado por identidade, UI
+    PlainText, demo e testes de parsing/agregação/vazio/erro.
+
+- [ ] **P3.2.4 — Comentário inline em arquivo/linha** (`G`)
+  - Depende: P1.1.3.
+  - Área: helper (`inline-comment`), `Model.js`, `Panel.qml`, i18n, testes.
+  - Fazer: no detalhe, expandir arquivo/hunk ou escolher linha elegível e
+    enviar comentário inline ancorado no head commit exibido (validar path/linha/
+    lado/commit); confirmação em dois passos, bloqueio em demo, rollback em
+    erro, refresh de threads/contadores e i18n.
+  - Aceite: mutation/endpoint correto para GitHub (e limitação explícita em
+    GitLab), testes fake de sucesso/erro/validação/privacidade e fluxo QML de
+    abrir compositor e cancelar/enviar.
+
+- [ ] **P3.2.5 — Dismiss de review e aprovação com comentário** (`M`)
+  - Depende: P1.1.1.
+  - Área: helper, `Model.js`, `Panel.qml`, i18n, testes.
+  - Fazer: listar reviews com ID/estado no detalhe; permitir dismiss de review
+    (com motivo) e aprovar com corpo opcional, sempre confirmado; validar
+    permissões/auto-review, bloquear demo, atualizar decisão de review e
+    eventos após sucesso.
+  - Aceite: comandos sem shell com alvo fixado ao head, testes de validação/
+    permissão/demo e estados de erro sem deixar UI otimista.
+
+### P3.3 Issues e inbox com ações
+
+- [ ] **P3.3.1 — Detalhe/preview de issue** (`M`)
+  - Área: helper (`detail --kind issue` ou comando dedicado), `Model.js`,
+    `Panel.qml`, i18n, testes.
+  - Fazer: abrir issue selecionada (atribuída/menção/notificação) em visão de
+    detalhe sob demanda com título, estado, autor, descrição limitada, labels,
+    assignees, contagem/últimos comentários e URL validada; cache curto por
+    conta e PlainText sempre.
+  - Aceite: normalização/limites, privacidade de issue privada, demo/erro/
+    cache e testes de modelo/helper/QML.
+
+- [ ] **P3.3.2 — Ações em issues atribuídas** (`M`)
+  - Depende: P3.3.1.
+  - Área: helper, `Panel.qml`, i18n, testes.
+  - Fazer: comentar, fechar/reabrir, adicionar/remover label e assignee em
+    issues do GitHub com confirmação em dois passos, validação de corpo/IDs e
+    argv sem shell; refletir estado na inbox/seção e na barra; esconder no
+    GitLab enquanto não suportado.
+  - Aceite: testes fake de sucesso/erro/permissão/demo, limites de tamanho e
+    atualização consistente de contadores/eventos.
+
+- [ ] **P3.3.3 — Inbox de notificações enriquecida** (`M`)
+  - Área: helper, `Model.js`, `Panel.qml`, i18n, testes.
+  - Fazer: exibir reason/tipo, idade, repo/owner e estado privado nas
+    notificações; adicionar filtros/ordenação por reason/tipo e agrupamento
+    coerente com o resto do painel; manter ETag/304, cache e limite de itens;
+    garantir que busca/foco/ocultos respeitem esses campos.
+  - Aceite: fixtures de todos os reasons suportados, filtros combinados com
+    foco/ocultos/busca, texto PlainText e testes de modelo/helper.
+
+- [ ] **P3.3.4 — Ações de notificação: mute/unsubscribe** (`P`)
+  - Depende: P1.3.2.
+  - Área: helper, `Panel.qml`, i18n, testes.
+  - Fazer: adicionar mute/unsubscribe de thread de notificação com confirmação
+    e rollback local/undo coerente com mark-read; validar thread ID, bloquear
+    demo, isolar por conta e atualizar seção/contador sem esperar refresh.
+  - Aceite: mutation REST/gh correta e argv-safe, testes de confirmação/erro/
+    undo/isolamento de conta e fluxo QML.
+
+### P3.4 GitLab completo
+
+- [ ] **P3.4.1 — Edição e ciclo de MR no GitLab** (`M`)
+  - Depende: P2.2.
+  - Área: helper (`glab api`), `Model.js`, `Panel.qml`, i18n, testes.
+  - Fazer: suportar editar título/descrição, labels/assignees/reviewers e
+    draft/ready em merge requests via API REST/GraphQL do GitLab, com validação
+    e confirmação; habilitar esses botões no detalhe GitLab e manter
+    compatibilidade com caminhos aninhados/host customizado.
+  - Aceite: testes fake de cada mutation, validação de campos/limites, erros
+    de permissão e refresh de detalhe/lista.
+
+- [ ] **P3.4.2 — Review threads e mudanças pedidas no GitLab** (`G`)
+  - Depende: P3.4.1.
+  - Área: helper, `Model.js`, `Panel.qml`, i18n, testes.
+  - Fazer: buscar discussions/notas do MR com arquivo/linha/estado/resolução,
+    permitir responder, resolver/reabrir, comentar inline quando a API
+    permitir, aprovar/revogar aprovação e cobrir o equivalente a pedir
+    mudanças; bloqueio explícito onde o GitLab não suportar.
+  - Aceite: parsing/limites de threads, mutations fake de reply/resolve/approve,
+    rollback em erro, demo bloqueado e fluxo QML de thread.
+
+- [ ] **P3.4.3 — Inbox e recentes no GitLab** (`M`)
+  - Depende: P2.2.
+  - Área: helper (`glab api todos/...`), `Model.js`, `Panel.qml`, i18n, testes.
+  - Fazer: buscar todos/notificações não lidas, menções/atribuições acessíveis e
+    MRs mergeados/fechados recentes; normalizar seções/contadores, suportar
+    marcar como lido (ou done/undo equivalente) com confirmação, cache por
+    conta/host e respeito a filtro/foco/ocultos/docket.
+  - Aceite: fixtures fake de todos/MRs recentes, ações confirmadas, isolamento
+    de conta/host, privacidade e testes de modelo/helper.
+
+- [ ] **P3.4.4 — GitLab: queries, eventos, multi-conta e paridade final** (`M`)
+  - Depende: P3.4.1, P3.4.2, P3.4.3.
+  - Área: helper, `Panel.qml`, `manifest.json`, i18n, testes.
+  - Fazer: habilitar queries customizadas e eventos desktop (review/pipeline)
+    no GitLab, descobrir e alternar múltiplas contas/hosts GitLab via `glab`
+    com cache/estado isolados, e alinhar filtros/foco/ocultos/busca/docket ao
+    GitHub; remover gradualmente os “não suportado no GitLab” do README.
+  - Aceite: testes fake de multi-conta/host, queries validadas, eventos
+    deduplicados e documentação de paridade atualizada.
+
+### P3.5 Qualidade, testes e entrega
+
+- [ ] **P3.5.1 — QML offscreen: detalhe, review e ciclo do PR** (`M`)
+  - Área: `tests/qml/shell.qml`, `tests/qml/KeyboardPanel.qml`,
+    `tests/run_qml.sh`.
+  - Fazer: ampliar o fluxo offscreen para abrir detalhe, navegar threads,
+    resolver/reabrir, responder, aprovar/pedir mudanças, merge/auto-merge/
+    delete-branch, cancelar confirmações, reabrir/draft-ready e editar
+    título/descrição com fake helper/processos.
+  - Aceite: suíte QML cobre esses caminhos com checks determinísticos, sem rede/
+    credenciais, e falha se algum fluxo/regressão quebrar.
+
+- [ ] **P3.5.2 — QML offscreen: inbox, docket, settings e local** (`M`)
+  - Área: `tests/qml/*`, `tests/run_qml.sh`.
+  - Fazer: cobrir mark-read/mark-all com undo, docket drain/restore,
+    busca/limpar busca, filtro/foco/ocultos, settings/pin, gerencial labels/
+    pessoas, confirmações de local-open/checkout/worktree e estados vazios.
+  - Aceite: fluxos com fake helper sem efeitos externos, contadores/estado
+    verificados a cada passo e suíte estável em `QT_QPA_PLATFORM=offscreen`.
+
+- [ ] **P3.5.3 — Testes de layout, acessibilidade e regressão visual** (`M`)
+  - Área: `tests/qml/*`, `tests/test_sources.py`, talvez harness de screenshot
+    offscreen.
+  - Fazer: validar invariantes geométricas do cabeçalho/ações (sem sobreposição,
+    fileira justificada, alturas iguais, elide correto) em larguras/escalas/
+    locales en/pt-BR/es/ar; checar alvos ≥44px, foco/teclado, `Accessible.name`
+    e PlainText; adicionar smoke visual se viável.
+  - Aceite: teste pega regressão de sobreposição/altura/quebra de layout e roda
+    no CI sem compositor real.
+
+- [ ] **P3.5.4 — QA final, docs e release dos recursos P3** (`P`)
+  - Depende: P3.1–P3.4.
+  - Área: READMEs, `CHALLENGE.md`, `TASKS.md`, `CHANGELOG.md`, CI, manifest.
+  - Fazer: rodar `./tests/run.sh` + `omarchy plugin validate .` + checagem manual
+    nos 3 idiomas/RTL; atualizar contagens de testes, screenshots, tabela de
+    paridade vs líderes e CHANGELOG; preparar próxima versão (v0.4.0 ou
+    conforme escopo) e revisar critérios de “top 1” do CHALLENGE/TASKS.
+  - Aceite: suíte completa verde no CI, documentação e release coerentes com o
+    código, e checklist de critério top 1 revisado ponto a ponto.
+
+---
+
 ## Ordem recomendada (sprints)
 
 1. **Sprint 1 (P0.1 + P0.3.1/3.3):** `P0.1.1 → P0.1.2 → P0.1.3 → P0.1.4` + README EN
@@ -463,14 +673,25 @@ estão à frente hoje.
 4. **Sprint 4 (P1.3):** inbox mínima + mark-read + merged/closed recentes.
 5. **Sprint 5+ (P2):** multi-conta/Enterprise, GitLab, fila Docket, local/
    agentes, i18n/RTL e polimento final.
+6. **Sprint 6 (P3.1 + P3.5.3):** branding PRaias, previews, release v0.3.0
+   e testes de layout/acessibilidade.
+7. **Sprint 7 (P3.2 + P3.5.1):** Actions, security alerts, repositórios/
+   contribuições, review inline/dismiss e testes QML de detalhe/review.
+8. **Sprint 8 (P3.3 + P3.5.2):** detalhe/ações de issues, inbox enriquecida,
+   mute/unsubscribe e testes QML de inbox/docket/settings/local.
+9. **Sprint 9 (P3.4 + P3.5.4):** GitLab completo, QA final, docs e release
+   v0.4.0.
 
 ## Critério de pronto para “top 1”
 
-- [ ] Todos os itens **P0** e **P1** concluídos com testes verdes e CI.
+- [ ] Todos os itens **P0**, **P1**, **P2** e **P3** concluídos com testes verdes
+      e CI.
 - [ ] README EN + previews reais + release + CHANGELOG.
+- [ ] Marca PRaias consistente no manifest, READMEs, painel e previews.
 - [ ] Paridade de recursos com `robzolkos.github`, `github-status` e
-      `github-inbox` no fluxo diário (inbox, PRs, review, ações, busca/filtro),
-      mantendo a confiabilidade e privacidade já entregues.
+      `github-inbox` no fluxo diário (inbox, PRs, review, ações, busca/filtro,
+      issues/Actions/repos e GitLab), mantendo a confiabilidade e privacidade
+      já entregues.
 - [ ] Pelo menos um diferencial próprio claro sobre os líderes (ex.: filtro por
       dono persistente com estado global + merge head-pin + privacidade em
       notificação + i18n/RTL), documentado no README e no `CHALLENGE.md`.
