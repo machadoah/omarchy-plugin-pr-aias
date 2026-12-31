@@ -84,8 +84,22 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   github.com, `<host>_<login>` on Enterprise), and selecting another account
   on the same host switches `gh`'s active account via `gh auth switch` (no
   token is read or stored). Demo mode stays on github.com.
-- 64 tests (new fake multi-host helper tests and model host/account/URL
-  validation tests).
+- GitLab (`glab`) as a second platform (first version): new `platform`
+  setting (`github`/`gitlab`, default `github`); every helper command accepts
+  `--platform` and the panel selector cycles platforms and accounts. GitLab
+  uses `glab api` for authored merge requests (`scope=created_by_me`) and
+  review requests (`reviewer_username`), head pipeline/job checks, MR detail
+  (description, labels, assignees, reviewers, branches, sha) and
+  merge/close/reopen/approve/comment actions; merge pins `sha` and supports
+  squash, auto-merge (`merge_when_pipeline_succeeds`) and branch removal.
+  GitLab cache/policy is isolated as `gitlab_<host>_<login>`; URLs are
+  validated for GitLab `/-/merge_requests/` and `/-/issues/`, nested project
+  paths are supported, and missing `glab` reports `glab_missing`. Unsupported
+  GitLab actions (request changes, edits, review threads, inbox, ready/draft)
+  are hidden in the panel and rejected clearly by the helper. Demo mode stays
+  on GitHub.
+- 66 tests (new fake `glab` helper test covering list/detail/pipelines/actions/
+  cache/errors/platform URLs and model test for GitLab URLs/platform).
 
 ## [0.2.0] - 2026-12-30
 

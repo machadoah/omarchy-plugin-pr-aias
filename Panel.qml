@@ -57,9 +57,15 @@ Panel {
   readonly property string openMode: String(setting("openLinks", "browser")) === "webapp" ? "webapp" : "browser"
   readonly property string authoredQuerySetting: String(setting("authoredQuery", "") || "").trim()
   readonly property string reviewQuerySetting: String(setting("reviewQuery", "") || "").trim()
+  readonly property string platformSetting: String(setting("platform", "github") || "") === "gitlab" ? "gitlab" : "github"
   readonly property string hostSetting: {
-    var host = Model.validHost(String(setting("host", "github.com") || ""))
-    return host !== "" ? host : "github.com"
+    var platform = root.platformSetting
+    var fallback = platform === "gitlab" ? "gitlab.com" : "github.com"
+    var raw = String(setting("host", "") || "")
+    var host = raw === "" ? fallback : Model.validHost(raw)
+    if (platform === "gitlab" && (host === "" || host === "github.com")) host = "gitlab.com"
+    if (platform === "github" && (host === "" || host === "gitlab.com")) host = "github.com"
+    return host !== "" ? host : fallback
   }
   readonly property string accountSetting: String(setting("account", "") || "").trim()
   readonly property var availableAccounts: data && Array.isArray(data.accounts) ? data.accounts : []
@@ -325,6 +331,11 @@ Panel {
     : ["merge"]
   readonly property bool isOwnPr: detail && data && data.viewer !== "" && detail.author === data.viewer
   readonly property bool canApprove: detail && data && data.viewer !== "" && detail.author !== data.viewer
+  readonly property bool isGitLab: {
+    if (detail && detail.platform) return detail.platform === "gitlab"
+    if (data && data.platform) return data.platform === "gitlab"
+    return platformSetting === "gitlab"
+  }
 
   // ---- Open / close / IPC -------------------------------------------------
 
@@ -400,6 +411,7 @@ Panel {
       "--cache-seconds", forced ? "0" : "10",
       "--authored-query", root.authoredQuerySetting,
       "--review-query", root.reviewQuerySetting,
+      "--platform", root.platformSetting,
       "--host", root.hostSetting,
       "--account", root.accountSetting
     ])
@@ -1229,6 +1241,16 @@ Panel {
     root.runAction("undo-read", ["undo-read", "--thread-id", root.undoThreadId])
   }
 
+  function identityPlatform() {
+    if (root.data && root.data.platform) return root.data.platform
+    return root.platformSetting
+  }
+
+  function identityHost() {
+    if (root.data && root.data.host) return root.data.host
+    return root.hostSetting
+  }
+
   function identityLogin() {
     if (root.data && root.data.account) return root.data.account
     return root.accountSetting
@@ -1236,23 +1258,32 @@ Panel {
 
   function identityShortLabel() {
     var login = root.identityLogin()
-    var host = root.hostSetting
+    var host = root.identityHost()
     if (login === "") return host
-    return host === "github.com" ? "@" + login : "@" + login + "@" + host
+    var isDefault = (root.identityPlatform() === "gitlab" && host === "gitlab.com")
+      || (root.identityPlatform() === "github" && host === "github.com")
+    return isDefault ? "@" + login : "@" + login + "@" + host
   }
 
   function identityList() {
     var list = root.availableAccounts
     if (Array.isArray(list) && list.length > 0) return list
-    return [{ host: root.hostSetting, login: root.identityLogin(), active: true }]
+    return [{
+      platform: root.identityPlatform(),
+      host: root.identityHost(),
+      login: root.identityLogin(),
+      active: true
+    }]
   }
 
   function currentIdentityIndex(list) {
-    var host = root.hostSetting
+    var platform = root.identityPlatform()
+    var host = root.identityHost()
     var login = root.identityLogin()
     var fallback = -1
     for (var i = 0; i < list.length; i++) {
-      if (list[i].host !== host) continue
+      var itemPlatform = list[i].platform || "github"
+      if (itemPlatform !== platform || list[i].host !== host) continue
       if (root.accountSetting !== ""
           && String(list[i].login).toLowerCase() === root.accountSetting.toLowerCase()) return i
       if (root.accountSetting === "" && list[i].active === true) return i
@@ -1261,13 +1292,16 @@ Panel {
     return fallback >= 0 ? fallback : 0
   }
 
-  function persistIdentity(host, login) {
-    var validHost = Model.validHost(host) || "github.com"
+  function persistIdentity(platform, host, login) {
+    var validPlatform = platform === "gitlab" ? "gitlab" : "github"
+    var fallbackHost = validPlatform === "gitlab" ? "gitlab.com" : "github.com"
+    var validHost = Model.validHost(host) || fallbackHost
     var entry = {}
     for (var name in root.settings) {
       if (name !== "id") entry[name] = root.settings[name]
     }
     entry.id = root.moduleName
+    entry.platform = validPlatform
     entry.host = validHost
     entry.account = String(login || "")
     root.settings = entry
@@ -1289,7 +1323,7 @@ Panel {
       return
     }
     var next = list[(root.currentIdentityIndex(list) + 1) % list.length]
-    root.persistIdentity(next.host, next.login)
+    root.persistIdentity(next.platform || "github", next.host, next.login)
   }
 
   function openDetailFor(pr) {
@@ -1340,6 +1374,7 @@ Panel {
     if (root.demoMode) detailCmd.push("--demo")
     detailCmd = detailCmd.concat([
       "detail", "--repo", parts[0], "--number", parts[1],
+      "--platform", root.platformSetting,
       "--host", root.hostSetting, "--account", root.accountSetting
     ])
     detailProc.command = detailCmd
@@ -1460,6 +1495,7 @@ Panel {
     var actionCmd = ["python3", root.helperPath]
     if (root.demoMode) actionCmd.push("--demo")
     actionProc.command = actionCmd.concat(args).concat([
+      "--platform", root.platformSetting,
       "--host", root.hostSetting, "--account", root.accountSetting
     ])
     actionProc.running = true
@@ -3533,7 +3569,7 @@ Panel {
                   onClicked: root.startCompose("comment")
                 }
                 Button {
-                  visible: root.canApprove && root.detail !== null && root.detail.state !== "CLOSED"
+                  visible: root.canApprove && !root.isGitLab && root.detail !== null && root.detail.state !== "CLOSED"
                   text: strings.t("pr.request_changes")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -3580,7 +3616,7 @@ Panel {
                   ])
                 }
                 Button {
-                  visible: root.detail !== null && root.detail.state !== "CLOSED"
+                  visible: !root.isGitLab && root.detail !== null && root.detail.state !== "CLOSED"
                   text: root.detail && root.detail.isDraft
                     ? strings.t("pr.mark_ready")
                     : strings.t("pr.convert_draft")
@@ -3604,7 +3640,7 @@ Panel {
                   }
                 }
                 Button {
-                  visible: root.detail !== null
+                  visible: !root.isGitLab && root.detail !== null
                   text: strings.t("pr.edit_title")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -3615,7 +3651,7 @@ Panel {
                   onClicked: root.startCompose("edit-title")
                 }
                 Button {
-                  visible: root.detail !== null
+                  visible: !root.isGitLab && root.detail !== null
                   text: strings.t("pr.edit_body")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -3626,7 +3662,7 @@ Panel {
                   onClicked: root.startCompose("edit-body")
                 }
                 Button {
-                  visible: root.detail !== null
+                  visible: !root.isGitLab && root.detail !== null
                   text: strings.t("pr.edit_meta")
                   fontSize: Style.font.bodySmall
                   bordered: true

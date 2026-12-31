@@ -203,6 +203,86 @@ sys.exit(1)
 '''
 
 
+FAKE_GLAB = r'''#!/usr/bin/env python3
+import json, os, sys
+
+log_path = os.environ.get("FAKE_GLAB_LOG")
+scenario_path = os.environ.get("FAKE_GLAB_SCENARIO") or os.environ.get("FAKE_GH_SCENARIO")
+scenario = {}
+if scenario_path and os.path.exists(scenario_path):
+    with open(scenario_path, "r", encoding="utf-8") as fh:
+        scenario = json.load(fh)
+
+args = sys.argv[1:]
+if log_path:
+    with open(log_path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({
+            "argv": args,
+            "glab_host": os.environ.get("GITLAB_HOST", ""),
+        }) + "\n")
+if not args or args[0] != "api":
+    sys.stderr.write("unexpected glab invocation: %s\n" % " ".join(args))
+    sys.exit(1)
+endpoint = args[1] if len(args) > 1 else ""
+method = "GET"
+if "--method" in args:
+    method = args[args.index("--method") + 1].upper()
+elif "-X" in args:
+    method = args[args.index("-X") + 1].upper()
+fields = {}
+for i, value in enumerate(args):
+    if value == "-f" and i + 1 < len(args):
+        pair = args[i + 1]
+        if "=" in pair:
+            key, raw = pair.split("=", 1)
+            fields[key] = raw
+if scenario.get("glab_error"):
+    sys.stderr.write(scenario["glab_error"] + "\n")
+    sys.exit(1)
+if scenario.get("glab_action_error") and method != "GET":
+    sys.stderr.write(scenario["glab_action_error"] + "\n")
+    sys.exit(1)
+if endpoint == "user":
+    print(json.dumps({"username": scenario.get("glab_user", "gluser"), "id": 1}))
+    sys.exit(0)
+if endpoint.startswith("merge_requests?"):
+    if "scope=created_by_me" in endpoint:
+        print(json.dumps(scenario.get("glab_authored", [])))
+    elif "reviewer_username=" in endpoint:
+        print(json.dumps(scenario.get("glab_reviews", [])))
+    else:
+        print("[]")
+    sys.exit(0)
+if "/jobs" in endpoint:
+    print(json.dumps(scenario.get("glab_jobs", [])))
+    sys.exit(0)
+if "/notes" in endpoint and method == "POST":
+    print(json.dumps({"id": 1, "body": fields.get("body", "")}))
+    sys.exit(0)
+if endpoint.endswith("/approve") and method == "POST":
+    print(json.dumps({"approved": True}))
+    sys.exit(0)
+if endpoint.endswith("/merge") and method == "PUT":
+    print(json.dumps({
+        "state": "merged",
+        "merge_when_pipeline_succeeds": fields.get("merge_when_pipeline_succeeds") == "true",
+    }))
+    sys.exit(0)
+if "/merge_requests/" in endpoint and method == "PUT":
+    print(json.dumps({"state_event": fields.get("state_event", "")}))
+    sys.exit(0)
+if "/merge_requests/" in endpoint and method == "GET":
+    detail = scenario.get("glab_detail")
+    if detail is None:
+        sys.stderr.write("404 Not Found\n")
+        sys.exit(1)
+    print(json.dumps(detail))
+    sys.exit(0)
+sys.stderr.write("unexpected glab invocation: %s\n" % " ".join(args))
+sys.exit(1)
+'''
+
+
 def pr_node(number, title="A pull request", repo="acme/app", *, draft=False,
             private=False, review="REVIEW_REQUIRED", mergeable="MERGEABLE",
             merge_state="CLEAN", checks=None, head="a" * 40, updated="2026-12-29T10:00:00Z",
@@ -228,6 +308,43 @@ def pr_node(number, title="A pull request", repo="acme/app", *, draft=False,
             "oid": head,
             "statusCheckRollup": {"state": "SUCCESS", "contexts": {"nodes": checks}},
         }}]},
+    }
+
+
+def glab_mr(iid, title="Merge request", repo="group/project", *, author="alice",
+            draft=False, state="opened", pipeline_status="success", sha="c" * 40,
+            updated="2026-12-29T10:00:00Z", description="MR description",
+            labels=None, assignees=None, reviewers=None, approved_by=None,
+            notes=1, detailed="mergeable", pipeline_id=None):
+    return {
+        "id": 1000 + iid,
+        "iid": iid,
+        "project_id": 1,
+        "title": title,
+        "description": description,
+        "state": state,
+        "draft": draft,
+        "work_in_progress": draft,
+        "web_url": "https://gitlab.com/%s/-/merge_requests/%d" % (repo, iid),
+        "source_branch": "feature",
+        "target_branch": "main",
+        "author": {"username": author},
+        "created_at": "2026-12-20T10:00:00Z",
+        "updated_at": updated,
+        "sha": sha,
+        "merge_status": "can_be_merged" if detailed == "mergeable" else "cannot_be_merged",
+        "detailed_merge_status": detailed,
+        "head_pipeline": {
+            "id": pipeline_id or (500 + iid),
+            "status": pipeline_status,
+            "web_url": "https://gitlab.com/%s/-/pipelines/%d" % (repo, pipeline_id or (500 + iid)),
+        },
+        "references": {"full": "%s!%d" % (repo, iid)},
+        "labels": labels if labels is not None else [],
+        "assignees": [{"username": user} for user in (assignees or [])],
+        "reviewers": [{"username": user} for user in (reviewers or [])],
+        "approved_by": [{"user": {"username": user}} for user in (approved_by or [])],
+        "user_notes_count": notes,
     }
 
 
@@ -281,11 +398,14 @@ class HelperTest(unittest.TestCase):
         self.state_dir = self.base / "state"
         self.scenario_path = self.base / "scenario.json"
         self.log_path = self.base / "gh.log"
+        self.glab_log_path = self.base / "glab.log"
         self.env = dict(os.environ)
         self.env["PATH"] = str(self.fake_bin) + os.pathsep + "/usr/bin:/bin"
         self.env["OMARCHY_PRS_STATE_DIR"] = str(self.state_dir)
         self.env["FAKE_GH_SCENARIO"] = str(self.scenario_path)
         self.env["FAKE_GH_LOG"] = str(self.log_path)
+        self.env["FAKE_GLAB_LOG"] = str(self.glab_log_path)
+        self.env["FAKE_GLAB_SCENARIO"] = str(self.scenario_path)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -300,6 +420,20 @@ class HelperTest(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout)
+
+    def install_fake_glab(self):
+        glab = self.fake_bin / "glab"
+        glab.write_text(FAKE_GLAB, encoding="utf-8")
+        glab.chmod(glab.stat().st_mode | stat.S_IXUSR)
+
+    def glab_calls(self):
+        if not self.glab_log_path.exists():
+            return []
+        return [
+            json.loads(line)
+            for line in self.glab_log_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
 
     def gh_calls(self):
         if not self.log_path.exists():
@@ -1759,6 +1893,215 @@ class HelperTest(unittest.TestCase):
             call["argv"][:2] == ["api", "graphql"]
             for call in self.gh_calls()[calls_before:]
         ))
+
+    def test_gitlab_list_detail_actions_and_platform_urls(self):
+        self.install_fake_glab()
+        authored_mr = glab_mr(
+            5, "Add feature", "group/project", author="gluser",
+            pipeline_status="failed", sha="c" * 40, notes=3,
+            labels=["bug", "ui"], assignees=["bob"], reviewers=["carol"],
+            approved_by=["carol"], description="## Summary\nBody text",
+        )
+        draft_mr = glab_mr(
+            6, "Draft: WIP", "group/project", author="gluser",
+            draft=True, pipeline_status="pending", detailed="draft_status",
+        )
+        review_mr = glab_mr(
+            7, "Review me", "group/project", author="bob",
+            reviewers=["gluser"], pipeline_status="success",
+        )
+        own_review_mr = glab_mr(
+            8, "Own duplicate", "group/project", author="gluser",
+            reviewers=["gluser"],
+        )
+        scenario = {
+            "glab_user": "gluser",
+            "glab_authored": [authored_mr, draft_mr],
+            "glab_reviews": [review_mr, own_review_mr],
+            "glab_detail": authored_mr,
+            "glab_jobs": [
+                {"name": "test", "status": "success", "web_url": "https://gitlab.com/group/project/-/jobs/1"},
+                {"name": "lint", "status": "failed", "web_url": "https://gitlab.com/group/project/-/jobs/2"},
+                {"name": "deploy", "status": "running", "web_url": "https://gitlab.com/group/project/-/jobs/3"},
+            ],
+        }
+        self.set_scenario(scenario)
+        listed = self.run_helper(
+            "list", "--platform", "gitlab", "--limit", "10", "--cache-seconds", "0"
+        )
+        self.assertTrue(listed["ok"])
+        self.assertEqual(listed["platform"], "gitlab")
+        self.assertEqual(listed["host"], "gitlab.com")
+        self.assertEqual(listed["account"], "gluser")
+        self.assertEqual(listed["viewer"], "gluser")
+        self.assertEqual(len(listed["authored"]), 2)
+        self.assertEqual(listed["authored"][0]["url"], "https://gitlab.com/group/project/-/merge_requests/5")
+        self.assertEqual(listed["authored"][0]["checks"]["state"], "failure")
+        self.assertTrue(listed["authored"][1]["isDraft"])
+        self.assertEqual(listed["authored"][1]["checks"]["state"], "pending")
+        self.assertEqual(len(listed["reviewRequests"]), 1)
+        self.assertEqual(listed["reviewRequests"][0]["number"], 7)
+        self.assertTrue(any(
+            entry["platform"] == "gitlab" and entry["login"] == "gluser"
+            for entry in listed["accounts"]
+        ))
+        self.assertTrue(len(listed["inbox"]["notifications"]) == 0)
+        self.assertEqual(listed["recent"], [])
+        self.assertTrue((self.state_dir / "cache-gitlab_gitlab.com_gluser.json").exists())
+        self.assertTrue((self.state_dir / "policy-gitlab_gitlab.com_gluser.json").exists())
+        self.assertFalse((self.state_dir / "cache-tester.json").exists())
+        calls = self.glab_calls()
+        self.assertEqual(calls[0]["argv"][:2], ["api", "user"])
+        self.assertEqual(calls[0]["glab_host"], "gitlab.com")
+        endpoints = [call["argv"][1] for call in calls]
+        self.assertTrue(any("scope=created_by_me" in item for item in endpoints))
+        self.assertTrue(any("reviewer_username=gluser" in item for item in endpoints))
+
+        cached = self.run_helper(
+            "list", "--platform", "gitlab", "--limit", "10", "--cache-seconds", "60"
+        )
+        self.assertTrue(cached["cacheHit"])
+        self.assertEqual(len([c for c in self.glab_calls() if c["argv"][1].startswith("merge_requests?")]), 2)
+
+        detail = self.run_helper(
+            "detail", "--platform", "gitlab", "--repo", "group/project", "--number", "5"
+        )
+        self.assertTrue(detail["ok"])
+        pr = detail["pr"]
+        self.assertEqual(pr["platform"], "gitlab")
+        self.assertEqual(pr["host"], "gitlab.com")
+        self.assertEqual(pr["url"], "https://gitlab.com/group/project/-/merge_requests/5")
+        self.assertEqual(pr["body"], "## Summary\nBody text")
+        self.assertEqual(pr["labels"], ["bug", "ui"])
+        self.assertEqual(pr["assignees"], ["bob"])
+        self.assertEqual(pr["headSha"], "c" * 40)
+        self.assertIn("squash", pr["mergeMethods"])
+        self.assertEqual(pr["threads"], [])
+        self.assertEqual([item["name"] for item in pr["checks"]["items"]], ["test", "lint", "deploy"])
+        self.assertEqual([item["state"] for item in pr["checks"]["items"]], ["passed", "failed", "pending"])
+        self.assertEqual(pr["checks"]["state"], "failure")
+        self.assertIn({"login": "carol", "state": "APPROVED"}, pr["reviewers"])
+        jobs_call = [call for call in self.glab_calls() if "/jobs" in call["argv"][1]][-1]
+        self.assertEqual(jobs_call["argv"][1], "projects/group%2Fproject/pipelines/505/jobs?per_page=100")
+
+        merged = self.run_helper(
+            "merge", "--platform", "gitlab", "--repo", "group/project", "--number", "5",
+            "--method", "squash", "--head-sha", "c" * 40, "--auto", "--delete-branch",
+        )
+        self.assertTrue(merged["ok"])
+        self.assertTrue(merged["queued"])
+        merge_call = [call for call in self.glab_calls() if call["argv"][1].endswith("/merge")][-1]
+        self.assertEqual(merge_call["argv"][1], "projects/group%2Fproject/merge_requests/5/merge")
+        self.assertEqual(merge_call["argv"][merge_call["argv"].index("--method") + 1], "PUT")
+        fields = {}
+        argv = merge_call["argv"]
+        for i, value in enumerate(argv):
+            if value == "-f" and i + 1 < len(argv) and "=" in argv[i + 1]:
+                key, raw = argv[i + 1].split("=", 1)
+                fields[key] = raw
+        self.assertEqual(fields["sha"], "c" * 40)
+        self.assertEqual(fields["squash"], "true")
+        self.assertEqual(fields["merge_when_pipeline_succeeds"], "true")
+        self.assertEqual(fields["should_remove_source_branch"], "true")
+
+        closed = self.run_helper(
+            "close", "--platform", "gitlab", "--repo", "group/project", "--number", "5"
+        )
+        self.assertTrue(closed["ok"])
+        reopened = self.run_helper(
+            "reopen", "--platform", "gitlab", "--repo", "group/project", "--number", "5"
+        )
+        self.assertTrue(reopened["ok"])
+        approved = self.run_helper(
+            "approve", "--platform", "gitlab", "--repo", "group/project", "--number", "5"
+        )
+        self.assertTrue(approved["ok"])
+        commented = self.run_helper(
+            "comment", "--platform", "gitlab", "--repo", "group/project", "--number", "5",
+            "--body", "Looks good\nThanks",
+        )
+        self.assertTrue(commented["ok"])
+        note_call = [call for call in self.glab_calls() if "/notes" in call["argv"][1]][-1]
+        self.assertIn("body=Looks good\nThanks", note_call["argv"])
+        approve_call = [call for call in self.glab_calls() if call["argv"][1].endswith("/approve")][-1]
+        self.assertEqual(approve_call["argv"][approve_call["argv"].index("--method") + 1], "POST")
+        self.assertEqual(
+            [c["argv"][1] for c in self.glab_calls() if "state_event=close" in " ".join(c["argv"])],
+            ["projects/group%2Fproject/merge_requests/5"],
+        )
+        self.assertTrue(any("state_event=reopen" in " ".join(c["argv"]) for c in self.glab_calls()))
+
+        calls_before = len(self.glab_calls())
+        unsupported = self.run_helper(
+            "request-changes", "--platform", "gitlab", "--repo", "group/project",
+            "--number", "5", "--body", "please change",
+        )
+        self.assertEqual(unsupported["error"], "bad_request")
+        invalid_merge_method = self.run_helper(
+            "merge", "--platform", "gitlab", "--repo", "group/project", "--number", "5",
+            "--method", "rebase", "--head-sha", "c" * 40,
+        )
+        self.assertEqual(invalid_merge_method["error"], "bad_request")
+        edit_unsupported = self.run_helper(
+            "edit", "--platform", "gitlab", "--repo", "group/project", "--number", "5",
+            "--title", "New title",
+        )
+        self.assertEqual(edit_unsupported["error"], "bad_request")
+        self.assertIn("GitLab", edit_unsupported["message"])
+        self.assertEqual(len(self.glab_calls()), calls_before)
+
+        # Platform-aware open/copy URL validation.
+        good_copy = self.run_helper(
+            "copy", "--platform", "gitlab", "--url",
+            "https://gitlab.com/group/project/-/merge_requests/5",
+        )
+        self.assertTrue(good_copy["ok"])
+        issue_copy = self.run_helper(
+            "copy", "--platform", "gitlab", "--url",
+            "https://gitlab.com/group/project/-/issues/3",
+        )
+        self.assertTrue(issue_copy["ok"])
+        wrong_platform = self.run_helper(
+            "copy", "--platform", "gitlab", "--url",
+            "https://github.com/acme/app/pull/5",
+        )
+        self.assertEqual(wrong_platform["error"], "bad_request")
+        wrong_default = self.run_helper(
+            "copy", "--url", "https://gitlab.com/group/project/-/issues/3",
+        )
+        self.assertEqual(wrong_default["error"], "bad_request")
+
+        # GitLab auth/host/platform validation and missing glab.
+        self.set_scenario({**scenario, "glab_error": "401 Unauthorized"})
+        denied = self.run_helper(
+            "list", "--platform", "gitlab", "--limit", "10", "--cache-seconds", "0",
+        )
+        self.assertEqual(denied["error"], "not_authenticated")
+        mismatch = self.run_helper(
+            "list", "--platform", "gitlab", "--account", "other",
+            "--limit", "10", "--cache-seconds", "0",
+        )
+        self.assertEqual(mismatch["error"], "not_authenticated")
+        bad_host = self.run_helper(
+            "list", "--platform", "gitlab", "--host", "https://gitlab.com",
+            "--limit", "10", "--cache-seconds", "0",
+        )
+        self.assertEqual(bad_host["error"], "bad_request")
+        self.set_scenario({**scenario, "glab_action_error": "branch is protected"})
+        failed_action = self.run_helper(
+            "merge", "--platform", "gitlab", "--repo", "group/project", "--number", "5",
+            "--method", "merge", "--head-sha", "c" * 40,
+        )
+        self.assertFalse(failed_action["ok"])
+        self.assertEqual(failed_action["error"], "action_failed")
+        empty_bin = self.base / "glab-empty-bin"
+        empty_bin.mkdir()
+        env = dict(self.env)
+        env["PATH"] = str(empty_bin)
+        missing = self.run_helper(
+            "list", "--platform", "gitlab", "--limit", "10", "--cache-seconds", "0", env=env,
+        )
+        self.assertEqual(missing["error"], "glab_missing")
 
     def test_demo_mode_serves_fixture_and_blocks_actions_without_gh(self):
         self.set_scenario({})

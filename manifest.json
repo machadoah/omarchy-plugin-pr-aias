@@ -7,14 +7,15 @@
   "license": "MIT",
   "homepage": "https://github.com/machadoah/omarchy-plugin-pr-aias",
   "repository": "https://github.com/machadoah/omarchy-plugin-pr-aias",
-  "description": "Your GitHub pull requests in the Omarchy bar: authored PRs and review requests with CI, review and merge status, a detail view, notifications, and confirm-first merge, close and approve actions. Uses your existing gh CLI login.",
+  "description": "Your GitHub pull requests and GitLab merge requests in the Omarchy bar: authored PRs/MRs and review requests with CI, review and merge status, detail views, notifications, and confirm-first merge, close and approve actions. Uses your existing gh or glab CLI login.",
   "keywords": [
     "github",
     "pull-requests",
     "prs",
     "reviews",
     "ci",
-    "merge"
+    "merge",
+    "gitlab"
   ],
   "kinds": [
     "bar-widget"
@@ -48,6 +49,7 @@
       "openLinks": "browser",
       "maxItems": 50,
       "filterOwner": "",
+      "platform": "github",
       "host": "github.com",
       "account": "",
       "sortBy": "status",
@@ -152,6 +154,17 @@
         "label": "Owner filter",
         "description": "Repository owner selected with the panel filter. Empty means all owners; the panel updates this when you pick a filter.",
         "defaultValue": ""
+      },
+      {
+        "key": "platform",
+        "type": "enum",
+        "label": "Platform",
+        "description": "GitHub (via gh) or GitLab (via glab, first version). Switching in the panel account selector updates this together with host and account.",
+        "options": [
+          "github",
+          "gitlab"
+        ],
+        "defaultValue": "github"
       },
       {
         "key": "host",

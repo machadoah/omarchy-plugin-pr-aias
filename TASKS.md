@@ -22,8 +22,8 @@ estão à frente hoje.
 | --- | --- | --- | --- |
 | P0 | Paridade mínima com os líderes | 12 | 12 |
 | P1 | Review e ciclo completo do PR | 9 | 9 |
-| P2 | Paridade estrutural e expansão | 7 | 1 |
-| **Total** | | **28** | **22** |
+| P2 | Paridade estrutural e expansão | 7 | 2 |
+| **Total** | | **28** | **23** |
 
 ---
 
@@ -327,12 +327,27 @@ estão à frente hoje.
     requisitos, arquivos de cache e limitações.
   - Aceite atendido.
 
-- [ ] **P2.2 — GitLab (glab) como segunda plataforma** (`G`)
-  - Fazer: primeira versão ao lado do GitHub: `glab api` para MRs autorais e
-    review requests, checks/pipelines e ações merge/close/approve/comment;
-    seletor de plataforma/contas; i18n.
-  - Aceite: abstração de provedor sem quebrar GitHub; testes fake `glab`;
-    README com requisitos e escopos suportados.
+- [x] **P2.2 — GitLab (glab) como segunda plataforma** (`G`)
+  - Feito: camada GitLab no helper via `glab api` (sem shell, `GITLAB_HOST` por
+    host, `glab_missing`/erros classificados) com `--platform github|gitlab`
+    em todos os comandos mantendo GitHub compatível (argv/keys antigos
+    preservados); `resolve_gitlab_identity` usa `glab api user` e aceita
+    `--host`/`--account`; `list` busca MRs autorais (`scope=created_by_me`) e
+    review requests (`reviewer_username=<login>`), normaliza MR/pipeline
+    (`head_pipeline`), cache/política isolados por plataforma+host+conta
+    (`cache-gitlab_<host>_<login>.json`); `detail` busca MR + jobs do pipeline
+    (checks por nome/estado/URL), descrição, labels, assignees, reviewers,
+    branches e sha; ações `merge` (PUT merge com `sha` pin, `squash`,
+    `merge_when_pipeline_succeeds`/auto e `should_remove_source_branch`),
+    `close`, `reopen`, `approve`, `comment` (POST notes, corpo validado ≤2000);
+    `request-changes`/edições/threads/inbox/ready retornam erro claro e são
+    ocultados no painel GitLab; Model valida URLs MR/issue GitLab, hosts e
+    plataforma; painel tem setting `platform`, seletor cicla plataforma+contas
+    (GitHub `gh auth status` + GitLab ativo via `glab api user`), passa
+    `--platform` e esconde ações não suportadas; manifest/settings e i18n
+    (`error.glab_missing`); testes fake `glab` (list/detail/jobs/ações/cache/
+    erros/URLs) e Model; README documenta requisitos, escopo e limitações.
+  - Aceite atendido.
 
 - [ ] **P2.3 — Priorização tipo Docket (review clock, snooze/drain)** (`M`)
   - Fazer: separar “esperando por mim” de “esperando por outros”, ordenar por

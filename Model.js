@@ -1,7 +1,7 @@
 // Pure logic for the PRs plugin: parsing, sorting, bar summary and merge rules.
 // No QML imports, so tests/model.test.mjs can exercise it with plain Node.
 
-var REPO_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/
+var REPO_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\/[A-Za-z0-9._-]{1,100}){1,4}$/
 var HOST_RE = /^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/
 var SHA_RE = /^[0-9a-f]{40}$/
 var RECENT_WINDOW_HOURS = 72
@@ -9,6 +9,7 @@ var RECENT_MAX_ITEMS = 10
 var EVENT_KINDS = { review_request: true, ci_failed: true, ready: true }
 var ERROR_CODES = {
   gh_missing: true,
+  glab_missing: true,
   not_authenticated: true,
   rate_limited: true,
   timeout: true,
@@ -71,13 +72,21 @@ function validHost(value) {
   return HOST_RE.test(text) ? text : ""
 }
 
-function validUrl(value, host) {
-  var cleanHost = validHost(host) || "github.com"
+function defaultHostFor(platform) {
+  return platform === "gitlab" ? "gitlab.com" : "github.com"
+}
+
+function validUrl(value, host, platform) {
+  var cleanHost = validHost(host) || defaultHostFor(platform)
   var url = String(value || "").trim()
   var prefix = "https://" + cleanHost + "/"
   if (url.indexOf(prefix) !== 0) return ""
   var rest = url.slice(prefix.length)
-  return /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/[0-9]+$/.test(rest) ? url : ""
+  if (rest.indexOf("..") >= 0) return ""
+  var pattern = platform === "gitlab"
+    ? /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\/-\/merge_requests\/[0-9]+$/
+    : /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\/pull\/[0-9]+$/
+  return pattern.test(rest) ? url : ""
 }
 
 function validCheckUrl(value, host) {
@@ -89,13 +98,17 @@ function validCheckUrl(value, host) {
   return /^[A-Za-z0-9._/-]{1,400}$/.test(rest) ? url : ""
 }
 
-function validItemUrl(value, host) {
-  var cleanHost = validHost(host) || "github.com"
+function validItemUrl(value, host, platform) {
+  var cleanHost = validHost(host) || defaultHostFor(platform)
   var url = String(value || "").trim()
   var prefix = "https://" + cleanHost + "/"
   if (url.indexOf(prefix) !== 0) return ""
   var rest = url.slice(prefix.length)
-  return /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/(?:pull|issues)\/[0-9]+$/.test(rest) ? url : ""
+  if (rest.indexOf("..") >= 0) return ""
+  var pattern = platform === "gitlab"
+    ? /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\/-\/(?:merge_requests|issues)\/[0-9]+$/
+    : /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\/(?:pull|issues)\/[0-9]+$/
+  return pattern.test(rest) ? url : ""
 }
 
 function normalChecks(raw) {
@@ -114,12 +127,12 @@ function normalChecks(raw) {
   return { state: state, total: total, passed: passed, failed: failed, pending: pending }
 }
 
-function normalizePr(raw, host) {
+function normalizePr(raw, host, platform) {
   if (!raw || typeof raw !== "object") return null
   var repo = validRepo(raw.repo)
   var number = toInt(raw.number, 0)
   if (!repo || number <= 0) return null
-  var url = validUrl(raw.url, host)
+  var url = validUrl(raw.url, host, platform)
   if (!url) return null
   var sha = String(raw.headSha || "").toLowerCase()
   return {
@@ -142,23 +155,23 @@ function normalizePr(raw, host) {
   }
 }
 
-function normalizeList(raw, host) {
+function normalizeList(raw, host, platform) {
   var out = []
   var list = toArray(raw)
   for (var i = 0; i < list.length; i++) {
-    var pr = normalizePr(list[i], host)
+    var pr = normalizePr(list[i], host, platform)
     if (pr) out.push(pr)
   }
   return out
 }
 
-function normalizeEvent(raw, host) {
+function normalizeEvent(raw, host, platform) {
   if (!raw || typeof raw !== "object") return null
   var kind = String(raw.kind || "")
   if (!EVENT_KINDS[kind]) return null
   var repo = validRepo(raw.repo)
   var number = toInt(raw.number, 0)
-  var url = validUrl(raw.url, host)
+  var url = validUrl(raw.url, host, platform)
   if (!repo || number <= 0 || !url) return null
   return {
     kind: kind,
@@ -170,11 +183,11 @@ function normalizeEvent(raw, host) {
   }
 }
 
-function normalizeEvents(raw, host) {
+function normalizeEvents(raw, host, platform) {
   var out = []
   var list = toArray(raw)
   for (var i = 0; i < list.length; i++) {
-    var ev = normalizeEvent(list[i], host)
+    var ev = normalizeEvent(list[i], host, platform)
     if (ev) out.push(ev)
     if (out.length >= 20) break
   }
@@ -187,13 +200,13 @@ function normalizedError(raw) {
   return code
 }
 
-function normalizeInboxItem(raw, defaultKind, host) {
+function normalizeInboxItem(raw, defaultKind, host, platform) {
   if (!raw || typeof raw !== "object") return null
   var kind = String(raw.kind || defaultKind || "")
   if (["notification", "mention", "assigned"].indexOf(kind) < 0) return null
   var repo = validRepo(raw.repo)
   var number = toInt(raw.number, 0)
-  var url = validItemUrl(raw.url, host)
+  var url = validItemUrl(raw.url, host, platform)
   if (!repo || number <= 0 || !url) return null
   var type = String(raw.type || "")
   if (["issue", "pr", "other"].indexOf(type) < 0) type = "other"
@@ -225,12 +238,12 @@ function normalizeInboxItem(raw, defaultKind, host) {
   }
 }
 
-function normalizeInboxList(raw, kind, host) {
+function normalizeInboxList(raw, kind, host, platform) {
   var out = []
   var list = toArray(raw)
   var seen = {}
   for (var i = 0; i < list.length; i++) {
-    var item = normalizeInboxItem(list[i], kind, host)
+    var item = normalizeInboxItem(list[i], kind, host, platform)
     if (!item || seen[item.id]) continue
     seen[item.id] = true
     out.push(item)
@@ -239,11 +252,11 @@ function normalizeInboxList(raw, kind, host) {
   return out
 }
 
-function normalizeInbox(raw, host) {
+function normalizeInbox(raw, host, platform) {
   var src = raw && typeof raw === "object" ? raw : {}
-  var notifications = normalizeInboxList(src.notifications, "notification", host)
-  var mentions = normalizeInboxList(src.mentions, "mention", host)
-  var assigned = normalizeInboxList(src.assigned, "assigned", host)
+  var notifications = normalizeInboxList(src.notifications, "notification", host, platform)
+  var mentions = normalizeInboxList(src.mentions, "mention", host, platform)
+  var assigned = normalizeInboxList(src.assigned, "assigned", host, platform)
   return {
     notifications: notifications,
     mentions: mentions,
@@ -258,11 +271,11 @@ function normalizeInbox(raw, host) {
   }
 }
 
-function normalizeRecentItem(raw, host) {
+function normalizeRecentItem(raw, host, platform) {
   if (!raw || typeof raw !== "object") return null
   var repo = validRepo(raw.repo)
   var number = toInt(raw.number, 0)
-  var url = validUrl(raw.url, host)
+  var url = validUrl(raw.url, host, platform)
   if (!repo || number <= 0 || !url) return null
   var mergedAt = clip(raw.mergedAt, 40)
   var closedAt = clip(raw.closedAt, 40)
@@ -286,12 +299,12 @@ function normalizeRecentItem(raw, host) {
   }
 }
 
-function normalizeRecentList(raw, host) {
+function normalizeRecentList(raw, host, platform) {
   var out = []
   var list = toArray(raw)
   var seen = {}
   for (var i = 0; i < list.length; i++) {
-    var item = normalizeRecentItem(list[i], host)
+    var item = normalizeRecentItem(list[i], host, platform)
     if (!item || seen[item.id]) continue
     seen[item.id] = true
     out.push(item)
@@ -307,17 +320,23 @@ function normalizeAccounts(raw) {
   for (var i = 0; i < list.length; i++) {
     var entry = list[i]
     if (!entry || typeof entry !== "object") continue
+    var platform = String(entry.platform || "") === "gitlab" ? "gitlab" : "github"
     var rawHost = entry.host
     var host = rawHost === undefined || rawHost === null || rawHost === ""
-      ? "github.com"
+      ? defaultHostFor(platform)
       : validHost(rawHost)
     if (!host) continue
     var login = clip(entry.login, 100)
     if (!login) continue
-    var key = host + "/" + login.toLowerCase()
+    var key = platform + "/" + host + "/" + login.toLowerCase()
     if (seen[key]) continue
     seen[key] = true
-    out.push({ host: host, login: login, active: entry.active === true })
+    out.push({
+      platform: platform,
+      host: host,
+      login: login,
+      active: entry.active === true
+    })
     if (out.length >= 20) break
   }
   return out
@@ -340,14 +359,16 @@ function parseList(raw) {
       retrySeconds: toIntClamped(doc.retrySeconds, 0, 86400, 0)
     }
   }
-  var host = validHost(doc.host) || "github.com"
-  var authored = normalizeList(doc.authored, host)
-  var reviews = normalizeList(doc.reviewRequests, host)
-  var recent = normalizeRecentList(doc.recent, host)
+  var platform = String(doc.platform || "") === "gitlab" ? "gitlab" : "github"
+  var host = validHost(doc.host) || defaultHostFor(platform)
+  var authored = normalizeList(doc.authored, host, platform)
+  var reviews = normalizeList(doc.reviewRequests, host, platform)
+  var recent = normalizeRecentList(doc.recent, host, platform)
   var warning = doc.warning ? normalizedError(doc.warning) : ""
   return {
     ok: true,
     data: {
+      platform: platform,
       host: host,
       account: clip(doc.account, 100),
       accounts: normalizeAccounts(doc.accounts),
@@ -357,7 +378,7 @@ function parseList(raw) {
       reviewRequests: reviews,
       totalAuthored: Math.max(toInt(doc.totalAuthored, 0), authored.length),
       totalReviewRequests: Math.max(toInt(doc.totalReviewRequests, 0), reviews.length),
-      events: normalizeEvents(doc.events, host),
+      events: normalizeEvents(doc.events, host, platform),
       eventsMore: toInt(doc.eventsMore, 0),
       cacheHit: doc.cacheHit === true,
       stale: doc.stale === true,
@@ -367,7 +388,7 @@ function parseList(raw) {
       retrySeconds: toIntClamped(doc.retrySeconds, 0, 86400, 0),
       rateLimit: normalizeRateLimit(doc.rateLimit),
       queryWarning: doc.queryWarning === "invalid_query" ? "invalid_query" : "",
-      inbox: normalizeInbox(doc.inbox, host),
+      inbox: normalizeInbox(doc.inbox, host, platform),
       recent: recent,
       totalRecent: Math.max(toInt(doc.totalRecent, 0), recent.length),
       recentTruncated: doc.recentTruncated === true
@@ -375,12 +396,13 @@ function parseList(raw) {
   }
 }
 
-function normalizeDetail(raw, host) {
+function normalizeDetail(raw, host, platform) {
   if (!raw || typeof raw !== "object") return null
-  var cleanHost = validHost(host) || validHost(raw.host) || "github.com"
+  var cleanPlatform = (platform || raw.platform) === "gitlab" ? "gitlab" : "github"
+  var cleanHost = validHost(host) || validHost(raw.host) || defaultHostFor(cleanPlatform)
   var repo = validRepo(raw.repo)
   var number = toInt(raw.number, 0)
-  var url = validUrl(raw.url, cleanHost)
+  var url = validUrl(raw.url, cleanHost, cleanPlatform)
   if (!repo || number <= 0 || !url) return null
   var sha = String(raw.headSha || "").toLowerCase()
   var checksRaw = raw.checks && typeof raw.checks === "object" ? raw.checks : {}
@@ -517,6 +539,7 @@ function normalizeDetail(raw, host) {
   normalizedChecks.total = items.length
 
   return {
+    platform: cleanPlatform,
     host: cleanHost,
     repo: repo,
     number: number,
@@ -579,8 +602,11 @@ function parseDetail(raw) {
       message: clip(doc.message, 240)
     }
   }
-  var detailHost = doc.pr && typeof doc.pr === "object" ? (validHost(doc.pr.host) || "github.com") : "github.com"
-  var pr = normalizeDetail(doc.pr, detailHost)
+  var detailPlatform = doc.pr && typeof doc.pr === "object" && doc.pr.platform === "gitlab" ? "gitlab" : "github"
+  var detailHost = doc.pr && typeof doc.pr === "object"
+    ? (validHost(doc.pr.host) || defaultHostFor(detailPlatform))
+    : "github.com"
+  var pr = normalizeDetail(doc.pr, detailHost, detailPlatform)
   if (!pr) return { ok: false, error: "api_error", message: "" }
   return { ok: true, pr: pr }
 }

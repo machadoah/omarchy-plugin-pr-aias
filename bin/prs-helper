@@ -21,6 +21,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from urllib.parse import quote
 
 MAX_OUTPUT = 8 * 1024 * 1024
 GH_TIMEOUT = 25
@@ -48,12 +49,13 @@ BACKOFF_CAP = 900
 RATE_LIMIT_MIN_PAUSE = 60
 RATE_LIMIT_MAX_PAUSE = 3600
 
-REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
+REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:/[A-Za-z0-9._-]{1,100}){1,4}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$")
 THREAD_ID_RE = re.compile(r"^[A-Za-z0-9_=+/-]{3,200}$")
 HOST_RE = re.compile(r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 AUTH_LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,100}$")
+GITLAB_LOGIN_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 CHECK_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9._/-]{1,400}$")
 ITEM_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/(?:pull|issues)/[0-9]+$")
 API_SUBJECT_RE = re.compile(r"^https://api\.github\.com/repos/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/(issues|pulls)/([0-9]+)$")
@@ -348,22 +350,52 @@ def valid_host(value):
     return text if HOST_RE.match(text) else ""
 
 
-def valid_url(value, host="github.com"):
-    clean_host = valid_host(host) or "github.com"
+def valid_platform(value):
+    text = str(value or "").strip().lower()
+    return text if text in ("github", "gitlab") else ""
+
+
+def default_host_for(platform):
+    return "gitlab.com" if platform == "gitlab" else "github.com"
+
+
+def valid_url(value, host="github.com", platform="github"):
+    clean_host = valid_host(host) or default_host_for(platform)
     url = str(value or "").strip()
-    pattern = r"^https://%s/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$" % re.escape(clean_host)
-    return url if re.match(pattern, url) else ""
+    prefix = "https://%s/" % clean_host
+    if url.find(prefix) != 0:
+        return ""
+    rest = url[len(prefix):]
+    if ".." in rest:
+        return ""
+    if platform == "gitlab":
+        pattern = r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+/-/merge_requests/[0-9]+$"
+    else:
+        pattern = r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+/pull/[0-9]+$"
+    return url if re.match(pattern, rest) else ""
 
 
-def valid_item_url(value, host="github.com"):
-    clean_host = valid_host(host) or "github.com"
+def valid_item_url(value, host="github.com", platform="github"):
+    clean_host = valid_host(host) or default_host_for(platform)
     url = str(value or "").strip()
-    pattern = r"^https://%s/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/(?:pull|issues)/[0-9]+$" % re.escape(clean_host)
-    return url if re.match(pattern, url) else ""
+    prefix = "https://%s/" % clean_host
+    if url.find(prefix) != 0:
+        return ""
+    rest = url[len(prefix):]
+    if ".." in rest:
+        return ""
+    if platform == "gitlab":
+        pattern = r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+/-/(?:merge_requests|issues)/[0-9]+$"
+    else:
+        pattern = r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+/(?:pull|issues)/[0-9]+$"
+    return url if re.match(pattern, rest) else ""
 
 
-def canonical_item_url(repo, number, item_type, host="github.com"):
-    clean_host = valid_host(host) or "github.com"
+def canonical_item_url(repo, number, item_type, host="github.com", platform="github"):
+    clean_host = valid_host(host) or default_host_for(platform)
+    if platform == "gitlab":
+        kind = "merge_requests" if item_type == "pr" else "issues"
+        return "https://%s/%s/-/%s/%d" % (clean_host, repo, kind, number)
     kind = "pull" if item_type == "pr" else "issues"
     return "https://%s/%s/%s/%d" % (clean_host, repo, kind, number)
 
@@ -375,8 +407,10 @@ def valid_check_url(value, host="github.com"):
     return url if re.match(pattern, url) else ""
 
 
-def canonical_url(repo, number, host="github.com"):
-    clean_host = valid_host(host) or "github.com"
+def canonical_url(repo, number, host="github.com", platform="github"):
+    clean_host = valid_host(host) or default_host_for(platform)
+    if platform == "gitlab":
+        return "https://%s/%s/-/merge_requests/%d" % (clean_host, repo, number)
     return "https://%s/%s/pull/%d" % (clean_host, repo, number)
 
 
@@ -1145,6 +1179,312 @@ def update_cached_notifications(cache_file, mutate):
     return removed, True
 
 
+def run_glab(args, timeout=GH_TIMEOUT, host="gitlab.com"):
+    env = dict(os.environ)
+    env["NO_COLOR"] = "1"
+    env["GITLAB_HOST"] = valid_host(host) or "gitlab.com"
+    try:
+        proc = subprocess.run(
+            ["glab"] + list(args),
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+            env=env,
+        )
+    except FileNotFoundError:
+        raise HelperError("glab_missing", "glab was not found on PATH")
+    except subprocess.TimeoutExpired:
+        raise HelperError("timeout", "glab timed out")
+    if len(proc.stdout or "") > MAX_OUTPUT:
+        raise HelperError("api_error", "GitLab response was too large")
+    if proc.returncode != 0:
+        detail = (proc.stderr or "").strip() or (proc.stdout or "").strip()
+        last = detail.splitlines()[-1] if detail else ""
+        low = (detail + " " + last).lower()
+        if "404" in low or "not found" in low:
+            raise HelperError("not_found", last)
+        if "not logged in" in low or "glab auth login" in low or "unauthorized" in low:
+            raise HelperError("not_authenticated", last)
+        raise HelperError(classify_message(detail + " " + (proc.stdout or "")), last)
+    return proc.stdout or ""
+
+
+def glab_api_json(path, host="gitlab.com", method="GET", fields=None, timeout=GH_TIMEOUT, action=False):
+    clean_host = valid_host(host) or "gitlab.com"
+    args = ["api", path]
+    if method and method.upper() != "GET":
+        args.extend(["--method", method.upper()])
+    for key, value in fields or []:
+        args.extend(["-f", "%s=%s" % (key, value)])
+    try:
+        out = run_glab(args, timeout=timeout, host=clean_host)
+    except HelperError as error:
+        if action and error.code == "api_error":
+            raise HelperError("action_failed", error.message)
+        raise
+    text = out.strip()
+    if not text:
+        return {}
+    try:
+        return json.loads(text)
+    except ValueError:
+        raise HelperError(
+            "action_failed" if action else "api_error",
+            "GitLab returned invalid JSON",
+        )
+
+
+def resolve_gitlab_identity(host_value="", account_value=""):
+    host_arg = str(host_value or "").strip()
+    if not host_arg or host_arg.lower() == "github.com":
+        host = "gitlab.com"
+    else:
+        host = valid_host(host_arg)
+        if not host:
+            raise HelperError("bad_request", "invalid host")
+        if host == "github.com":
+            host = "gitlab.com"
+    account_arg = str(account_value or "").strip()
+    if account_arg and not GITLAB_LOGIN_RE.match(account_arg):
+        raise HelperError("bad_request", "invalid account")
+    doc = glab_api_json("user", host)
+    if not isinstance(doc, dict):
+        raise HelperError("not_authenticated", "GitLab user was not returned")
+    login = clip_identifier(doc.get("username") or doc.get("login"), 100)
+    if not login or not GITLAB_LOGIN_RE.match(login):
+        raise HelperError("not_authenticated", "GitLab user was not returned")
+    if account_arg and login.lower() != account_arg.lower():
+        raise HelperError(
+            "not_authenticated",
+            "account %s is not the active GitLab account on %s; run glab auth login"
+            % (account_arg, host),
+        )
+    accounts = [{"platform": "gitlab", "host": host, "login": login, "active": True}]
+    return host, login, accounts
+
+
+def combine_accounts(platform, primary, preferred_host="gitlab.com"):
+    out = []
+    seen = set()
+
+    def add(entry, entry_platform):
+        if not isinstance(entry, dict):
+            return
+        host = valid_host(entry.get("host"))
+        login = clip_identifier(entry.get("login"), 100)
+        if not host or not login:
+            return
+        key = "%s/%s/%s" % (entry_platform, host, login.lower())
+        if key in seen:
+            return
+        seen.add(key)
+        out.append({
+            "platform": entry_platform,
+            "host": host,
+            "login": login,
+            "active": entry.get("active") is True,
+        })
+
+    for entry in primary or []:
+        add(entry, entry.get("platform") or platform)
+    if platform == "gitlab":
+        gh_accounts, _error = read_auth_accounts()
+        for entry in gh_accounts:
+            add(entry, "github")
+    else:
+        try:
+            git_host, git_login, _git_accounts = resolve_gitlab_identity("gitlab.com", "")
+            add({
+                "platform": "gitlab",
+                "host": git_host,
+                "login": git_login,
+                "active": True,
+            }, "gitlab")
+        except HelperError:
+            pass
+    out.sort(key=lambda item: (
+        0 if item["platform"] == "github" else 1,
+        0 if item["host"] == default_host_for(item["platform"]) else 1,
+        item["host"],
+        0 if item["active"] else 1,
+        item["login"].lower(),
+    ))
+    return out
+
+
+def gitlab_project_from_mr(mr, host):
+    clean_host = valid_host(host) or "gitlab.com"
+    refs = mr.get("references") if isinstance(mr.get("references"), dict) else {}
+    full = str(refs.get("full") or "")
+    if "!" in full:
+        repo = valid_repo(full.rsplit("!", 1)[0])
+        if repo:
+            return repo
+    web = str(mr.get("web_url") or "").strip()
+    match = re.match(
+        r"^https://%s/(.+)/-/merge_requests/[0-9]+$" % re.escape(clean_host),
+        web,
+    )
+    if match:
+        repo = valid_repo(match.group(1))
+        if repo:
+            return repo
+    return ""
+
+
+def gitlab_state(raw):
+    state = str(raw or "").strip().lower()
+    if state == "merged":
+        return "MERGED"
+    if state == "closed":
+        return "CLOSED"
+    if state in ("opened", "locked"):
+        return "OPEN"
+    return "OPEN"
+
+
+def gitlab_pipeline_checks(status):
+    value = str(status or "").lower()
+    if value in ("success", "passed"):
+        return {"state": "success", "total": 1, "passed": 1, "failed": 0, "pending": 0}
+    if value in ("failed", "canceled", "cancelled"):
+        return {"state": "failure", "total": 1, "passed": 0, "failed": 1, "pending": 0}
+    if value in ("running", "pending", "created", "waiting_for_resource", "preparing", "manual", "scheduled"):
+        return {"state": "pending", "total": 1, "passed": 0, "failed": 0, "pending": 1}
+    return {"state": "none", "total": 0, "passed": 0, "failed": 0, "pending": 0}
+
+
+def gitlab_job_bucket(status):
+    value = str(status or "").lower()
+    if value in ("success", "skipped"):
+        return "passed"
+    if value in ("failed", "canceled", "cancelled"):
+        return "failed"
+    if value in ("running", "pending", "created", "waiting_for_resource", "preparing", "manual", "scheduled"):
+        return "pending"
+    return "pending"
+
+
+def parse_gitlab_mr(mr, host, viewer=""):
+    if not isinstance(mr, dict):
+        return None
+    iid = valid_number(mr.get("iid"))
+    repo = gitlab_project_from_mr(mr, host)
+    if not iid or not repo:
+        return None
+    clean_host = valid_host(host) or "gitlab.com"
+    title = clean_text(mr.get("title"), MAX_TITLE) or "%s!%d" % (repo, iid)
+    author_obj = mr.get("author") if isinstance(mr.get("author"), dict) else {}
+    author = clip_identifier(author_obj.get("username"), 100)
+    draft = bool(mr.get("draft") or mr.get("work_in_progress")) or bool(
+        re.match(r"^(?:draft|wip)\s*:", title, re.IGNORECASE)
+    )
+    head_pipeline = mr.get("head_pipeline") if isinstance(mr.get("head_pipeline"), dict) else {}
+    checks = gitlab_pipeline_checks(head_pipeline.get("status"))
+    detailed = str(mr.get("detailed_merge_status") or mr.get("merge_status") or "").lower()
+    if detailed in ("cannot_be_merged", "conflict"):
+        mergeable = "CONFLICTING"
+    elif detailed in ("checking", "unchecked", "preparing"):
+        mergeable = "UNKNOWN"
+    else:
+        mergeable = "MERGEABLE"
+    if draft:
+        merge_state = "DRAFT"
+    elif mergeable == "CONFLICTING":
+        merge_state = "DIRTY"
+    elif mergeable == "MERGEABLE":
+        merge_state = "CLEAN"
+    else:
+        merge_state = "BLOCKED"
+    approved_by = mr.get("approved_by") if isinstance(mr.get("approved_by"), list) else []
+    if approved_by:
+        review_decision = "APPROVED"
+    elif detailed in ("not_approved", "discussions_not_resolved"):
+        review_decision = "REVIEW_REQUIRED"
+    elif mr.get("approved") is True:
+        review_decision = "APPROVED"
+    else:
+        review_decision = ""
+    sha = str(mr.get("sha") or mr.get("diff_head_sha") or "").lower()
+    if not SHA_RE.match(sha):
+        sha = ""
+    project = mr.get("project") if isinstance(mr.get("project"), dict) else {}
+    return {
+        "repo": repo,
+        "number": iid,
+        "title": title,
+        "url": canonical_url(repo, iid, clean_host, "gitlab"),
+        "isDraft": draft,
+        "state": gitlab_state(mr.get("state")),
+        "isPrivate": str(project.get("visibility") or "").lower() == "private",
+        "author": author,
+        "reviewDecision": review_decision,
+        "mergeable": mergeable,
+        "mergeStateStatus": merge_state,
+        "headRef": clean_text(mr.get("source_branch"), 200),
+        "baseRef": clean_text(mr.get("target_branch"), 200),
+        "headSha": sha,
+        "createdAt": clean_text(mr.get("created_at"), 40),
+        "updatedAt": clean_text(mr.get("updated_at"), 40),
+        "checks": checks,
+        "mergedAt": clean_text(mr.get("merged_at"), 40),
+        "closedAt": clean_text(mr.get("closed_at"), 40),
+    }
+
+
+def fetch_gitlab_list(limit, host, login):
+    per_page = max(1, min(PAGE_SIZE, limit))
+    authored_path = (
+        "merge_requests?scope=created_by_me&state=opened&order_by=updated_at&sort=desc&per_page=%d"
+        % per_page
+    )
+    reviews_path = (
+        "merge_requests?state=opened&scope=all&reviewer_username=%s&order_by=updated_at&sort=desc&per_page=%d"
+        % (quote(login, safe=""), per_page)
+    )
+    raw_authored = glab_api_json(authored_path, host)
+    raw_reviews = glab_api_json(reviews_path, host)
+    if not isinstance(raw_authored, list):
+        raw_authored = []
+    if not isinstance(raw_reviews, list):
+        raw_reviews = []
+    authored = []
+    seen = set()
+    for mr in raw_authored:
+        item = parse_gitlab_mr(mr, host, login)
+        if not item:
+            continue
+        key = "%s#%d" % (item["repo"], item["number"])
+        if key in seen:
+            continue
+        seen.add(key)
+        authored.append(item)
+        if len(authored) >= limit:
+            break
+    reviews = []
+    seen_review = set()
+    authored_ids = set("%s#%d" % (item["repo"], item["number"]) for item in authored)
+    for mr in raw_reviews:
+        item = parse_gitlab_mr(mr, host, login)
+        if not item:
+            continue
+        key = "%s#%d" % (item["repo"], item["number"])
+        if key in seen_review or key in authored_ids:
+            continue
+        if item["author"].lower() == login.lower():
+            continue
+        seen_review.add(key)
+        reviews.append(item)
+        if len(reviews) >= limit:
+            break
+    return {
+        "authored": authored,
+        "reviewRequests": reviews,
+        "totalAuthored": len(authored),
+        "totalReviewRequests": len(reviews),
+    }
+
+
 def fetch_list(limit, authored_query_override="", review_query_override="", cache=None, host="github.com"):
     clean_host = valid_host(host) or "github.com"
     default_authored = "is:pr is:open author:@me archived:false sort:updated-desc"
@@ -1375,6 +1715,7 @@ def read_auth_accounts():
                         continue
                     seen.add(dedupe)
                     accounts.append({
+                        "platform": "github",
                         "host": host,
                         "login": login,
                         "active": entry.get("active") is True,
@@ -1436,8 +1777,10 @@ def resolve_identity(host_value="", account_value=""):
     raise HelperError("not_authenticated", "no signed-in account on %s" % host)
 
 
-def account_key(host, login):
-    clean_host = valid_host(host) or "github.com"
+def account_key(host, login, platform="github"):
+    clean_host = valid_host(host) or default_host_for(platform)
+    if platform == "gitlab":
+        return safe_key("gitlab_%s_%s" % (clean_host, login))
     if clean_host == "github.com":
         return safe_key(login)
     return safe_key(clean_host + "_" + login)
@@ -1507,13 +1850,18 @@ def compute_retry_delay(error, failures, now):
     return base
 
 
-def cache_matches_account(cache, host, login):
+def cache_matches_account(cache, host, login, platform="github"):
     if not isinstance(cache, dict) or cache.get("ok") is not True:
         return False
     if not isinstance(cache.get("data"), dict):
         return False
-    stored_host = str(cache.get("host") or cache["data"].get("host") or "github.com")
-    if stored_host != (valid_host(host) or "github.com"):
+    stored_platform = str(cache.get("platform") or cache["data"].get("platform") or "github")
+    if stored_platform != platform:
+        return False
+    stored_host = str(
+        cache.get("host") or cache["data"].get("host") or default_host_for(platform)
+    )
+    if stored_host != (valid_host(host) or default_host_for(platform)):
         return False
     if not login:
         return True
@@ -1923,6 +2271,365 @@ def demo_detail(repo, number):
     raise HelperError("not_found", "demo pull request not found")
 
 
+def empty_gitlab_inbox():
+    return {
+        "notifications": [],
+        "mentions": [],
+        "assigned": [],
+        "totalNotifications": 0,
+        "totalMentions": 0,
+        "totalAssigned": 0,
+        "notificationsTruncated": False,
+        "mentionsTruncated": False,
+        "assignedTruncated": False,
+        "warning": "",
+        "notModified": False,
+    }
+
+
+def cmd_list_gitlab(args, limit, cache_seconds, authored_query, review_query):
+    host, login, accounts = resolve_gitlab_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
+    combined_accounts = combine_accounts("gitlab", accounts, host)
+    key = account_key(host, login, "gitlab")
+    with locked() as path:
+        now = time.time()
+        for legacy in ("list-cache.json", "state.json"):
+            try:
+                os.unlink(os.path.join(path, legacy))
+            except OSError:
+                pass
+        cache_path = os.path.join(path, "cache-%s.json" % key)
+        policy_path = os.path.join(path, "policy-%s.json" % key)
+        cache = read_json_file(cache_path, 8 * 1024 * 1024)
+        cache_ok = cache_matches_account(cache, host, login, "gitlab") and cache_matches_queries(
+            cache, authored_query, review_query
+        )
+        policy = read_policy(policy_path)
+        if policy["retryAt"] > now:
+            allow_manual = bool(args.force) and policy["lastError"] != "rate_limited"
+            if not allow_manual:
+                warning = policy["lastError"] or "rate_limited"
+                if cache_ok:
+                    return stale_response(cache, warning, policy["retryAt"], now)
+                return error_response(warning, policy["message"], policy["retryAt"], now)
+        if (
+            not args.force
+            and cache_seconds > 0
+            and cache_ok
+            and cache.get("limit") == limit
+        ):
+            try:
+                age = now - float(cache.get("ts") or 0)
+            except (TypeError, ValueError):
+                age = cache_seconds + 1
+            if 0 <= age <= cache_seconds:
+                cached = dict(cache["data"])
+                cached["accounts"] = combined_accounts
+                cached["platform"] = "gitlab"
+                cached["host"] = host
+                cached["account"] = login
+                cached["events"] = []
+                cached["eventsMore"] = 0
+                cached["cacheHit"] = True
+                cached["stale"] = False
+                cached["warning"] = ""
+                cached["partial"] = False
+                cached["partialError"] = ""
+                cached["retryAt"] = ""
+                cached["retrySeconds"] = 0
+                return cached
+        try:
+            fetched = fetch_gitlab_list(limit, host, login)
+        except HelperError as error:
+            failures = min(10, policy["failures"] + 1)
+            delay = compute_retry_delay(error, failures, now)
+            retry_until = now + delay
+            write_policy(policy_path, failures, retry_until, error.code, error.message)
+            if cache_ok:
+                return stale_response(cache, error.code, retry_until, now)
+            return error_response(error.code, error.message, retry_until, now)
+        write_policy(policy_path, 0, 0.0, "", "")
+        payload = {
+            "ok": True,
+            "platform": "gitlab",
+            "host": host,
+            "account": login,
+            "accounts": combined_accounts,
+            "viewer": login,
+            "generatedAt": iso_now(),
+            "authored": fetched["authored"],
+            "reviewRequests": fetched["reviewRequests"],
+            "totalAuthored": fetched["totalAuthored"],
+            "totalReviewRequests": fetched["totalReviewRequests"],
+            "recent": [],
+            "totalRecent": 0,
+            "recentTruncated": False,
+            "inbox": empty_gitlab_inbox(),
+            "rateLimit": None,
+            "partial": False,
+            "partialError": "",
+            "queryWarning": "",
+            "events": [],
+            "eventsMore": 0,
+            "cacheHit": False,
+            "stale": False,
+            "warning": "",
+            "retryAt": "",
+            "retrySeconds": 0,
+        }
+        cache_data = dict(payload)
+        write_json_file(
+            cache_path,
+            {
+                "ok": True,
+                "ts": time.time(),
+                "limit": limit,
+                "platform": "gitlab",
+                "host": host,
+                "login": login,
+                "authoredQuery": authored_query,
+                "reviewQuery": review_query,
+                "data": cache_data,
+            },
+        )
+        return payload
+
+
+def cmd_detail_gitlab(repo, number, host):
+    encoded = quote(repo, safe="")
+    path = "projects/%s/merge_requests/%d" % (encoded, number)
+    mr = glab_api_json(path, host)
+    if not isinstance(mr, dict):
+        raise HelperError("not_found", "merge request not found")
+    base = parse_gitlab_mr(mr, host)
+    if not base:
+        raise HelperError("not_found", "merge request not found")
+    pipeline = mr.get("head_pipeline") if isinstance(mr.get("head_pipeline"), dict) else {}
+    pipeline_id = str(pipeline.get("id") or "").strip()
+    pipeline_status = clean_text(pipeline.get("status"), 32)
+    jobs_items = []
+    if pipeline_id and re.match(r"^[0-9]{1,100}$", pipeline_id):
+        try:
+            raw_jobs = glab_api_json(
+                "projects/%s/pipelines/%s/jobs?per_page=100" % (encoded, pipeline_id),
+                host,
+            )
+        except HelperError:
+            raw_jobs = []
+        if isinstance(raw_jobs, list):
+            for job in raw_jobs:
+                if not isinstance(job, dict):
+                    continue
+                name = clean_text(job.get("name"), 200)
+                if not name:
+                    continue
+                raw_status = clean_text(job.get("status"), 32)
+                bucket = gitlab_job_bucket(raw_status)
+                jobs_items.append({
+                    "name": name,
+                    "state": bucket,
+                    "raw": raw_status.lower(),
+                    "url": valid_check_url(job.get("web_url"), host) or "",
+                })
+                if len(jobs_items) >= MAX_CHECKS:
+                    break
+    if jobs_items:
+        counts = {"passed": 0, "failed": 0, "pending": 0}
+        for item in jobs_items:
+            counts[item["state"]] = counts.get(item["state"], 0) + 1
+        total = sum(counts.values())
+        if counts["failed"] > 0:
+            state = "failure"
+        elif counts["pending"] > 0:
+            state = "pending"
+        elif counts["passed"] > 0:
+            state = "success"
+        else:
+            state = "none"
+        checks = {
+            "state": state,
+            "total": total,
+            "passed": counts["passed"],
+            "failed": counts["failed"],
+            "pending": counts["pending"],
+            "items": jobs_items,
+        }
+    else:
+        checks = dict(base["checks"])
+        checks["items"] = []
+        if pipeline_status:
+            bucket = gitlab_job_bucket(pipeline_status)
+            checks["items"] = [{
+                "name": "pipeline",
+                "state": bucket,
+                "raw": pipeline_status.lower(),
+                "url": valid_check_url(pipeline.get("web_url"), host) or "",
+            }]
+    labels = []
+    raw_labels = mr.get("labels") if isinstance(mr.get("labels"), list) else []
+    for label in raw_labels:
+        value = label.get("name") if isinstance(label, dict) else label
+        text = clean_text(value, 60)
+        if text and text not in labels:
+            labels.append(text)
+        if len(labels) >= 20:
+            break
+    assignees = []
+    for assignee in mr.get("assignees") if isinstance(mr.get("assignees"), list) else []:
+        if isinstance(assignee, dict):
+            login = clip_identifier(assignee.get("username"), 100)
+            if login and login not in assignees:
+                assignees.append(login)
+        if len(assignees) >= 10:
+            break
+    approved_by = set()
+    for approval in mr.get("approved_by") if isinstance(mr.get("approved_by"), list) else []:
+        if isinstance(approval, dict):
+            user = approval.get("user") if isinstance(approval.get("user"), dict) else approval
+            login = clip_identifier(user.get("username"), 100)
+            if login:
+                approved_by.add(login)
+    reviewers = []
+    requested = []
+    for reviewer in mr.get("reviewers") if isinstance(mr.get("reviewers"), list) else []:
+        if not isinstance(reviewer, dict):
+            continue
+        login = clip_identifier(reviewer.get("username"), 100)
+        if not login:
+            continue
+        if login in approved_by:
+            reviewers.append({"login": login, "state": "APPROVED"})
+        else:
+            reviewers.append({"login": login, "state": "COMMENTED"})
+            requested.append(login)
+        if len(reviewers) >= 20:
+            break
+    for login in approved_by:
+        if not any(item["login"] == login for item in reviewers):
+            reviewers.append({"login": login, "state": "APPROVED"})
+            if len(reviewers) >= 20:
+                break
+    comments = int_or_zero(mr.get("user_notes_count"))
+    result = {
+        "platform": "gitlab",
+        "host": host,
+        "repo": base["repo"],
+        "number": base["number"],
+        "title": base["title"],
+        "url": base["url"],
+        "body": clean_body(mr.get("description"), MAX_BODY),
+        "isDraft": base["isDraft"],
+        "state": base["state"],
+        "queued": bool(mr.get("merge_when_pipeline_succeeds")),
+        "queueState": "",
+        "queuePosition": 0,
+        "autoMerge": bool(mr.get("merge_when_pipeline_succeeds")),
+        "autoMergeAt": "",
+        "isPrivate": base["isPrivate"],
+        "author": base["author"],
+        "createdAt": base["createdAt"],
+        "updatedAt": base["updatedAt"],
+        "headRef": base["headRef"],
+        "baseRef": base["baseRef"],
+        "headSha": base["headSha"],
+        "additions": 0,
+        "deletions": 0,
+        "changedFiles": 0,
+        "mergeable": base["mergeable"],
+        "mergeStateStatus": base["mergeStateStatus"],
+        "reviewDecision": base["reviewDecision"],
+        "checks": checks,
+        "reviewers": reviewers,
+        "reviewRequests": requested,
+        "reviewRequestRefs": [],
+        "comments": comments,
+        "inlineComments": 0,
+        "inlineThreads": 0,
+        "inlinePartial": False,
+        "threads": [],
+        "openThreads": 0,
+        "threadsTruncated": False,
+        "files": [],
+        "totalFiles": 0,
+        "filesTruncated": False,
+        "labels": labels,
+        "assignees": assignees,
+        "mergeMethods": ["merge", "squash"],
+        "mergedAt": base["mergedAt"],
+        "closedAt": base["closedAt"],
+    }
+    return result
+
+
+def cmd_gitlab_merge(repo, number, method, sha, auto, delete_branch, host):
+    if method == "rebase":
+        raise HelperError("bad_request", "unsupported merge method on GitLab")
+    fields = [("sha", sha)]
+    if method == "squash":
+        fields.append(("squash", "true"))
+    if auto:
+        fields.append(("merge_when_pipeline_succeeds", "true"))
+    if delete_branch:
+        fields.append(("should_remove_source_branch", "true"))
+    glab_api_json(
+        "projects/%s/merge_requests/%d/merge" % (quote(repo, safe=""), number),
+        host,
+        method="PUT",
+        fields=fields,
+        action=True,
+    )
+    return {
+        "ok": True,
+        "message": "Merged merge request #%d" % number,
+        "queued": bool(auto),
+    }
+
+
+def cmd_gitlab_close(repo, number, host):
+    glab_api_json(
+        "projects/%s/merge_requests/%d" % (quote(repo, safe=""), number),
+        host,
+        method="PUT",
+        fields=[("state_event", "close")],
+        action=True,
+    )
+    return {"ok": True, "message": "Closed merge request #%d" % number}
+
+
+def cmd_gitlab_reopen(repo, number, host):
+    glab_api_json(
+        "projects/%s/merge_requests/%d" % (quote(repo, safe=""), number),
+        host,
+        method="PUT",
+        fields=[("state_event", "reopen")],
+        action=True,
+    )
+    return {"ok": True, "message": "Reopened merge request #%d" % number}
+
+
+def cmd_gitlab_approve(repo, number, host):
+    glab_api_json(
+        "projects/%s/merge_requests/%d/approve" % (quote(repo, safe=""), number),
+        host,
+        method="POST",
+        action=True,
+    )
+    return {"ok": True, "message": "Approved merge request #%d" % number}
+
+
+def cmd_gitlab_comment(repo, number, body, host):
+    glab_api_json(
+        "projects/%s/merge_requests/%d/notes" % (quote(repo, safe=""), number),
+        host,
+        method="POST",
+        fields=[("body", body)],
+        action=True,
+    )
+    return {"ok": True, "message": "Commented on merge request #%d" % number}
+
+
 def cmd_list(args):
     if getattr(args, "demo", False):
         limit = max(1, min(MAX_LIMIT, int(args.limit)))
@@ -1931,6 +2638,11 @@ def cmd_list(args):
     cache_seconds = max(0, min(3600, int(args.cache_seconds)))
     authored_query = str(getattr(args, "authored_query", "") or "")
     review_query = str(getattr(args, "review_query", "") or "")
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if platform == "gitlab":
+        return cmd_list_gitlab(args, limit, cache_seconds, authored_query, review_query)
     host, login, accounts = resolve_identity(
         getattr(args, "host", ""), getattr(args, "account", "")
     )
@@ -1990,7 +2702,8 @@ def cmd_list(args):
             )
             payload["host"] = host
             payload["account"] = login
-            payload["accounts"] = accounts
+            payload["platform"] = "github"
+            payload["accounts"] = combine_accounts("github", accounts, host)
         except HelperError as error:
             failures = min(10, policy["failures"] + 1)
             delay = compute_retry_delay(error, failures, now)
@@ -2041,6 +2754,7 @@ def cmd_list(args):
                 "ok": True,
                 "ts": time.time(),
                 "limit": limit,
+                "platform": "github",
                 "host": host,
                 "login": login,
                 "authoredQuery": authored_query,
@@ -2093,6 +2807,14 @@ def cmd_detail(args):
         demo_pr = demo_detail(repo, number)
         demo_pr["host"] = "github.com"
         return {"ok": True, "pr": demo_pr}
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if platform == "gitlab":
+        host, _login, _accounts = resolve_gitlab_identity(
+            getattr(args, "host", ""), getattr(args, "account", "")
+        )
+        return {"ok": True, "pr": cmd_detail_gitlab(repo, number, host)}
     host, _login, _accounts = resolve_identity(
         getattr(args, "host", ""), getattr(args, "account", "")
     )
@@ -2319,6 +3041,7 @@ def cmd_detail(args):
     )
 
     result = {
+        "platform": "github",
         "host": host,
         "repo": full_repo,
         "number": pr_number,
@@ -2418,11 +3141,21 @@ def cmd_merge(args):
     sha = str(args.head_sha or "").strip().lower()
     if not repo or not number or not method or not SHA_RE.match(sha):
         raise HelperError("bad_request", "invalid merge request")
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    auto = bool(getattr(args, "auto", False))
+    if platform == "gitlab":
+        if method == "rebase":
+            raise HelperError("bad_request", "unsupported merge method on GitLab")
+        host, _login, _accounts = resolve_gitlab_identity(
+            getattr(args, "host", ""), getattr(args, "account", "")
+        )
+        return cmd_gitlab_merge(repo, number, method, sha, auto, args.delete_branch, host)
     host, _login, _accounts = resolve_identity(
         getattr(args, "host", ""), getattr(args, "account", "")
     )
     target_repo = repo_for_host(repo, host)
-    auto = bool(getattr(args, "auto", False))
     gh_args = [
         "pr",
         "merge",
@@ -2467,6 +3200,14 @@ def cmd_close(args):
     number = valid_number(args.number)
     if not repo or not number:
         raise HelperError("bad_request", "invalid repository or number")
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if platform == "gitlab":
+        host, _login, _accounts = resolve_gitlab_identity(
+            getattr(args, "host", ""), getattr(args, "account", "")
+        )
+        return cmd_gitlab_close(repo, number, host)
     host, _login, _accounts = resolve_identity(
         getattr(args, "host", ""), getattr(args, "account", "")
     )
@@ -2483,6 +3224,14 @@ def cmd_approve(args):
     number = valid_number(args.number)
     if not repo or not number:
         raise HelperError("bad_request", "invalid repository or number")
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if platform == "gitlab":
+        host, _login, _accounts = resolve_gitlab_identity(
+            getattr(args, "host", ""), getattr(args, "account", "")
+        )
+        return cmd_gitlab_approve(repo, number, host)
     host, _login, _accounts = resolve_identity(
         getattr(args, "host", ""), getattr(args, "account", "")
     )
@@ -2511,6 +3260,16 @@ def submit_review(args, flag, required):
     if not repo or not number:
         raise HelperError("bad_request", "invalid repository or number")
     body = review_body(getattr(args, "body", ""), required)
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if platform == "gitlab":
+        if flag != "--comment":
+            raise HelperError("bad_request", "request changes is not supported on GitLab")
+        host, _login, _accounts = resolve_gitlab_identity(
+            getattr(args, "host", ""), getattr(args, "account", "")
+        )
+        return cmd_gitlab_comment(repo, number, body, host)
     host, _login, _accounts = resolve_identity(
         getattr(args, "host", ""), getattr(args, "account", "")
     )
@@ -2575,6 +3334,11 @@ def run_mutation(query, variables, field, host="github.com"):
 
 def cmd_resolve_thread(args):
     demo_block(args)
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if platform == "gitlab":
+        raise HelperError("bad_request", "not supported on GitLab")
     thread_id = valid_thread_id(args.thread_id)
     if not thread_id:
         raise HelperError("bad_request", "invalid thread id")
@@ -2587,6 +3351,11 @@ def cmd_resolve_thread(args):
 
 def cmd_unresolve_thread(args):
     demo_block(args)
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if platform == "gitlab":
+        raise HelperError("bad_request", "not supported on GitLab")
     thread_id = valid_thread_id(args.thread_id)
     if not thread_id:
         raise HelperError("bad_request", "invalid thread id")
@@ -2601,6 +3370,11 @@ def cmd_unresolve_thread(args):
 
 def cmd_reply_thread(args):
     demo_block(args)
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if platform == "gitlab":
+        raise HelperError("bad_request", "not supported on GitLab")
     thread_id = valid_thread_id(args.thread_id)
     if not thread_id:
         raise HelperError("bad_request", "invalid thread id")
@@ -2623,6 +3397,14 @@ def cmd_reopen(args):
     number = valid_number(args.number)
     if not repo or not number:
         raise HelperError("bad_request", "invalid repository or number")
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if platform == "gitlab":
+        host, _login, _accounts = resolve_gitlab_identity(
+            getattr(args, "host", ""), getattr(args, "account", "")
+        )
+        return cmd_gitlab_reopen(repo, number, host)
     host, _login, _accounts = resolve_identity(
         getattr(args, "host", ""), getattr(args, "account", "")
     )
@@ -2632,6 +3414,11 @@ def cmd_reopen(args):
 
 def cmd_ready(args):
     demo_block(args)
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if platform == "gitlab":
+        raise HelperError("bad_request", "not supported on GitLab")
     repo = valid_repo(args.repo)
     number = valid_number(args.number)
     if not repo or not number:
@@ -2672,6 +3459,11 @@ def clean_login_value(value):
 
 def cmd_edit(args):
     demo_block(args)
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if platform == "gitlab":
+        raise HelperError("bad_request", "not supported on GitLab")
     repo = valid_repo(args.repo)
     number = valid_number(args.number)
     if not repo or not number:
@@ -2724,6 +3516,11 @@ def cmd_mark_read(args):
     if not getattr(args, "confirm", False):
         raise HelperError("bad_request", "confirmation required")
     demo_block(args)
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if platform == "gitlab":
+        raise HelperError("bad_request", "not supported on GitLab")
     thread_id = valid_notification_id(getattr(args, "thread_id", ""))
     if not thread_id:
         raise HelperError("bad_request", "invalid notification id")
@@ -2759,6 +3556,11 @@ def cmd_mark_all_read(args):
     if not getattr(args, "confirm", False):
         raise HelperError("bad_request", "confirmation required")
     demo_block(args)
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if platform == "gitlab":
+        raise HelperError("bad_request", "not supported on GitLab")
     host, login, _accounts = resolve_identity(
         getattr(args, "host", ""), getattr(args, "account", "")
     )
@@ -2792,6 +3594,11 @@ def cmd_mark_all_read(args):
 
 def cmd_undo_read(args):
     demo_block(args)
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if platform == "gitlab":
+        raise HelperError("bad_request", "not supported on GitLab")
     target = str(getattr(args, "thread_id", "") or "").strip()
     if target != "all" and not valid_notification_id(target):
         raise HelperError("bad_request", "invalid notification id")
@@ -2825,10 +3632,14 @@ def cmd_undo_read(args):
 
 def cmd_open(args):
     demo_block(args)
-    host = valid_host(getattr(args, "host", "")) if getattr(args, "host", "") else "github.com"
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    default_host = default_host_for(platform)
+    host = valid_host(getattr(args, "host", "")) if getattr(args, "host", "") else default_host
     if not host:
         raise HelperError("bad_request", "invalid host")
-    url = valid_url(args.url, host) or valid_item_url(args.url, host)
+    url = valid_url(args.url, host, platform) or valid_item_url(args.url, host, platform)
     if not url:
         raise HelperError("bad_request", "invalid URL")
     mode = args.mode if args.mode in ("browser", "webapp") else "browser"
@@ -2850,10 +3661,14 @@ def cmd_open(args):
 
 def cmd_copy(args):
     demo_block(args)
-    host = valid_host(getattr(args, "host", "")) if getattr(args, "host", "") else "github.com"
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    default_host = default_host_for(platform)
+    host = valid_host(getattr(args, "host", "")) if getattr(args, "host", "") else default_host
     if not host:
         raise HelperError("bad_request", "invalid host")
-    url = valid_url(args.url, host) or valid_item_url(args.url, host)
+    url = valid_url(args.url, host, platform) or valid_item_url(args.url, host, platform)
     if not url:
         raise HelperError("bad_request", "invalid URL")
     try:
@@ -2878,6 +3693,7 @@ def build_parser():
     sub = parser.add_subparsers(dest="command", required=True)
 
     def with_identity(subparser):
+        subparser.add_argument("--platform", default="github")
         subparser.add_argument("--host", default="")
         subparser.add_argument("--account", default="")
         return subparser
