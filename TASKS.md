@@ -6,11 +6,13 @@ pull requests/GitHub no Omarchy, fechando os eixos em que `robzolkos.github`,
 `karamble.omagihu`, `halmylyseas.github-status` e `viniciusfnery.github-inbox`
 estão à frente hoje.
 
-- **Atualizado em:** 29/12/2026
-- **Base já entregue:** barra + painel (review requests/meus PRs), filtro
-  persistente por dono com estado global, detalhe sob demanda, abrir/copiar/
-  aprovar/merge/close confirmados, head pin, notificações em transições,
-  i18n en/pt-BR, helper Python com cache privado e 29 testes.
+- **Atualizado em:** 30/12/2026
+- **Base já entregue:** barra + painel completos (review requests/meus PRs/
+  inbox/recentes), filtro/foco/ocultos/busca, ações confirmadas e ciclo do PR,
+  threads de review, multi-conta/Enterprise/GitLab, docket, fluxo local,
+  relatório para agente + MCP opcional, i18n en/pt-BR/es com RTL, settings
+  in-panel/pin/acessibilidade, helper Python com cache privado, 72 testes e
+  fluxo QML offscreen.
 - **Como ler:** cada task tem prioridade, esforço (`P` ≤ 1 dia, `M` 2–4 dias,
   `G` ≥ 5 dias), dependências e critério de aceite. Marque `[x]` ao concluir e
   rode `./tests/run.sh` + `omarchy plugin validate .` antes de fechar.
@@ -22,8 +24,8 @@ estão à frente hoje.
 | --- | --- | --- | --- |
 | P0 | Paridade mínima com os líderes | 12 | 12 |
 | P1 | Review e ciclo completo do PR | 9 | 9 |
-| P2 | Paridade estrutural e expansão | 7 | 6 |
-| **Total** | | **28** | **27** |
+| P2 | Paridade estrutural e expansão | 7 | 7 |
+| **Total** | | **28** | **28** |
 
 ---
 
@@ -430,14 +432,22 @@ estão à frente hoje.
     de `en`.
   - Aceite atendido.
 
-- [ ] **P2.7 — Polimento de UI/UX e acessibilidade** (`P`)
-  - Fazer: fechar dropdown de filtro ao clicar fora dele dentro do painel,
-    linhas de filtro com alvo ≥ 44px, settings in-panel (refresh, badge, notify,
-    filtro), opção de pinçar painel, foco/teclado/`aria` equivalentes QML,
-    estados vazios refinados; testes QML offscreen de navegação/teclado.
-  - Aceite: checklist de acessibilidade/design system do `omarchy-make-plugin`
-    passa; testes QML cobrindo abrir/fechar/filtrar/detalhe/confirmar sem
-    chamadas reais.
+- [x] **P2.7 — Polimento de UI/UX e acessibilidade** (`P`)
+  - Feito: menus de filtro e settings agora são overlays opacos no topo do
+    painel com backdrop único que fecha ao clicar fora dentro do painel;
+    linhas de filtro/foco e settings com alvo de 44px; settings in-panel (` , `
+    ou botão de engrenagem) para intervalo de refresh, badge, notificações
+    (mestre e review/falhas/pronto), filtro de dono e pin; `p` fixa/solta o
+    painel e `requestDismiss()` ignora cliques fora enquanto fixado (Esc/barra/
+    IPC fecham explicitamente); `Accessible.role`/`Accessible.name` em botões,
+    linhas de filtro/settings e cards de PR; estados vazios refinados com
+    ícone, texto centralizado e ações “Limpar busca”/“Limpar filtro e foco”;
+    harness QML offscreen (`tests/qml`, `tests/run_qml.sh`) exercita a
+    `PanelKeyCatcher` real com dados demo (abrir/fechar, busca/filtro por
+    teclado e clique fora, settings, pin, detalhe, confirmação de merge/close)
+    sem chamadas reais de API.
+  - Aceite atendido: design system/tema, `PlainText`, RTL, i18n, foco/teclado e
+    validação do plugin cobertos; suíte QML offscreen passa com 38 checks.
 
 ---
 

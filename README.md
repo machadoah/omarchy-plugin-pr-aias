@@ -86,7 +86,18 @@ configured, read, stored or passed as an argument.
   counts appear only in the panel footer, never as extra bar pollution.
 - **Persistent owner filter** (`f`): all, `@you` or an organization in your
   PRs. Stored in `shell.json` (`filterOwner`) and applied globally to the bar,
-  tooltip and notifications.
+  tooltip and notifications. The filter and settings menus are opaque overlays
+  that close on a click anywhere outside them inside the panel; every row has a
+  44px target for pointer/touch use.
+- **In-panel settings** (gear button or `,`): change refresh interval, bar
+  badge mode, notification master/type toggles, owner filter and panel pinning
+  without leaving the panel. **Pin panel** (`p` or the settings row) keeps the
+  panel open when clicking outside it; `Esc`, the bar icon, IPC or an explicit
+  action still closes it.
+- **Accessibility and polished empty states**: interactive buttons, filter and
+  settings rows and PR cards expose QML `Accessible.role`/`Accessible.name`
+  metadata; empty, filtered and search states show a clear icon, centered copy
+  and direct **Clear search** / **Clear filter and focus** actions.
 - **Focus mode** (`F`) and multi-owner/repo focus (`focusOwners`): restrict the
   panel and global state to selected owners/repos, with `!owner/repo`
   exclusions. Owners can be multi-selected from the filter menu.
@@ -216,6 +227,8 @@ Keyboard in the panel:
 | `c` | Copy link |
 | `/` | Live search by title, repo, `#number` or author (`Enter` applies, `Esc` clears/closes) |
 | `f` | Open/close the filter and focus menu |
+| `,` | Open/close the in-panel settings |
+| `p` | Pin/unpin the panel (ignore outside clicks while pinned) |
 | `s` | Cycle sort: status → date (created) → recently updated → oldest |
 | `g` | Cycle group: owner → repository → off |
 | `F` | Toggle focus mode (`focusOwners`) |
@@ -244,7 +257,9 @@ merge queue, merge falls back to queueing; auto-merge can also be toggled
 explicitly.
 
 Right-clicking the bar icon forces a refresh. The filter menu lists owner
-filters, a focus-mode toggle and checkboxes to pick focus owners/repos.
+filters, a focus-mode toggle and checkboxes to pick focus owners/repos. Click
+outside either menu (anywhere in the panel) or press `Esc` to close it; the
+settings menu also toggles pinning, notifications, badge and refresh cadence.
 
 ## Settings
 
@@ -270,6 +285,7 @@ Settings > Plugins:
 | `sortBy` | `status` | `status`, `date`, `updated`, `age` or `clock` (oldest waiting first). Cycle with `s`. |
 | `docketDueHours` | `24` | Review requests waiting longer than this many hours (1–720) are marked overdue in the docket view. |
 | `groupBy` | `owner` | `owner`, `repo` or `none`. Cycle with `g`. |
+| `pinPanel` | `false` | Keep the panel open on outside clicks. Toggle with `p` or in the in-panel settings; Esc/bar/IPC still close it. |
 | `focusMode` | `false` | Restrict panel/bar/notifications to `focusOwners`. Empty list is a no-op. |
 | `focusOwners` | `[]` | Focus rules: `["acme", "beta/repo", "!acme/secret"]`. |
 | `hidden` | `[]` | Hidden everywhere: `["acme", "!acme/keep"]` keeps `acme/keep` visible under a hidden org; `acme/secret` hides one repo. |
@@ -414,9 +430,13 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 71 tests: helper contract tests against a fake `gh` on `PATH`,
-pure model tests in Node, and static source/i18n/manifest checks. CI runs the
-same script on GitHub Actions.
+The suite has 72 unit/integration tests: helper contract tests against a fake
+`gh` on `PATH`, pure model tests in Node, and static source/i18n/manifest
+checks. It also runs an offscreen Quickshell QML flow test (`tests/qml`,
+38 checks) that drives the real `PanelKeyCatcher` with demo data — no real API
+calls — covering open/close, keyboard filter and click-outside, settings, pin,
+detail and merge/close confirmations. CI runs the same `./tests/run.sh` on
+GitHub Actions.
 
 ```text
 manifest.json          id io.github.machadoah.omarchy-plugin-pr-aias, schema and defaults
@@ -424,9 +444,10 @@ BarWidget.qml          bar entry (BarIconButton) and panel loader
 Panel.qml              panel state, search/filter/focus, detail, confirmations, notifications
 Model.js               pure logic (parsing, sorting, grouping, filters/rules, merge rules)
 bin/prs-helper         Python helper (gh, pagination, backoff, cache, events, demo)
-i18n/                  en.json and pt-BR.json
+i18n/                  en.json, pt-BR.json and es.json
 assets/                panel/detail/filter screenshots
 tests/                 test_helper.py, test_sources.py, model.test.js, run.sh
+tests/qml/             offscreen Panel.qml keyboard flow (shell.qml, KeyboardPanel stub)
 CHANGELOG.md           release notes
 TASKS.md / CHALLENGE.md  roadmap and competitive analysis
 README.pt-BR.md        Portuguese README

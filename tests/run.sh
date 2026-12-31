@@ -15,6 +15,9 @@ else
   echo "node not found; skipping model tests" >&2
 fi
 
+echo "== offscreen QML flow tests =="
+./tests/run_qml.sh
+
 echo "== plugin validation =="
 if command -v omarchy >/dev/null 2>&1; then
   omarchy plugin validate .

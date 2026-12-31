@@ -142,8 +142,18 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   safely fall back to English per key. RTL support mirrors the panel
   (`LayoutMirroring.enabled` with `Commons.I18n.rightToLeft`) and swaps
   Back/branch/confirm-hint arrows in right-to-left languages.
-- 71 tests (catalog parity/plural checks now cover en, pt-BR and es; RTL
-  wiring checks added to the source test).
+- UI/UX polish and accessibility: filter and in-panel settings are opaque
+  overlays with a shared click-outside backdrop; filter/settings rows have
+  44px targets; in-panel settings (gear or `,`) control refresh interval, bar
+  badge, notification toggles, owner filter and pin; `p` or settings pins the
+  panel so outside clicks no longer dismiss it (Esc, bar icon and IPC still
+  close explicitly). Added QML `Accessible.role`/`Accessible.name` metadata,
+  refined empty states with clear-search/clear-filter actions, and an
+  offscreen Quickshell QML flow test (`tests/qml`, 38 checks) covering
+  open/close, keyboard filter, click-outside, settings, pin, detail and
+  merge/close confirmations with demo data only.
+- 72 tests (37 helper, 28 model, 7 static source/i18n/manifest) plus the
+  offscreen QML flow suite; catalog parity now covers en, pt-BR and es.
 
 ## [0.2.0] - 2026-12-30
 

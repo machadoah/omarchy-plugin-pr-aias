@@ -20,6 +20,9 @@ Panel {
   property var anchorItem: null
   property var hostWidget: null
   readonly property var barIdentity: hostWidget || root
+  // Exposes the lazily loaded PanelKeyCatcher for focus routing and offscreen
+  // keyboard-flow tests.
+  readonly property Item keyContent: panel ? panel.loadedContent : null
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -78,6 +81,7 @@ Panel {
   readonly property var focusRules: Model.parseRuleList(setting("focusOwners", []))
   readonly property bool focusMode: settingBool("focusMode", false)
   readonly property bool demoMode: settingBool("demoMode", false)
+  readonly property bool pinned: settingBool("pinPanel", false)
 
   // ---- State -------------------------------------------------------------
 
@@ -89,6 +93,8 @@ Panel {
   property string filterKey: "all"
   property bool filterOpen: false
   property int filterCursor: 0
+  property bool settingsOpen: false
+  property int settingsCursor: 0
   property string selectedId: ""
   property bool detailOpen: false
   property bool detailLoading: false
@@ -369,6 +375,7 @@ Panel {
   function close() {
     root.cancelConfirm()
     root.filterOpen = false
+    root.settingsOpen = false
     root.resetSearchState()
     root.resetComposeState()
     root.toast = ""
@@ -386,6 +393,18 @@ Panel {
     else root.open()
   }
 
+  // Called when the shell dismisses the panel from an outside click. A pinned
+  // panel ignores that dismissal and closes only through Esc, its bar icon,
+  // IPC, or an explicit action.
+  function requestDismiss() {
+    if (root.pinned) return
+    root.close()
+  }
+
+  function togglePin() {
+    root.persistSetting("pinPanel", !root.pinned)
+  }
+
   function switchPanel(direction) {
     if (root.bar && typeof root.bar.switchPanelFrom === "function")
       return root.bar.switchPanelFrom(root.barIdentity, direction)
@@ -395,6 +414,7 @@ Panel {
   onOpenedChanged: if (!root.opened) {
     root.cancelConfirm()
     root.filterOpen = false
+    root.settingsOpen = false
     root.resetSearchState()
     root.resetComposeState()
     root.toast = ""
@@ -851,6 +871,7 @@ Panel {
   function openSearch() {
     if (root.detailOpen) root.closeDetail()
     root.filterOpen = false
+    root.settingsOpen = false
     root.searchEditing = true
     root.focusSearchField()
   }
@@ -1111,6 +1132,7 @@ Panel {
       root.filterOpen = false
       return
     }
+    root.settingsOpen = false
     if (root.searchEditing) root.finishSearchEdit()
     root.filterCursor = root.filterOptionIndex(root.filterKey)
     root.filterOpen = true
@@ -1131,6 +1153,124 @@ Panel {
     root.filterCursor = index
     root.toast = ""
     root.persistFilter()
+  }
+
+  function settingsItems() {
+    return [
+      "refresh",
+      "badge",
+      "notify",
+      "notifyReviewRequests",
+      "notifyFailures",
+      "notifyReady",
+      "filter",
+      "pin"
+    ]
+  }
+
+  function toggleSettings() {
+    if (root.settingsOpen) {
+      root.settingsOpen = false
+      return
+    }
+    root.filterOpen = false
+    if (root.searchEditing) root.finishSearchEdit()
+    if (root.settingsCursor < 0 || root.settingsCursor >= root.settingsItems().length) root.settingsCursor = 0
+    root.settingsOpen = true
+  }
+
+  function moveSettings(dy) {
+    if (!root.settingsOpen || dy === 0) return
+    var items = root.settingsItems()
+    if (items.length === 0) return
+    root.settingsCursor = Math.max(0, Math.min(items.length - 1, root.settingsCursor + dy))
+  }
+
+  function refreshIntervalLabel() {
+    var sec = root.refreshSeconds
+    if (sec < 60) return strings.t("pr.age.s").arg(Commons.I18n.formatNumber(sec))
+    if (sec % 3600 === 0) return strings.t("pr.age.h").arg(Commons.I18n.formatNumber(sec / 3600))
+    return strings.t("pr.age.m").arg(Commons.I18n.formatNumber(Math.round(sec / 60)))
+  }
+
+  function settingsKeyName(key) {
+    if (key === "notifyReviewRequests") return "notify_review"
+    if (key === "notifyFailures") return "notify_failures"
+    if (key === "notifyReady") return "notify_ready"
+    return key
+  }
+
+  function settingsValue(key) {
+    if (key === "refresh") return root.refreshIntervalLabel()
+    if (key === "badge") return strings.t("settings.badge." + root.badgeMode)
+    if (key === "notify") return root.notifyEnabled ? strings.t("settings.on") : strings.t("settings.off")
+    if (key === "notifyReviewRequests") return root.notifyReviewRequests ? strings.t("settings.on") : strings.t("settings.off")
+    if (key === "notifyFailures") return root.notifyFailures ? strings.t("settings.on") : strings.t("settings.off")
+    if (key === "notifyReady") return root.notifyReady ? strings.t("settings.on") : strings.t("settings.off")
+    if (key === "filter") return root.filterLabel
+    if (key === "pin") return root.pinned ? strings.t("settings.on") : strings.t("settings.off")
+    return ""
+  }
+
+  function settingsLabel(key) {
+    return strings.t("settings." + root.settingsKeyName(key)).arg(root.settingsValue(key))
+  }
+
+  function settingsEnabled(key) {
+    if (key === "notifyReviewRequests" || key === "notifyFailures" || key === "notifyReady")
+      return root.notifyEnabled
+    return true
+  }
+
+  function cycleSetting(key) {
+    if (!root.settingsEnabled(key)) return
+    if (key === "refresh") {
+      var intervals = [30, 60, 120, 300, 600, 900, 1800, 3600]
+      var nextInterval = intervals[0]
+      for (var i = 0; i < intervals.length; i++) {
+        if (intervals[i] > root.refreshSeconds) {
+          nextInterval = intervals[i]
+          break
+        }
+      }
+      root.persistSetting("refreshIntervalSec", nextInterval)
+    } else if (key === "badge") {
+      var badges = ["attention", "failing", "authored", "none"]
+      var badgeIndex = badges.indexOf(root.badgeMode)
+      root.persistSetting("badge", badges[(badgeIndex + 1) % badges.length])
+    } else if (key === "notify") {
+      root.persistSetting("notify", !root.notifyEnabled)
+    } else if (key === "notifyReviewRequests") {
+      root.persistSetting("notifyReviewRequests", !root.notifyReviewRequests)
+    } else if (key === "notifyFailures") {
+      root.persistSetting("notifyFailures", !root.notifyFailures)
+    } else if (key === "notifyReady") {
+      root.persistSetting("notifyReady", !root.notifyReady)
+    } else if (key === "filter") {
+      var options = root.filterOptions
+      if (options.length === 0) return
+      var current = root.filterOptionIndex(root.filterKey)
+      root.filterKey = options[(current + 1) % options.length].key
+      root.filterCursor = (current + 1) % options.length
+      root.persistFilter()
+    } else if (key === "pin") {
+      root.togglePin()
+    }
+  }
+
+  function activateSettings(index) {
+    var items = root.settingsItems()
+    if (index < 0 || index >= items.length) return
+    root.settingsCursor = index
+    root.cycleSetting(items[index])
+  }
+
+  function clearScope() {
+    root.filterKey = "all"
+    root.filterCursor = 0
+    root.filterOpen = false
+    root.persistFilter()
+    if (root.focusMode) root.persistSetting("focusMode", false)
   }
 
   function syncFilterFromSettings() {
@@ -1193,6 +1333,7 @@ Panel {
   function selectRow(pr) {
     if (!pr) return
     root.filterOpen = false
+    root.settingsOpen = false
     root.openDetailFor(pr)
   }
 
@@ -1938,6 +2079,7 @@ Panel {
 
     content: PanelKeyCatcher {
       id: keyCatcher
+      objectName: "prKeyCatcher"
       implicitHeight: mainColumn.implicitHeight
       anchors.fill: parent
       blocked: root.searchEditing || root.composeEditing
@@ -1987,6 +2129,10 @@ Panel {
       }
 
       onMoveRequested: function(dx, dy) {
+        if (root.settingsOpen) {
+          if (dy !== 0) root.moveSettings(dy)
+          return
+        }
         if (root.filterOpen) {
           if (dy !== 0) root.moveFilter(dy)
           return
@@ -2003,6 +2149,10 @@ Panel {
         if (dy !== 0) root.moveSelection(dy)
       }
       onActivateRequested: function(modifiers) {
+        if (root.settingsOpen) {
+          root.activateSettings(root.settingsCursor)
+          return
+        }
         if (root.filterOpen) {
           root.applyFilter(root.filterCursor)
           return
@@ -2015,12 +2165,16 @@ Panel {
         root.openDetailFor(root.selectedPr)
       }
       onDeleteRequested: function() {
-        if (root.filterOpen) return
+        if (root.filterOpen || root.settingsOpen) return
         if (!root.detailOpen) return
         if (root.confirmMode === "close") root.executeConfirm()
         else root.startConfirm("close")
       }
       onTextKey: function(t, modifiers) {
+        if (root.settingsOpen) {
+          if (t === "," || t === ".") root.settingsOpen = false
+          return
+        }
         if (root.filterOpen) {
           if (t === "F") root.toggleFocusMode()
           return
@@ -2040,6 +2194,8 @@ Panel {
           }
           if (t === "o" || t === "O") root.actionOpen()
           else if (t === "c") root.actionCopy()
+          else if (t === ",") root.toggleSettings()
+          else if (t === "p" || t === "P") root.togglePin()
           else if (t === "g") root.actionCopyRef()
           else if (t === "i" || t === "I") root.actionAskAgent()
           else if (t === "l") root.startLocalConfirm("local-open")
@@ -2067,6 +2223,8 @@ Panel {
           }
           if (t === "o" || t === "O") root.actionOpen()
           else if (t === "c" || t === "C") root.actionCopy()
+          else if (t === ",") root.toggleSettings()
+          else if (t === "p" || t === "P") root.togglePin()
           else if (t === "/") root.openSearch()
           else if (t === "f") root.toggleFilter()
           else if (t === "F") root.toggleFocusMode()
@@ -2083,6 +2241,7 @@ Panel {
       onCloseRequested: function() {
         if (root.composeMode !== "") { root.cancelCompose(); return }
         if (root.searchEditing) { root.finishSearchEdit(); return }
+        if (root.settingsOpen) { root.settingsOpen = false; return }
         if (root.filterOpen) { root.filterOpen = false; return }
         if (root.confirmMode !== "") { root.cancelConfirm(); return }
         if (root.detailOpen) { root.closeDetail(); return }
@@ -2173,6 +2332,8 @@ Panel {
               Button {
                 text: root.identityShortLabel()
                 tooltipText: strings.t("account.tooltip").arg(root.identityShortLabel())
+                Accessible.role: Accessible.Button
+                Accessible.name: strings.t("account.tooltip").arg(root.identityShortLabel())
                 fontSize: Style.font.bodySmall
                 bordered: true
                 foreground: root.contentForeground
@@ -2182,8 +2343,11 @@ Panel {
                 onClicked: root.cycleIdentity()
               }
               Button {
+                id: searchButton
                 iconText: "󰍉"
                 tooltipText: strings.t("search.button")
+                Accessible.role: Accessible.Button
+                Accessible.name: strings.t("search.button")
                 selected: root.searchEditing || root.searchQuery.trim() !== ""
                 bordered: true
                 foreground: root.contentForeground
@@ -2191,230 +2355,51 @@ Panel {
                 onClicked: root.openSearch()
               }
               Button {
+                id: filterButton
                 text: strings.t("filter.button").arg(root.filterLabel)
                 selected: root.filterOpen
                 fontSize: Style.font.bodySmall
                 bordered: true
                 foreground: root.contentForeground
                 fontFamily: root.contentFontFamily
+                Accessible.role: Accessible.Button
+                Accessible.name: strings.t("filter.button").arg(root.filterLabel)
                 onClicked: root.toggleFilter()
               }
               Button {
+                id: sortButton
                 text: strings.t("sort." + root.sortMode)
                 fontSize: Style.font.bodySmall
                 bordered: true
                 foreground: root.contentForeground
                 fontFamily: root.contentFontFamily
+                Accessible.role: Accessible.Button
+                Accessible.name: strings.t("sort." + root.sortMode)
                 onClicked: root.toggleSort()
               }
               Button {
+                id: settingsButton
+                iconText: "󰒓"
+                tooltipText: strings.t("settings.button")
+                selected: root.settingsOpen
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                Accessible.role: Accessible.Button
+                Accessible.name: strings.t("settings.button")
+                onClicked: root.toggleSettings()
+              }
+              Button {
+                id: refreshButton
                 iconText: "󰑓"
                 iconSpinning: root.loading
                 tooltipText: strings.t("header.refresh")
                 bordered: true
                 foreground: root.contentForeground
                 fontFamily: root.contentFontFamily
+                Accessible.role: Accessible.Button
+                Accessible.name: strings.t("header.refresh")
                 onClicked: root.refresh(true)
-              }
-            }
-          }
-
-          // ---- Owner filter menu -------------------------------------------
-          Item {
-            visible: root.filterOpen
-            width: parent.width
-            height: visible ? filterCard.height : 0
-
-            Rectangle {
-              id: filterCard
-              width: Math.min(parent.width, Style.space(340))
-              anchors.right: parent.right
-              height: filterColumn.implicitHeight + Style.space(16)
-              radius: Style.cornerRadius
-              color: Util.alpha(root.contentForeground, 0.05)
-              border.width: 1
-              border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
-
-              Column {
-                id: filterColumn
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.leftMargin: Style.space(8)
-                anchors.rightMargin: Style.space(8)
-                anchors.topMargin: Style.space(8)
-                spacing: Style.space(2)
-
-                Text {
-                  textFormat: Text.PlainText
-                  width: parent.width
-                  elide: Text.ElideRight
-                  text: strings.t("filter.keys")
-                  color: root.dimForeground
-                  font.family: root.contentFontFamily
-                  font.pixelSize: Style.font.caption
-                }
-
-                Repeater {
-                  model: root.filterOptions
-                  Rectangle {
-                    required property var modelData
-                    required property int index
-                    width: filterColumn.width
-                    height: Style.space(32)
-                    radius: Style.cornerRadius
-                    color: index === root.filterCursor
-                      ? Style.selectedFillFor(root.contentForeground, root.accentColor)
-                      : (filterMouse.containsMouse ? Style.hoverFillFor(root.contentForeground, root.accentColor) : "transparent")
-
-                    MouseArea {
-                      id: filterMouse
-                      anchors.fill: parent
-                      hoverEnabled: true
-                      cursorShape: Qt.PointingHandCursor
-                      onEntered: root.filterCursor = index
-                      onClicked: root.applyFilter(index)
-                    }
-
-                    Text {
-                      textFormat: Text.PlainText
-                      anchors.left: parent.left
-                      anchors.right: parent.right
-                      anchors.leftMargin: Style.space(8)
-                      anchors.rightMargin: Style.space(28)
-                      anchors.verticalCenter: parent.verticalCenter
-                      elide: Text.ElideRight
-                      text: modelData.labelKey ? strings.t(modelData.labelKey) : modelData.label
-                      color: root.contentForeground
-                      font.family: root.contentFontFamily
-                      font.pixelSize: Style.font.bodySmall
-                      font.bold: modelData.key === root.filterKey
-                    }
-
-                    Text {
-                      visible: modelData.key === root.filterKey
-                      textFormat: Text.PlainText
-                      anchors.right: parent.right
-                      anchors.rightMargin: Style.space(8)
-                      anchors.verticalCenter: parent.verticalCenter
-                      text: "󰄬"
-                      color: root.accentColor
-                      font.family: root.contentFontFamily
-                      font.pixelSize: Style.font.bodySmall
-                    }
-                  }
-                }
-
-                Rectangle {
-                  width: filterColumn.width
-                  height: 1
-                  color: Util.alpha(root.contentForeground, 0.12)
-                }
-
-                Rectangle {
-                  width: filterColumn.width
-                  height: Style.space(32)
-                  radius: Style.cornerRadius
-                  color: focusToggleMouse.containsMouse
-                    ? Style.hoverFillFor(root.contentForeground, root.accentColor)
-                    : "transparent"
-
-                  MouseArea {
-                    id: focusToggleMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.toggleFocusMode()
-                  }
-
-                  Text {
-                    textFormat: Text.PlainText
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.leftMargin: Style.space(8)
-                    anchors.rightMargin: Style.space(28)
-                    anchors.verticalCenter: parent.verticalCenter
-                    elide: Text.ElideRight
-                    text: strings.t("focus.mode").arg(root.focusMode ? strings.t("focus.on") : strings.t("focus.off"))
-                    color: root.contentForeground
-                    font.family: root.contentFontFamily
-                    font.pixelSize: Style.font.bodySmall
-                    font.bold: root.focusMode
-                  }
-
-                  Text {
-                    visible: root.focusMode
-                    textFormat: Text.PlainText
-                    anchors.right: parent.right
-                    anchors.rightMargin: Style.space(8)
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "󰄬"
-                    color: root.accentColor
-                    font.family: root.contentFontFamily
-                    font.pixelSize: Style.font.bodySmall
-                  }
-                }
-
-                Text {
-                  textFormat: Text.PlainText
-                  width: parent.width
-                  elide: Text.ElideRight
-                  topPadding: Style.space(4)
-                  text: strings.t("focus.owners").toUpperCase()
-                  color: root.dimForeground
-                  font.family: root.contentFontFamily
-                  font.pixelSize: Style.font.caption
-                  font.bold: true
-                  font.letterSpacing: 1
-                }
-
-                Repeater {
-                  model: root.focusMenuOptions
-                  Rectangle {
-                    required property var modelData
-                    required property int index
-                    width: filterColumn.width
-                    height: Style.space(32)
-                    radius: Style.cornerRadius
-                    color: focusRowMouse.containsMouse
-                      ? Style.hoverFillFor(root.contentForeground, root.accentColor)
-                      : "transparent"
-
-                    MouseArea {
-                      id: focusRowMouse
-                      anchors.fill: parent
-                      hoverEnabled: true
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: root.toggleFocusOwner(modelData.key)
-                    }
-
-                    Text {
-                      textFormat: Text.PlainText
-                      anchors.left: parent.left
-                      anchors.right: parent.right
-                      anchors.leftMargin: Style.space(8)
-                      anchors.rightMargin: Style.space(28)
-                      anchors.verticalCenter: parent.verticalCenter
-                      elide: Text.ElideRight
-                      text: modelData.labelKey ? strings.t(modelData.labelKey) : modelData.label
-                      color: root.contentForeground
-                      font.family: root.contentFontFamily
-                      font.pixelSize: Style.font.bodySmall
-                    }
-
-                    Text {
-                      visible: root.focusOwnerSelected(modelData.key)
-                      textFormat: Text.PlainText
-                      anchors.right: parent.right
-                      anchors.rightMargin: Style.space(8)
-                      anchors.verticalCenter: parent.verticalCenter
-                      text: "󰄬"
-                      color: root.accentColor
-                      font.family: root.contentFontFamily
-                      font.pixelSize: Style.font.bodySmall
-                    }
-                  }
-                }
               }
             }
           }
@@ -2460,6 +2445,8 @@ Panel {
               }
 
               Button {
+                Accessible.role: Accessible.Button
+                Accessible.name: text !== "" ? text : tooltipText
                 id: clearSearchButton
                 iconText: "✕"
                 tooltipText: strings.t("search.clear")
@@ -2586,6 +2573,8 @@ Panel {
                   spacing: Style.space(6)
 
                   Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
                     text: strings.t("confirm.button")
                     selected: true
                     fontSize: Style.font.bodySmall
@@ -2597,6 +2586,8 @@ Panel {
                     onClicked: root.executeConfirm()
                   }
                   Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
                     text: strings.t("confirm.cancel")
                     fontSize: Style.font.bodySmall
                     bordered: true
@@ -2731,6 +2722,12 @@ Panel {
                   implicitHeight: prContent.implicitHeight + Style.space(16)
                   height: implicitHeight
                   radius: Style.cornerRadius
+                  Accessible.role: Accessible.ListItem
+                  Accessible.name: modelData.pr
+                    ? modelData.pr.repo + "#" + Commons.I18n.formatNumber(modelData.pr.number)
+                      + " " + modelData.pr.title + " · " + root.statusText(modelData.pr)
+                    : ""
+                  Accessible.description: modelData.pr ? root.prMeta(modelData.pr) : ""
                   color: root.selectedId === modelData.key
                     ? Style.selectedFillFor(root.contentForeground, root.accentColor)
                     : (rowMouse.containsMouse ? Style.hoverFillFor(root.contentForeground, root.accentColor) : "transparent")
@@ -2830,16 +2827,28 @@ Panel {
             Item {
               visible: !root.detailOpen && root.rowsData.length === 0 && !(root.errorCode !== "" && !root.data)
               width: parent.width
-              height: emptyColumn.implicitHeight + Style.space(40)
+              height: Math.max(Style.space(170), emptyColumn.implicitHeight + Style.space(40))
 
               Column {
                 id: emptyColumn
                 anchors.centerIn: parent
-                spacing: Style.space(6)
+                width: Math.min(parent.width, Style.space(420))
+                spacing: Style.space(8)
 
                 Text {
                   textFormat: Text.PlainText
                   anchors.horizontalCenter: parent.horizontalCenter
+                  text: root.loading && !root.data ? "󰑓" : "󰓂"
+                  color: root.accentColor
+                  opacity: 0.85
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.display
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  horizontalAlignment: Text.AlignHCenter
+                  wrapMode: Text.WordWrap
                   text: root.loading && !root.data
                     ? strings.t("bar.loading")
                     : (root.searchQuery.trim() !== "" && root.data !== null
@@ -2855,7 +2864,9 @@ Panel {
                 Text {
                   visible: !root.loading && root.data !== null
                   textFormat: Text.PlainText
-                  anchors.horizontalCenter: parent.horizontalCenter
+                  width: parent.width
+                  horizontalAlignment: Text.AlignHCenter
+                  wrapMode: Text.WordWrap
                   text: root.searchQuery.trim() !== ""
                     ? strings.t("empty.search_body")
                     : (root.scopeRestricted
@@ -2864,6 +2875,31 @@ Panel {
                   color: root.dimForeground
                   font.family: root.contentFontFamily
                   font.pixelSize: Style.font.bodySmall
+                }
+                Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
+                  visible: root.searchQuery.trim() !== ""
+                  text: strings.t("empty.clear_search")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  onClicked: root.clearSearch()
+                }
+                Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
+                  visible: root.searchQuery.trim() === ""
+                    && (root.filterKey !== "all" || root.focusMode)
+                  text: strings.t("empty.clear_filter")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  onClicked: root.clearScope()
                 }
               }
             }
@@ -2898,6 +2934,8 @@ Panel {
                 spacing: Style.space(8)
 
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   id: backButton
                   text: strings.t("pr.back")
                   iconText: root.mirrorArrows("←")
@@ -3435,6 +3473,8 @@ Panel {
                 spacing: Style.space(6)
 
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   text: root.selectedThread && root.selectedThread.isResolved
                     ? strings.t("threads.unresolve")
                     : strings.t("threads.resolve")
@@ -3447,6 +3487,8 @@ Panel {
                   onClicked: root.startThreadResolve()
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   text: strings.t("threads.reply")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -3504,6 +3546,8 @@ Panel {
                   spacing: Style.space(6)
 
                   Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
                     text: strings.t("compose.kind_label")
                     selected: root.manageKind === "label"
                     fontSize: Style.font.bodySmall
@@ -3513,6 +3557,8 @@ Panel {
                     onClicked: root.setManageKind("label")
                   }
                   Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
                     text: strings.t("compose.kind_assignee")
                     selected: root.manageKind === "assignee"
                     fontSize: Style.font.bodySmall
@@ -3522,6 +3568,8 @@ Panel {
                     onClicked: root.setManageKind("assignee")
                   }
                   Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
                     text: strings.t("compose.kind_reviewer")
                     selected: root.manageKind === "reviewer"
                     fontSize: Style.font.bodySmall
@@ -3540,6 +3588,8 @@ Panel {
                   Repeater {
                     model: root.composeMode === "manage" ? root.manageItems : []
                     Button {
+                      Accessible.role: Accessible.Button
+                      Accessible.name: text !== "" ? text : tooltipText
                       required property var modelData
                       text: modelData.label + " ×"
                       fontSize: Style.font.bodySmall
@@ -3625,6 +3675,8 @@ Panel {
                   spacing: Style.space(6)
 
                   Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
                     text: root.composeMode === "manage" ? strings.t("compose.add") : strings.t("compose.submit")
                     selected: true
                     fontSize: Style.font.bodySmall
@@ -3639,6 +3691,8 @@ Panel {
                     onClicked: root.submitCompose()
                   }
                   Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
                     text: strings.t("compose.cancel")
                     fontSize: Style.font.bodySmall
                     bordered: true
@@ -3699,6 +3753,8 @@ Panel {
                   spacing: Style.space(6)
 
                   Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
                     visible: root.confirmMode === "merge" && root.mergeMethods.length > 1
                     text: strings.t("pr.method").arg(strings.t("merge." + root.mergeMethod()))
                     fontSize: Style.font.bodySmall
@@ -3708,6 +3764,8 @@ Panel {
                     onClicked: root.cycleMethod(1)
                   }
                   Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
                     visible: root.confirmMode === "merge"
                     text: strings.t("pr.auto_merge")
                     iconText: root.autoMerge ? "󰄬" : ""
@@ -3719,6 +3777,8 @@ Panel {
                     onClicked: root.autoMerge = !root.autoMerge
                   }
                   Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
                     visible: root.confirmMode === "close" || root.confirmMode === "merge"
                     text: strings.t("pr.delete_branch")
                     iconText: root.deleteBranch ? "󰄬" : ""
@@ -3730,6 +3790,8 @@ Panel {
                     onClicked: root.deleteBranch = !root.deleteBranch
                   }
                   Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
                     text: strings.t("confirm.button")
                     selected: true
                     fontSize: Style.font.bodySmall
@@ -3741,6 +3803,8 @@ Panel {
                     onClicked: root.executeConfirm()
                   }
                   Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
                     text: strings.t("confirm.cancel")
                     fontSize: Style.font.bodySmall
                     bordered: true
@@ -3773,6 +3837,8 @@ Panel {
                 spacing: Style.space(6)
 
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   text: strings.t("pr.open")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -3781,6 +3847,8 @@ Panel {
                   onClicked: root.actionOpen()
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   text: strings.t("pr.copy")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -3789,6 +3857,8 @@ Panel {
                   onClicked: root.actionCopy()
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   text: strings.t("pr.copy_ref")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -3797,6 +3867,8 @@ Panel {
                   onClicked: root.actionCopyRef()
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   text: strings.t("pr.ask_agent")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -3805,6 +3877,8 @@ Panel {
                   onClicked: root.actionAskAgent()
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   visible: root.detail !== null && root.detail.local !== null
                     && root.detail.local.checkout !== ""
                   text: strings.t("pr.open_local")
@@ -3817,6 +3891,8 @@ Panel {
                   onClicked: root.startLocalConfirm("local-open")
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   visible: root.detail !== null && root.detail.local !== null
                     && root.detail.local.checkout !== ""
                   text: strings.t("pr.checkout")
@@ -3829,6 +3905,8 @@ Panel {
                   onClicked: root.startLocalConfirm("local-checkout")
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   visible: root.detail !== null && root.detail.local !== null
                     && root.detail.local.checkout !== ""
                   text: strings.t("pr.worktree")
@@ -3841,6 +3919,8 @@ Panel {
                   onClicked: root.startLocalConfirm("local-worktree")
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   visible: root.canApprove && root.detail !== null && root.detail.state !== "CLOSED"
                   text: strings.t("pr.approve")
                   fontSize: Style.font.bodySmall
@@ -3852,6 +3932,8 @@ Panel {
                   onClicked: root.startConfirm("approve")
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   visible: root.canApprove && root.detail !== null && root.detail.state !== "CLOSED"
                   text: strings.t("pr.comment")
                   fontSize: Style.font.bodySmall
@@ -3863,6 +3945,8 @@ Panel {
                   onClicked: root.startCompose("comment")
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   visible: root.canApprove && !root.isGitLab && root.detail !== null && root.detail.state !== "CLOSED"
                   text: strings.t("pr.request_changes")
                   fontSize: Style.font.bodySmall
@@ -3874,6 +3958,8 @@ Panel {
                   onClicked: root.startCompose("request-changes")
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   visible: root.detail !== null && root.detail.state !== "CLOSED"
                   text: strings.t("pr.merge")
                   fontSize: Style.font.bodySmall
@@ -3886,6 +3972,8 @@ Panel {
                   onClicked: root.startConfirm("merge")
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   visible: root.detail !== null && root.detail.state !== "CLOSED"
                   text: strings.t("pr.close")
                   fontSize: Style.font.bodySmall
@@ -3897,6 +3985,8 @@ Panel {
                   onClicked: root.startConfirm("close")
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   visible: root.detail !== null && root.detail.state === "CLOSED"
                   text: strings.t("pr.reopen")
                   fontSize: Style.font.bodySmall
@@ -3910,6 +4000,8 @@ Panel {
                   ])
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   visible: !root.isGitLab && root.detail !== null && root.detail.state !== "CLOSED"
                   text: root.detail && root.detail.isDraft
                     ? strings.t("pr.mark_ready")
@@ -3934,6 +4026,8 @@ Panel {
                   }
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   visible: !root.isGitLab && root.detail !== null
                   text: strings.t("pr.edit_title")
                   fontSize: Style.font.bodySmall
@@ -3945,6 +4039,8 @@ Panel {
                   onClicked: root.startCompose("edit-title")
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   visible: !root.isGitLab && root.detail !== null
                   text: strings.t("pr.edit_body")
                   fontSize: Style.font.bodySmall
@@ -3956,6 +4052,8 @@ Panel {
                   onClicked: root.startCompose("edit-body")
                 }
                 Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   visible: !root.isGitLab && root.detail !== null
                   text: strings.t("pr.edit_meta")
                   fontSize: Style.font.bodySmall
@@ -4016,6 +4114,351 @@ Panel {
             color: root.dimForeground
             font.family: root.contentFontFamily
             font.pixelSize: Style.font.caption
+          }
+        }
+      }
+
+      // ---- In-panel menus: filter and settings -------------------------
+      // Both menus live above the scrollable content, with a single backdrop
+      // that closes them when clicking anywhere else inside the panel.
+      Item {
+        id: menuOverlay
+        anchors.fill: parent
+        z: 50
+        visible: root.filterOpen || root.settingsOpen
+
+        MouseArea {
+          id: menuBackdrop
+          objectName: "prMenuBackdrop"
+          anchors.fill: parent
+          acceptedButtons: Qt.AllButtons
+          hoverEnabled: true
+          onClicked: {
+            root.filterOpen = false
+            root.settingsOpen = false
+          }
+        }
+
+        // ---- Owner filter menu -----------------------------------------
+        Rectangle {
+          id: filterCard
+          objectName: "prFilterCard"
+          visible: root.filterOpen
+          readonly property point anchorPos: filterButton.mapToItem(keyCatcher, 0, 0)
+          width: Math.min(keyCatcher.width, Style.space(340))
+          x: Math.max(0, Math.min(keyCatcher.width - width,
+            anchorPos.x + filterButton.width - width))
+          y: Math.max(0, Math.min(keyCatcher.height - Style.space(120),
+            anchorPos.y + filterButton.height + Style.space(6)))
+          height: Math.max(Style.space(90), Math.min(
+            filterColumn.implicitHeight + Style.space(16),
+            keyCatcher.height - y - Style.space(8)))
+          radius: Style.cornerRadius
+          color: Commons.Color.popups.background
+          border.width: 1
+          border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+          MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onPressed: function(mouse) { mouse.accepted = true }
+          }
+
+          Flickable {
+            anchors.fill: parent
+            anchors.margins: Style.space(8)
+            contentWidth: width
+            contentHeight: filterColumn.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+
+            Column {
+              id: filterColumn
+              width: parent.width
+              spacing: Style.space(2)
+
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                elide: Text.ElideRight
+                text: strings.t("filter.keys")
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+              }
+
+              Repeater {
+                model: root.filterOptions
+                Rectangle {
+                  required property var modelData
+                  required property int index
+                  width: filterColumn.width
+                  height: Math.max(44, Style.space(44))
+                  radius: Style.cornerRadius
+                  color: index === root.filterCursor
+                    ? Style.selectedFillFor(root.contentForeground, root.accentColor)
+                    : (filterMouse.containsMouse ? Style.hoverFillFor(root.contentForeground, root.accentColor) : "transparent")
+                  Accessible.role: Accessible.Button
+                  Accessible.name: modelData.labelKey ? strings.t(modelData.labelKey) : modelData.label
+
+                  MouseArea {
+                    id: filterMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onEntered: root.filterCursor = index
+                    onClicked: root.applyFilter(index)
+                  }
+
+                  Text {
+                    textFormat: Text.PlainText
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: Style.space(8)
+                    anchors.rightMargin: Style.space(28)
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    text: modelData.labelKey ? strings.t(modelData.labelKey) : modelData.label
+                    color: root.contentForeground
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.bodySmall
+                    font.bold: modelData.key === root.filterKey
+                  }
+
+                  Text {
+                    visible: modelData.key === root.filterKey
+                    textFormat: Text.PlainText
+                    anchors.right: parent.right
+                    anchors.rightMargin: Style.space(8)
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "󰄬"
+                    color: root.accentColor
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.bodySmall
+                  }
+                }
+              }
+
+              Rectangle {
+                width: filterColumn.width
+                height: 1
+                color: Util.alpha(root.contentForeground, 0.12)
+              }
+
+              Rectangle {
+                width: filterColumn.width
+                height: Math.max(44, Style.space(44))
+                radius: Style.cornerRadius
+                color: focusToggleMouse.containsMouse
+                  ? Style.hoverFillFor(root.contentForeground, root.accentColor)
+                  : "transparent"
+                Accessible.role: Accessible.Button
+                Accessible.name: strings.t("focus.mode").arg(root.focusMode ? strings.t("focus.on") : strings.t("focus.off"))
+
+                MouseArea {
+                  id: focusToggleMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.toggleFocusMode()
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.leftMargin: Style.space(8)
+                  anchors.rightMargin: Style.space(28)
+                  anchors.verticalCenter: parent.verticalCenter
+                  elide: Text.ElideRight
+                  text: strings.t("focus.mode").arg(root.focusMode ? strings.t("focus.on") : strings.t("focus.off"))
+                  color: root.contentForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  font.bold: root.focusMode
+                }
+
+                Text {
+                  visible: root.focusMode
+                  textFormat: Text.PlainText
+                  anchors.right: parent.right
+                  anchors.rightMargin: Style.space(8)
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "󰄬"
+                  color: root.accentColor
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.bodySmall
+                }
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                elide: Text.ElideRight
+                topPadding: Style.space(4)
+                text: strings.t("focus.owners").toUpperCase()
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                font.letterSpacing: 1
+              }
+
+              Repeater {
+                model: root.focusMenuOptions
+                Rectangle {
+                  required property var modelData
+                  required property int index
+                  width: filterColumn.width
+                  height: Math.max(44, Style.space(44))
+                  radius: Style.cornerRadius
+                  color: focusRowMouse.containsMouse
+                    ? Style.hoverFillFor(root.contentForeground, root.accentColor)
+                    : "transparent"
+                  Accessible.role: Accessible.Button
+                  Accessible.name: modelData.labelKey ? strings.t(modelData.labelKey) : modelData.label
+
+                  MouseArea {
+                    id: focusRowMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.toggleFocusOwner(modelData.key)
+                  }
+
+                  Text {
+                    textFormat: Text.PlainText
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: Style.space(8)
+                    anchors.rightMargin: Style.space(28)
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    text: modelData.labelKey ? strings.t(modelData.labelKey) : modelData.label
+                    color: root.contentForeground
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.bodySmall
+                  }
+
+                  Text {
+                    visible: root.focusOwnerSelected(modelData.key)
+                    textFormat: Text.PlainText
+                    anchors.right: parent.right
+                    anchors.rightMargin: Style.space(8)
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "󰄬"
+                    color: root.accentColor
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.bodySmall
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // ---- In-panel settings -----------------------------------------
+        Rectangle {
+          id: settingsCard
+          objectName: "prSettingsCard"
+          visible: root.settingsOpen
+          readonly property point anchorPos: settingsButton.mapToItem(keyCatcher, 0, 0)
+          width: Math.min(keyCatcher.width, Style.space(360))
+          x: Math.max(0, Math.min(keyCatcher.width - width,
+            anchorPos.x + settingsButton.width - width))
+          y: Math.max(0, Math.min(keyCatcher.height - Style.space(120),
+            anchorPos.y + settingsButton.height + Style.space(6)))
+          height: Math.max(Style.space(90), Math.min(
+            settingsColumn.implicitHeight + Style.space(16),
+            keyCatcher.height - y - Style.space(8)))
+          radius: Style.cornerRadius
+          color: Commons.Color.popups.background
+          border.width: 1
+          border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+          MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onPressed: function(mouse) { mouse.accepted = true }
+          }
+
+          Flickable {
+            anchors.fill: parent
+            anchors.margins: Style.space(8)
+            contentWidth: width
+            contentHeight: settingsColumn.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+
+            Column {
+              id: settingsColumn
+              width: parent.width
+              spacing: Style.space(2)
+
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                elide: Text.ElideRight
+                text: strings.t("settings.title")
+                color: root.contentForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+                font.bold: true
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                elide: Text.ElideRight
+                text: strings.t("settings.hint")
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+              }
+
+              Repeater {
+                model: root.settingsItems()
+                Rectangle {
+                  required property var modelData
+                  required property int index
+                  width: settingsColumn.width
+                  height: Math.max(44, Style.space(44))
+                  radius: Style.cornerRadius
+                  opacity: root.settingsEnabled(modelData) ? 1 : 0.45
+                  color: index === root.settingsCursor
+                    ? Style.selectedFillFor(root.contentForeground, root.accentColor)
+                    : (settingsMouse.containsMouse ? Style.hoverFillFor(root.contentForeground, root.accentColor) : "transparent")
+                  Accessible.role: Accessible.Button
+                  Accessible.name: root.settingsLabel(modelData)
+
+                  MouseArea {
+                    id: settingsMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: root.settingsEnabled(modelData) ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onEntered: root.settingsCursor = index
+                    onClicked: root.activateSettings(index)
+                  }
+
+                  Text {
+                    textFormat: Text.PlainText
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: Style.space(8)
+                    anchors.rightMargin: Style.space(8)
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    text: root.settingsLabel(modelData)
+                    color: root.contentForeground
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.bodySmall
+                    font.bold: index === root.settingsCursor
+                  }
+                }
+              }
+            }
           }
         }
       }

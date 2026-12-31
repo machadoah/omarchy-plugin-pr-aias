@@ -60,6 +60,29 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("pr.open", catalogs["es"])
         self.assertIn("confirm.hint.merge", catalogs["es"])
 
+    def test_panel_polish_accessibility_and_offscreen_flow(self):
+        panel = (ROOT / "Panel.qml").read_text(encoding="utf-8")
+        bar = (ROOT / "BarWidget.qml").read_text(encoding="utf-8")
+        manifest = (ROOT / "manifest.json").read_text(encoding="utf-8")
+        self.assertIn("prMenuBackdrop", panel)
+        self.assertIn("prSettingsCard", panel)
+        self.assertGreaterEqual(panel.count("Math.max(44, Style.space(44))"), 4)
+        self.assertNotIn("Style.space(32)", panel)
+        self.assertIn("Accessible.role: Accessible.Button", panel)
+        self.assertIn("Accessible.name", panel)
+        self.assertIn("requestDismiss", panel)
+        self.assertIn("requestDismiss", bar)
+        self.assertIn("pinPanel", panel)
+        self.assertIn('"pinPanel"', manifest)
+        self.assertIn("toggleSettings", panel)
+        self.assertIn("activateSettings", panel)
+        self.assertIn("clearScope", panel)
+        self.assertIn("empty.clear_filter", panel)
+        self.assertIn("keyContent", panel)
+        self.assertTrue((ROOT / "tests" / "qml" / "shell.qml").is_file())
+        self.assertTrue((ROOT / "tests" / "qml" / "KeyboardPanel.qml").is_file())
+        self.assertTrue(os.access(ROOT / "tests" / "run_qml.sh", os.X_OK))
+
     def test_all_plugin_text_sinks_are_plain_text(self):
         for name in ("Panel.qml", "BarWidget.qml"):
             source = (ROOT / name).read_text(encoding="utf-8")

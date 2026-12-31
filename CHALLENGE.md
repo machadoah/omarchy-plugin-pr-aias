@@ -38,9 +38,10 @@ Para calibrar a comparação, o que já está implementado e testado:
 - **Autenticação via `gh` CLI**, sem token próprio; helper Python (stdlib),
   cache local privado (`~/.cache/omarchy-prs/`, 700/600), eventos deduplicados
   entre monitores.
-- **i18n** en + pt-BR, textos sempre em `PlainText`, validação de URL/args.
-- **Testes**: 71 testes (37 helper, 28 modelo em Node, 6 fontes estáticas)
-  e `omarchy plugin validate`.
+- **i18n** en + pt-BR + es com RTL, textos sempre em `PlainText`, validação de
+  URL/args.
+- **Testes**: 72 testes (37 helper, 28 modelo em Node, 7 fontes estáticas)
+  mais fluxo QML offscreen (38 checks) e `omarchy plugin validate`.
 
 O que isso significa: contra os concorrentes diretos pequenos de PR, já estamos
 maduros. A distância aparece contra os **superapps de GitHub/inbox** e contra
@@ -117,8 +118,9 @@ Resumindo os gaps que aparecem em vários concorrentes:
 9. **Distribuição e qualidade**: README em inglês, screenshots do painel/detalhe,
    demo mode, CI no GitHub Actions, testes QML de UI/teclado, i18n além de
    en/pt-BR, RTL, release/CHANGELOG.
-10. **Detalhes de UI**: dropdown de filtro sem fechar ao clicar fora dele,
-    linhas de filtro com 32px (alvo 44px), sem settings in-panel, sem “pin”.
+10. **Detalhes de UI**: resolvido no P2.7 — dropdown fecha ao clicar fora,
+    linhas com 44px, settings in-panel, pin, acessibilidade QML e estados
+    vazios refinados.
 
 ---
 

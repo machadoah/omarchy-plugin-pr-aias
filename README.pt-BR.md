@@ -85,7 +85,17 @@ configurado, lido, guardado ou passado em argumentos.
   painel, sem poluir a barra.
 - **Filtro persistente por dono** (`f`): todos, `@você` ou uma organização
   presente nos PRs; salvo em `shell.json` (`filterOwner`) e aplicado
-  globalmente.
+  globalmente. Os menus de filtro e configurações são overlays opacos que
+  fecham ao clicar fora deles dentro do painel; cada linha tem alvo de 44px.
+- **Configurações in-panel** (botão de engrenagem ou `,`): altere intervalo de
+  atualização, modo do badge da barra, notificações (mestre e por tipo), filtro
+  de dono e fixação do painel sem sair do painel. **Fixar painel** (`p` ou a
+  linha nas configurações) mantém o painel aberto ao clicar fora; `Esc`, o
+  ícone da barra, IPC ou uma ação explícita ainda fecham.
+- **Acessibilidade e estados vazios refinados**: botões, linhas de filtro/
+  configurações e cards de PR expõem `Accessible.role`/`Accessible.name` do
+  QML; estados vazios, filtrados e de busca mostram ícone, texto centralizado
+  e ações diretas **Limpar busca** / **Limpar filtro e foco**.
 - **Modo foco** (`F`) e multi-dono/repo (`focusOwners`): restringe painel e
   estado global aos donos/repos escolhidos, com exclusões `!owner/repo`.
   Donos podem ser marcados com checkboxes no menu de filtro.
@@ -213,6 +223,8 @@ Teclado no painel:
 | `c` | copiar o link |
 | `/` | busca ao vivo por título, repo, `#número` ou autor (`Enter` aplica, `Esc` limpa/fecha) |
 | `f` | abrir/fechar menu de filtro e foco |
+| `,` | abrir/fechar configurações do painel |
+| `p` | fixar/soltar o painel (ignora cliques fora enquanto fixado) |
 | `s` | alternar ordenação: status → data → atualização → mais antigos |
 | `g` | alternar agrupamento: dono → repositório → desligado |
 | `F` | ligar/desligar modo foco (`focusOwners`) |
@@ -243,6 +255,9 @@ explicitamente.
 
 Clique direito no ícone da barra força a atualização. O menu de filtro lista os
 donos, o toggle de modo foco e checkboxes para marcar donos/repos do foco.
+Clique fora de qualquer menu (em qualquer lugar do painel) ou pressione `Esc`
+para fechá-lo; o menu de configurações também alterna pin, notificações, badge
+e intervalo de atualização.
 
 ## Configuração
 
@@ -268,6 +283,7 @@ Settings > Plugins:
 | `sortBy` | `status` | `status`, `date`, `updated`, `age` ou `clock` (mais antigos primeiro). Alternar com `s`. |
 | `docketDueHours` | `24` | Review requests aguardando mais que essas horas (1–720) ficam marcados como atrasados na visão Docket. |
 | `groupBy` | `owner` | `owner`, `repo` ou `none`. Alternar com `g`. |
+| `pinPanel` | `false` | Mantém o painel aberto ao clicar fora. Alternar com `p` ou nas configurações in-panel; Esc/barra/IPC ainda fecham. |
 | `focusMode` | `false` | Restringe painel/barra/notificações a `focusOwners`. Lista vazia não altera nada. |
 | `focusOwners` | `[]` | Regras de foco: `["acme", "beta/repo", "!acme/secret"]`. |
 | `hidden` | `[]` | Ocultos em tudo: `["acme", "!acme/keep"]` mantém `acme/keep` visível com a org oculta; `acme/secret` oculta um repo. |
@@ -411,9 +427,13 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 71 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
-em Node e checagens estáticas de fontes/i18n/manifest. O CI roda o mesmo script
-no GitHub Actions.
+A suíte tem 72 testes unitários/de integração: contrato do helper com `gh`
+fake no `PATH`, modelo puro em Node e checagens estáticas de fontes/i18n/
+manifest. Também roda um teste QML offscreen do Quickshell (`tests/qml`,
+38 checks) que exercita a `PanelKeyCatcher` real com dados demo — sem chamadas
+reais de API — cobrindo abrir/fechar, filtro por teclado e clique fora,
+configurações, pin, detalhe e confirmações de merge/close. O CI roda o mesmo
+`./tests/run.sh` no GitHub Actions.
 
 ```text
 manifest.json          id io.github.machadoah.omarchy-plugin-pr-aias, schema e defaults
@@ -421,9 +441,10 @@ BarWidget.qml          entrada da barra (BarIconButton) e loader do painel
 Panel.qml              estado do painel, busca/filtro/foco, detalhe, confirmações, notificações
 Model.js               lógica pura (parsing, sort, grupos, filtros/regras, merge rules)
 bin/prs-helper         helper Python (gh, paginação, backoff, cache, eventos, demo)
-i18n/                  en.json e pt-BR.json
+i18n/                  en.json, pt-BR.json e es.json
 assets/                screenshots de painel/detalhe/filtro
 tests/                 test_helper.py, test_sources.py, model.test.js, run.sh
+tests/qml/             fluxo de teclado offscreen do Panel.qml (shell.qml, stub KeyboardPanel)
 CHANGELOG.md           notas de release
 TASKS.md / CHALLENGE.md  roadmap e análise competitiva
 README.md              README em inglês

@@ -19,7 +19,12 @@ BarWidget {
   }
 
   function close() {
-    if (panelLoader.item && panelLoader.item.close) panelLoader.item.close()
+    if (!panelLoader.item) return
+    // Outside-click dismissal goes through the panel's requestDismiss(), so a
+    // pinned panel stays open until Esc, its bar icon, IPC or an action closes
+    // it explicitly.
+    if (panelLoader.item.requestDismiss) panelLoader.item.requestDismiss()
+    else if (panelLoader.item.close) panelLoader.item.close()
   }
 
   function togglePanel() {
@@ -36,7 +41,8 @@ BarWidget {
   readonly property bool popoutSwitchClosing: panelLoader.item ? panelLoader.item.popoutSwitchClosing === true : false
 
   function closeForPopoutSwitch() {
-    if (panelLoader.item) panelLoader.item.closeForPopoutSwitch()
+    if (!panelLoader.item) return
+    if (panelLoader.item.close) panelLoader.item.close()
   }
 
   function injectPanel() {

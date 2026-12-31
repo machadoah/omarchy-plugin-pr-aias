@@ -64,7 +64,8 @@
       "agentReportFormat": "markdown",
       "mcpEnabled": false,
       "authoredQuery": "",
-      "reviewQuery": ""
+      "reviewQuery": "",
+      "pinPanel": false
     },
     "schema": [
       {
@@ -220,6 +221,13 @@
           "none"
         ],
         "defaultValue": "owner"
+      },
+      {
+        "key": "pinPanel",
+        "type": "boolean",
+        "label": "Pin panel",
+        "description": "Keep the panel open when clicking outside it. Toggle it in the in-panel settings or with p; Esc still closes it.",
+        "defaultValue": false
       },
       {
         "key": "focusMode",
