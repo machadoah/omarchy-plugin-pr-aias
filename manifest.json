@@ -61,6 +61,8 @@
       "demoMode": false,
       "localRoot": "~/Projects",
       "localEditor": "omarchy-launch-editor",
+      "agentReportFormat": "markdown",
+      "mcpEnabled": false,
       "authoredQuery": "",
       "reviewQuery": ""
     },
@@ -260,6 +262,24 @@
         "label": "Editor or agent command",
         "description": "Command launched with the checkout/worktree path as its only argument (no shell). Use a command name on PATH or an absolute executable path, without arguments.",
         "defaultValue": "omarchy-launch-editor"
+      },
+      {
+        "key": "agentReportFormat",
+        "type": "enum",
+        "label": "Agent report format",
+        "description": "Format copied by the Ask agent action (markdown or JSON). Reports are bounded and sanitize repository text as untrusted data.",
+        "options": [
+          "markdown",
+          "json"
+        ],
+        "defaultValue": "markdown"
+      },
+      {
+        "key": "mcpEnabled",
+        "type": "boolean",
+        "label": "Local MCP server (read-only)",
+        "description": "Documented switch for the optional read-only local MCP server. The server is off by default; it also requires launching bin/prs-helper mcp-server with --enable (or OMARCHY_PRS_MCP_ENABLED=1) and its own local token (--token or OMARCHY_PRS_MCP_TOKEN), never the gh/glab token. It exposes only list_prs and get_pr_report.",
+        "defaultValue": false
       },
       {
         "key": "authoredQuery",

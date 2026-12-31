@@ -12,6 +12,8 @@ var ERROR_CODES = {
   gh_missing: true,
   glab_missing: true,
   local_error: true,
+  mcp_disabled: true,
+  mcp_unauthorized: true,
   not_authenticated: true,
   rate_limited: true,
   timeout: true,

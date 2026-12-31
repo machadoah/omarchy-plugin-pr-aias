@@ -126,9 +126,19 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   the directory only. `localRoot` accepts a colon-separated list of directories:
   checkouts are detected across all of them and worktrees are created in the
   first.
-- 69 tests (new fake git/editor helper test covering detection, dirty guard,
-  confirmation, checkout/worktree argv, editor launch, path escape rejection
-  and GitLab remotes).
+- **Ask agent** report (`i` in detail / button; new `agentReportFormat`
+  setting): helper `agent-report` builds a bounded Markdown or JSON report
+  (`untrusted: true`, notice, schema `omarchy-prs-agent-report/v1`) from the PR
+  detail, HTML-escaping and defanging all repository text/URLs, escaping
+  Markdown, stripping control/bidi characters and capping description, files,
+  checks, labels and threads; `--copy` copies it via `wl-copy`.
+- Optional local **read-only MCP server** (`mcp-server`, off by default via
+  `mcpEnabled: false` plus `--enable`/`OMARCHY_PRS_MCP_ENABLED=1` and its own
+  validated local token `--token`/`OMARCHY_PRS_MCP_TOKEN`, never gh/glab
+  tokens): stdio newline-delimited JSON-RPC exposing only `list_prs` and
+  `get_pr_report`, both sanitized/bounded; write operations are not exposed.
+- 71 tests (new helper tests for report sanitization/bounds/copy and MCP
+  disabled/token/initialize/tools/read-only payloads).
 
 ## [0.2.0] - 2026-12-30
 

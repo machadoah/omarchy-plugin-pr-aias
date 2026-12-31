@@ -71,6 +71,7 @@ Panel {
   readonly property string accountSetting: String(setting("account", "") || "").trim()
   readonly property string localRootSetting: String(setting("localRoot", "~/Projects") || "~/Projects").trim()
   readonly property string localEditorSetting: String(setting("localEditor", "omarchy-launch-editor") || "omarchy-launch-editor").trim()
+  readonly property string agentFormatSetting: String(setting("agentReportFormat", "markdown") || "markdown") === "json" ? "json" : "markdown"
   readonly property var availableAccounts: data && Array.isArray(data.accounts) ? data.accounts : []
   readonly property var hiddenRules: Model.parseRuleList(setting("hidden", []))
   readonly property var focusRules: Model.parseRuleList(setting("focusOwners", []))
@@ -1351,6 +1352,15 @@ Panel {
     if (pr) root.runAction("copy-ref", ["copy-ref", "--repo", pr.repo, "--number", String(pr.number)])
   }
 
+  function actionAskAgent() {
+    var pr = root.actionPr()
+    if (!pr) return
+    root.runAction("agent-report", [
+      "agent-report", "--repo", pr.repo, "--number", String(pr.number),
+      "--format", root.agentFormatSetting, "--copy"
+    ])
+  }
+
   function startLocalConfirm(mode) {
     if (!root.detail || !root.detail.local || root.actionRunning) return
     var local = root.detail.local
@@ -1691,6 +1701,10 @@ Panel {
       root.showToast(strings.t("pr.copied_ref"), false)
       return
     }
+    if (kind === "agent-report") {
+      root.showToast(strings.t("toast.agent_copied"), false)
+      return
+    }
     if (kind === "local-open") {
       root.cancelConfirm()
       root.showToast(strings.t("toast.local_opened"), false)
@@ -2020,6 +2034,7 @@ Panel {
           if (t === "o" || t === "O") root.actionOpen()
           else if (t === "c") root.actionCopy()
           else if (t === "g") root.actionCopyRef()
+          else if (t === "i" || t === "I") root.actionAskAgent()
           else if (t === "l") root.startLocalConfirm("local-open")
           else if (t === "L") root.startLocalConfirm("local-checkout")
           else if (t === "w" || t === "W") root.startLocalConfirm("local-worktree")
@@ -3771,6 +3786,14 @@ Panel {
                   foreground: root.contentForeground
                   fontFamily: root.contentFontFamily
                   onClicked: root.actionCopyRef()
+                }
+                Button {
+                  text: strings.t("pr.ask_agent")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  onClicked: root.actionAskAgent()
                 }
                 Button {
                   visible: root.detail !== null && root.detail.local !== null

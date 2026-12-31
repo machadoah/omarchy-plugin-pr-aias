@@ -22,8 +22,8 @@ estão à frente hoje.
 | --- | --- | --- | --- |
 | P0 | Paridade mínima com os líderes | 12 | 12 |
 | P1 | Review e ciclo completo do PR | 9 | 9 |
-| P2 | Paridade estrutural e expansão | 7 | 4 |
-| **Total** | | **28** | **25** |
+| P2 | Paridade estrutural e expansão | 7 | 5 |
+| **Total** | | **28** | **26** |
 
 ---
 
@@ -393,14 +393,27 @@ estão à frente hoje.
     editor, path fora do root, GitLab, múltiplos roots) e modelo.
   - Aceite atendido.
 
-- [ ] **P2.5 — Relatório para agente / MCP opcional** (`M`)
-  - Depende: P1.3/P2.3-ish (dados necessários).
-  - Fazer: “Ask agent” gerando relatório JSON/Markdown limitado (texto do
-    GitHub como dado não confiável, sem links clicáveis/instruções) e copiar
-    prompt; opcional servidor MCP local somente leitura com token próprio,
-    desligado por padrão.
-  - Aceite: relatório escapa/neutraliza markup e limites; nenhuma ação de
-    escrita exposta; toggle claro nas settings; testes de sanitização/payload.
+- [x] **P2.5 — Relatório para agente / MCP opcional** (`M`)
+  - Feito: helper `agent-report --repo --number --format markdown|json
+    --copy` busca o detalhe (GitHub/GitLab) e gera relatório limitado
+    (`MAX_AGENT_REPORT_CHARS=16000`, descrição 1000, threads 8, arquivos 15,
+    checks 10, labels 20) marcado como `untrusted` com aviso; todo texto do
+    repositório é limpo (controle/bidi removidos), HTML escapado
+    (`&lt;`/`&gt;`/`&amp;`), URLs desarmadas (`hxxps://`/`hxxp://`), esquemas
+    `javascript:`/`data:` neutralizados e Markdown escapado (sem links
+    clicáveis/instruções); JSON estruturado com schema
+    `omarchy-prs-agent-report/v1`; `--copy` copia via `wl-copy` sem shell;
+    painel adiciona botão/tecla `i` **Ask agent** e setting
+    `agentReportFormat`; servidor MCP local opcional via `mcp-server` stdio
+    (JSON-RPC por linha), desligado por padrão (setting `mcpEnabled: false` e
+    exige `--enable`/`OMARCHY_PRS_MCP_ENABLED=1`) e token próprio
+    (`--token`/`OMARCHY_PRS_MCP_TOKEN`, nunca gh/glab token; formato validado);
+    expõe somente leitura `list_prs` e `get_pr_report` (sem merge/close/
+    approve/comment/edit/mark-read/docket), com payloads sanitizados/limitados
+    e erro para tools desconhecidas; i18n en/pt-BR; testes de sanitização,
+    limites, defang, cópia, JSON, desligado/token e MCP initialize/tools/list/
+    call/erro sem chamadas de escrita.
+  - Aceite atendido.
 
 - [ ] **P2.6 — i18n ampliado e RTL** (`M`)
   - Fazer: ampliar catálogos (pelo menos es/pt-BR além de en, idealmente os

@@ -47,6 +47,21 @@ configurado, lido, guardado ou passado em argumentos.
   customizadas, draft/ready, eventos desktop e múltiplas contas GitLab por host
   (o seletor usa a conta ativa do `glab`; `--account` precisa bater com ela).
   Modo demo sempre usa GitHub.
+- **Relatório Ask agent**: no detalhe pressione `i` (ou **Perguntar ao
+  agente**) para gerar e copiar um prompt limitado em Markdown ou JSON
+  (`agentReportFormat`) com schema `omarchy-prs-agent-report/v1` e aviso
+  `untrusted`. Texto do repositório é tratado como dado não confiável: HTML
+  escapado, sintaxe Markdown escapada, URLs desarmadas (`hxxps://`),
+  controle/bidi removidos e descrição/arquivos/checks/labels/threads limitados,
+  sem links clicáveis ou instruções.
+- **Servidor MCP local somente leitura (opcional)**: `bin/prs-helper
+  mcp-server` fica desligado por padrão (setting `mcpEnabled` é `false`; exige
+  também `--enable` ou `OMARCHY_PRS_MCP_ENABLED=1`) e token próprio
+  (`--token`/`OMARCHY_PRS_MCP_TOKEN`, 16–200 chars, nunca o token gh/glab).
+  Fala JSON-RPC por linha em stdio e expõe só `list_prs` e `get_pr_report`,
+  retornando payloads limitados/sanitizados como dados não confiáveis; nenhuma
+  tool de escrita (merge/close/approve/comment/edit) é exposta. Exemplo:
+  `OMARCHY_PRS_MCP_ENABLED=1 OMARCHY_PRS_MCP_TOKEN='seu-token-local-1234' bin/prs-helper mcp-server`.
 - **Fluxo local (opcional)**: configure `localRoot` (padrão `~/Projects`) e
   `localEditor` (padrão `omarchy-launch-editor`, comando no PATH ou executável
   absoluto sem argumentos). O detalhe escaneia `localRoot` por um checkout git
@@ -201,8 +216,9 @@ Teclado no painel:
 | `Esc` | limpar busca, fechar filtro, voltar do detalhe ou fechar o painel |
 
 No detalhe: `j/k` seleciona uma thread de review, `o` (abrir link), `c` (copiar
-link), `g` (copiar `owner/repo#numero`), `l` (abrir checkout local), `L` (fazer
-checkout da branch local), `w` (criar worktree), `a` (aprovar), `C`
+link), `g` (copiar `owner/repo#numero`), `i` (Perguntar ao agente: copiar
+relatório sanitizado), `l` (abrir checkout local), `L` (fazer checkout da
+branch local), `w` (criar worktree), `a` (aprovar), `C`
 (comentar), `R` (pedir mudanças), `T` (editar título), `B` (editar descrição),
 `E` (etiquetas e pessoas), `s` (resolver/reabrir thread selecionada), `y`
 (responder thread selecionada), `m` (merge), `x` (fechar PR), `d` (alternar
@@ -251,6 +267,8 @@ Settings > Plugins:
 | `hidden` | `[]` | Ocultos em tudo: `["acme", "!acme/keep"]` mantém `acme/keep` visível com a org oculta; `acme/secret` oculta um repo. |
 | `localRoot` | `~/Projects` | Um ou mais diretórios absolutos (ou `~/...`) separados por `:` escaneados por checkouts git correspondentes; worktrees de PR são criados no primeiro diretório. Symlinks e `..` são rejeitados. Ex.: `~/Projects:~/Courses`. |
 | `localEditor` | `omarchy-launch-editor` | Comando de editor/agente executado com o caminho do checkout como único argumento (sem shell, sem argumentos). Use comando no PATH ou executável absoluto. |
+| `agentReportFormat` | `markdown` | Formato copiado por **Perguntar ao agente**: `markdown` ou `json`. Relatórios são limitados e sanitizados como dados não confiáveis. |
+| `mcpEnabled` | `false` | Switch documentado do servidor MCP local somente leitura; o servidor também exige `--enable`/`OMARCHY_PRS_MCP_ENABLED=1` e token local próprio. |
 | `demoMode` | `false` | Dados fictícios embutidos e ações bloqueadas (zero chamadas ao GitHub). |
 | `authoredQuery` | `""` | Busca customizada do GitHub para PRs autorais. Precisa de `is:pr`; inválida cai no padrão com aviso. |
 | `reviewQuery` | `""` | Idem para pedidos de revisão (`review-requested:@me` por padrão). |
@@ -321,6 +339,12 @@ shell:
   plataforma selecionados (`https://<host>/.../pull/...`,
   `.../-/merge_requests/...`, `.../-/issues/...`).
 - `copy-ref`: copia `owner/repo#numero` (repo/número validados).
+- `agent-report --repo --number --format markdown|json [--copy]`: relatório
+  limitado e sanitizado como dado não confiável; `--copy` copia via `wl-copy`.
+- `mcp-server --enable --token TOKEN` (`--host`/`--account`/`--platform`):
+  servidor MCP stdio somente leitura opcional; desligado a menos que habilitado
+  explicitamente e com token local próprio validado; expõe só `list_prs` e
+  `get_pr_report` com payloads sanitizados/limitados.
 - `local-open --path --local-root --editor --confirm` /
   `local-checkout --repo --number --branch --mode checkout|worktree
   --local-root --editor --confirm`: validam confirmação, root local, branch,
@@ -381,7 +405,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 69 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
+A suíte tem 71 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
 em Node e checagens estáticas de fontes/i18n/manifest. O CI roda o mesmo script
 no GitHub Actions.
 
