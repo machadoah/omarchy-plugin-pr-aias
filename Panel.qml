@@ -2342,7 +2342,9 @@ Panel {
                   + sortButton.implicitWidth
                   + settingsButton.implicitWidth
                   + refreshButton.implicitWidth
-                spacing: Math.max(Style.space(6), (width - actionsWidth) / 5)
+                readonly property real actionSpacing: Style.space(6)
+                readonly property real buttonExtra: Math.max(0, (width - actionSpacing * 5 - actionsWidth) / 6)
+                spacing: actionSpacing
 
                 Button {
                   id: accountButton
@@ -2351,6 +2353,7 @@ Panel {
                   Accessible.role: Accessible.Button
                   Accessible.name: strings.t("account.tooltip").arg(root.identityShortLabel())
                   fontSize: Style.font.bodySmall
+                  width: implicitWidth + headerActions.buttonExtra
                   height: headerActions.actionHeight
                   bordered: true
                   foreground: root.contentForeground
@@ -2366,6 +2369,7 @@ Panel {
                   Accessible.role: Accessible.Button
                   Accessible.name: strings.t("search.button")
                   selected: root.searchEditing || root.searchQuery.trim() !== ""
+                  width: implicitWidth + headerActions.buttonExtra
                   height: headerActions.actionHeight
                   bordered: true
                   foreground: root.contentForeground
@@ -2377,6 +2381,7 @@ Panel {
                   text: strings.t("filter.button").arg(root.filterLabel)
                   selected: root.filterOpen
                   fontSize: Style.font.bodySmall
+                  width: implicitWidth + headerActions.buttonExtra
                   height: headerActions.actionHeight
                   bordered: true
                   foreground: root.contentForeground
@@ -2389,6 +2394,7 @@ Panel {
                   id: sortButton
                   text: strings.t("sort." + root.sortMode)
                   fontSize: Style.font.bodySmall
+                  width: implicitWidth + headerActions.buttonExtra
                   height: headerActions.actionHeight
                   bordered: true
                   foreground: root.contentForeground
@@ -2402,6 +2408,7 @@ Panel {
                   iconText: "󰒓"
                   tooltipText: strings.t("settings.button")
                   selected: root.settingsOpen
+                  width: implicitWidth + headerActions.buttonExtra
                   height: headerActions.actionHeight
                   bordered: true
                   foreground: root.contentForeground
@@ -2415,6 +2422,7 @@ Panel {
                   iconText: "󰑓"
                   iconSpinning: root.loading
                   tooltipText: strings.t("header.refresh")
+                  width: implicitWidth + headerActions.buttonExtra
                   height: headerActions.actionHeight
                   bordered: true
                   foreground: root.contentForeground
