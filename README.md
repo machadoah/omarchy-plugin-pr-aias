@@ -160,8 +160,14 @@ configured, read, stored or passed as an argument.
   `X-RateLimit-Reset` handling, stale cache served while paused, partial
   results on later-page errors, and a visible API budget
   (`API remaining/limit · resets HH:mm`).
-- **i18n** in English and Brazilian Portuguese, using the Omarchy language;
-  all GitHub text is rendered as `PlainText` and URLs/arguments are validated.
+- **i18n and RTL**: full catalogs in **English**, **Brazilian Portuguese** and
+  **Spanish** (`es-MX` falls back to `es`; other Omarchy locales fall back to
+  English per string), with plural forms through `Commons.I18n`/`Translations`.
+  Numbers and dates use `Commons.I18n.formatNumber`/`formatLocale`. In
+  right-to-left languages the layout mirrors via
+  `LayoutMirroring.enabled: Commons.I18n.rightToLeft`, and Back, branch and
+  confirm-hint arrows are flipped. All GitHub/GitLab text is rendered as
+  `PlainText` and URLs/arguments are validated.
 - **Demo mode** (`demoMode` setting or helper `--demo`): built-in fictional PRs
   covering failing/running/passing/draft/private/conflict cases, with every
   action blocked and zero GitHub calls — used for previews and screenshots.

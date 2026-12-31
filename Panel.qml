@@ -15,6 +15,7 @@ Panel {
   moduleName: "io.github.machadoah.omarchy-plugin-pr-aias"
   ipcTarget: "io.github.machadoah.omarchy-plugin-pr-aias"
   manageIpc: false
+  LayoutMirroring.enabled: Commons.I18n.rightToLeft
 
   property var anchorItem: null
   property var hostWidget: null
@@ -758,9 +759,15 @@ Panel {
     return ""
   }
 
+  function mirrorArrows(text) {
+    var value = String(text || "")
+    if (!Commons.I18n.rightToLeft) return value
+    return value.replace(/←/g, "\u0001").replace(/→/g, "←").replace(/\u0001/g, "→")
+  }
+
   function confirmHint() {
     if (root.confirmMode === "") return ""
-    return strings.t("confirm.hint." + root.confirmMode)
+    return root.mirrorArrows(strings.t("confirm.hint." + root.confirmMode))
   }
 
   // ---- Navigation and actions --------------------------------------------
@@ -2893,7 +2900,7 @@ Panel {
                 Button {
                   id: backButton
                   text: strings.t("pr.back")
-                  iconText: "←"
+                  iconText: root.mirrorArrows("←")
                   fontSize: Style.font.bodySmall
                   bordered: true
                   foreground: root.contentForeground
@@ -2976,7 +2983,9 @@ Panel {
                 textFormat: Text.PlainText
                 width: parent.width
                 wrapMode: Text.WordWrap
-                text: root.detail ? strings.t("pr.branches").arg(root.detail.headRef).arg(root.detail.baseRef) : ""
+                text: root.detail
+                  ? root.mirrorArrows(strings.t("pr.branches").arg(root.detail.headRef).arg(root.detail.baseRef))
+                  : ""
                 color: root.contentForeground
                 font.family: root.contentFontFamily
                 font.pixelSize: Style.font.bodySmall

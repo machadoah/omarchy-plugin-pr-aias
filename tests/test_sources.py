@@ -37,20 +37,28 @@ class SourcesTest(unittest.TestCase):
                 self.assertLessEqual(item["min"], item["max"])
 
     def test_i18n_catalogs_have_matching_keys_and_plurals(self):
-        en = json.loads((ROOT / "i18n" / "en.json").read_text(encoding="utf-8"))
-        pt = json.loads((ROOT / "i18n" / "pt-BR.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(en.keys()), set(pt.keys()))
-        for catalog in (en, pt):
+        catalogs = {}
+        for path in sorted((ROOT / "i18n").glob("*.json")):
+            catalogs[path.stem] = json.loads(path.read_text(encoding="utf-8"))
+        for name in ("en", "pt-BR", "es"):
+            self.assertIn(name, catalogs)
+        en = catalogs["en"]
+        for name, catalog in catalogs.items():
+            self.assertEqual(set(en.keys()), set(catalog.keys()), name)
             for key, value in catalog.items():
                 if isinstance(value, dict):
-                    self.assertIn("one", value, key)
-                    self.assertIn("other", value, key)
+                    self.assertIn("one", value, name + ":" + key)
+                    self.assertIn("other", value, name + ":" + key)
+                    self.assertEqual(set(value.keys()), {"one", "other"}, name + ":" + key)
                     for form in value.values():
-                        self.assertIsInstance(form, str)
-                        self.assertTrue(form)
+                        self.assertIsInstance(form, str, name + ":" + key)
+                        self.assertTrue(form, name + ":" + key)
                 else:
-                    self.assertIsInstance(value, str, key)
-                    self.assertTrue(value, key)
+                    self.assertIsInstance(value, str, name + ":" + key)
+                    self.assertTrue(value, name + ":" + key)
+        # es-MX and other regional Spanish locales fall back to the es catalog.
+        self.assertIn("pr.open", catalogs["es"])
+        self.assertIn("confirm.hint.merge", catalogs["es"])
 
     def test_all_plugin_text_sinks_are_plain_text(self):
         for name in ("Panel.qml", "BarWidget.qml"):
@@ -147,6 +155,9 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("agentFormatSetting", panel)
         self.assertIn("agent-report", panel)
         self.assertIn("pr.ask_agent", panel)
+        self.assertIn("Commons.I18n.rightToLeft", panel)
+        self.assertIn("LayoutMirroring.enabled", panel)
+        self.assertIn("mirrorArrows", panel)
         self.assertIn("--host", panel)
         self.assertIn("--account", panel)
         model = (ROOT / "Model.js").read_text(encoding="utf-8")

@@ -137,8 +137,13 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   validated local token `--token`/`OMARCHY_PRS_MCP_TOKEN`, never gh/glab
   tokens): stdio newline-delimited JSON-RPC exposing only `list_prs` and
   `get_pr_report`, both sanitized/bounded; write operations are not exposed.
-- 71 tests (new helper tests for report sanitization/bounds/copy and MCP
-  disabled/token/initialize/tools/read-only payloads).
+- Expanded i18n: full Spanish catalog (`i18n/es.json`) alongside English and
+  pt-BR, covering `es-MX` through base-language fallback; other Omarchy locales
+  safely fall back to English per key. RTL support mirrors the panel
+  (`LayoutMirroring.enabled` with `Commons.I18n.rightToLeft`) and swaps
+  Back/branch/confirm-hint arrows in right-to-left languages.
+- 71 tests (catalog parity/plural checks now cover en, pt-BR and es; RTL
+  wiring checks added to the source test).
 
 ## [0.2.0] - 2026-12-30
 

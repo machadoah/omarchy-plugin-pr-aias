@@ -157,8 +157,14 @@ configurado, lido, guardado ou passado em argumentos.
   `X-RateLimit-Reset`, cache stale servido durante pausa, resultado parcial em
   erro de página seguinte e orçamento visível (`API restante/limite · renova
   HH:mm`).
-- **i18n** em inglês e português (pt-BR), seguindo o idioma do Omarchy; todo
-  texto do GitHub em `PlainText` e URLs/argumentos validados.
+- **i18n e RTL**: catálogos completos em **inglês**, **português (pt-BR)** e
+  **espanhol** (`es-MX` cai em `es` pelo fallback de idioma base; outros locales
+  do Omarchy caem em inglês por string), com plurais via
+  `Commons.I18n`/`Translations`. Números e datas usam
+  `Commons.I18n.formatNumber`/`formatLocale`. Em idiomas RTL o layout espelha
+  com `LayoutMirroring.enabled: Commons.I18n.rightToLeft`, e as setas de
+  Voltar, branches e confirm hints são invertidas. Todo texto do GitHub/GitLab
+  em `PlainText` e URLs/argumentos validados.
 - **Modo demo** (setting `demoMode` ou `--demo` no helper): PRs fictícios
   cobrindo falha/rodando/passando/rascunho/privado/conflito, com todas as ações
   bloqueadas e zero chamadas ao GitHub — usado em previews e screenshots.

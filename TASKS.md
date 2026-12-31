@@ -22,8 +22,8 @@ estão à frente hoje.
 | --- | --- | --- | --- |
 | P0 | Paridade mínima com os líderes | 12 | 12 |
 | P1 | Review e ciclo completo do PR | 9 | 9 |
-| P2 | Paridade estrutural e expansão | 7 | 5 |
-| **Total** | | **28** | **26** |
+| P2 | Paridade estrutural e expansão | 7 | 6 |
+| **Total** | | **28** | **27** |
 
 ---
 
@@ -415,13 +415,20 @@ estão à frente hoje.
     call/erro sem chamadas de escrita.
   - Aceite atendido.
 
-- [ ] **P2.6 — i18n ampliado e RTL** (`M`)
-  - Fazer: ampliar catálogos (pelo menos es/pt-BR além de en, idealmente os
-    principais locales do Omarchy), espelhar setas/“voltar” e confirm hints com
-    `Commons.I18n.rightToLeft`/`Util.readingKey`, formatar números/datas via
-    `Commons.I18n`.
-  - Aceite: teste de paridade de chaves en/pt-BR/es; fallback seguro; layout
-    RTL sem sobreposição; QA com catálogos de exemplo.
+- [x] **P2.6 — i18n ampliado e RTL** (`M`)
+  - Feito: catálogo completo em **espanhol** (`i18n/es.json`, 313 chaves,
+    plurais one/other), cobrindo `es-MX` pelo fallback de idioma base do
+    `Commons.Translations`, além de en e pt-BR; demais locales do Omarchy caem
+    em inglês por string com fallback seguro; teste de paridade en/pt-BR/es e
+    formas plurais em `test_sources`; RTL com
+    `LayoutMirroring.enabled: Commons.I18n.rightToLeft`, `mirrorArrows()`
+    aplicado ao botão Voltar (`←`/`→`), setas de `pr.branches` e confirm hints
+    (`←/→` no merge), mantendo o `PanelKeyCatcher`/direção de leitura para
+    navegação; números/datas já formatados via
+    `Commons.I18n.formatNumber`/`formatLocale`; QA visual com idioma `ar`
+    (layout espelhado, sem sobreposição, voltar e setas invertidos) e restauração
+    de `en`.
+  - Aceite atendido.
 
 - [ ] **P2.7 — Polimento de UI/UX e acessibilidade** (`P`)
   - Fazer: fechar dropdown de filtro ao clicar fora dele dentro do painel,
