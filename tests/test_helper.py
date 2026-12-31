@@ -186,6 +186,9 @@ if args and args[0] == "api":
     if "secret-scanning/alerts" in endpoint:
         print(json.dumps(scenario.get("secret_scanning_alerts", [])))
         sys.exit(0)
+    if "/pulls/" in endpoint and "/files" in endpoint:
+        print(json.dumps(scenario.get("pull_files", [])))
+        sys.exit(0)
     if "/pulls/" in endpoint and endpoint.endswith("/comments") and method == "POST":
         if scenario.get("action_error"):
             sys.stderr.write(scenario["action_error"] + "\n")
@@ -327,6 +330,9 @@ if endpoint.startswith("merge_requests?"):
     sys.exit(0)
 if "/jobs" in endpoint:
     print(json.dumps(scenario.get("glab_jobs", [])))
+    sys.exit(0)
+if endpoint.endswith("/changes") and method == "GET":
+    print(json.dumps(scenario.get("glab_changes", {"changes": []})))
     sys.exit(0)
 if "/discussions" in endpoint:
     if "/notes" in endpoint and method == "POST":
@@ -3297,12 +3303,49 @@ class HelperTest(unittest.TestCase):
                 },
             }
         }
-        self.set_scenario({"detail": detail, "graphql_headers": {}})
+        self.set_scenario({
+            "detail": detail,
+            "graphql_headers": {},
+            "pull_files": [{
+                "filename": "src/a.py",
+                "status": "modified",
+                "additions": 2,
+                "deletions": 1,
+                "patch": "@@ -10,2 +10,3 @@\n context\n-old line\n+new line\n+extra\n",
+            }],
+        })
         parsed = self.run_helper("detail", "--repo", "acme/app", "--number", "12")
         self.assertTrue(parsed["ok"])
         self.assertEqual(parsed["pr"]["reviewDetails"][0]["id"], "PRR_kwDO123")
         self.assertEqual(parsed["pr"]["reviewDetails"][0]["body"], "Looks good")
 
+        diff = self.run_helper(
+            "file-diff", "--repo", "acme/app", "--number", "12", "--path", "src/a.py"
+        )
+        self.assertTrue(diff["ok"])
+        self.assertEqual(diff["file"]["path"], "src/a.py")
+        self.assertEqual(diff["file"]["additions"], 2)
+        self.assertEqual(diff["file"]["deletions"], 1)
+        kinds = [line["kind"] for line in diff["file"]["lines"]]
+        self.assertIn("add", kinds)
+        self.assertIn("del", kinds)
+        added = [line for line in diff["file"]["lines"] if line["kind"] == "add"][0]
+        self.assertEqual(added["newLine"], 11)
+        self.assertEqual(added["text"], "new line")
+        missing_file = self.run_helper(
+            "file-diff", "--repo", "acme/app", "--number", "12", "--path", "src/missing.py"
+        )
+        self.assertEqual(missing_file["error"], "not_found")
+        demo_diff = self.run_helper(
+            "file-diff", "--repo", "acme/web", "--number", "101",
+            "--path", "src/checkout/validation.ts", "--demo",
+        )
+        self.assertTrue(demo_diff["ok"])
+        self.assertGreater(len(demo_diff["file"]["lines"]), 0)
+        bad_diff_path = self.run_helper(
+            "file-diff", "--repo", "acme/app", "--number", "12", "--path", "../evil"
+        )
+        self.assertEqual(bad_diff_path["error"], "bad_request")
         bad_path = self.run_helper(
             "inline-comment", "--repo", "acme/app", "--number", "12",
             "--path", "../evil", "--line", "10", "--commit", "a" * 40, "--body", "hi",

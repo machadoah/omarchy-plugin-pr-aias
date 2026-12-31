@@ -523,7 +523,7 @@ estão à frente hoje.
     PlainText, demo e testes de parsing/agregação/vazio/erro.
 
 - [x] **P3.2.4 — Comentário inline em arquivo/linha** (`G`)
-  - Feito: comando inline-comment ancorado em path/linha/head commit, seleção de arquivo e compositor no detalhe.
+  - Feito: comando file-diff + janela de diff ao clicar no arquivo (linhas selecionáveis, j/k, Enter/I, duplo clique) e comentário inline ancorado em path/linha/head commit.
   - Depende: P1.1.3.
   - Área: helper (`inline-comment`), `Model.js`, `Panel.qml`, i18n, testes.
   - Fazer: no detalhe, expandir arquivo/hunk ou escolher linha elegível e
@@ -669,7 +669,7 @@ estão à frente hoje.
     no CI sem compositor real.
 
 - [x] **P3.5.4 — QA final, docs e release dos recursos P3** (`P`)
-  - Feito: suíte 82 testes + 136 checks QML verde, READMEs/CHANGELOG/TASKS atualizados e release v0.3.0.
+  - Feito: suíte 83 testes + 142 checks QML verde, READMEs/CHANGELOG/TASKS atualizados e releases v0.3.0/v0.3.1.
   - Depende: P3.1–P3.4.
   - Área: READMEs, `CHALLENGE.md`, `TASKS.md`, `CHANGELOG.md`, CI, manifest.
   - Fazer: rodar `./tests/run.sh` + `omarchy plugin validate .` + checagem manual

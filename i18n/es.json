@@ -310,7 +310,7 @@
   "empty.search_title": "Nada encontrado",
   "empty.search_body": "Prueba otra búsqueda o límpiala.",
   "footer.keys_list": "j/k mover · Enter detalle · o abrir · c copiar · / buscar · f filtrar · s ordenar · g agrupar · F foco · z posponer · Z restaurar · m leer · M todas · u deshacer · U silenciar · y motivo · t tipo · v repos · r actualizar · , ajustes · p fijar",
-  "footer.keys_detail": "o abrir · c copiar · g ref · i agente · l local · L checkout · w worktree · a aprobar · C comentar · R cambios · E etiquetas · s hilo · y responder · m merge · x cerrar · Esc volver · , ajustes · p fijar",
+  "footer.keys_detail": "o abrir · c copiar · g ref · i agente · I diff · l local · L checkout · w worktree · a aprobar · C comentar · R cambios · E etiquetas · s hilo · y responder · m merge · x cerrar · Esc volver · , ajustes · p fijar",
   "notify.review.title": "PRaias · revisión pedida",
   "notify.review.body": "%1#%2: %3",
   "notify.ci_failed.title": "PRaias · CI falló",
@@ -409,5 +409,12 @@
   "pr.unapprove": "Revocar aprobación",
   "confirm.unapprove": "¿Revocar aprobación en %1#%2?",
   "toast.unapproved": "Aprobación revocada en %1#%2",
-  "inbox.filter": "Inbox: %1"
+  "inbox.filter": "Inbox: %1",
+  "pr.view_diff": "Ver cambios",
+  "file.close": "Cerrar",
+  "file.loading": "Cargando cambios del archivo…",
+  "file.no_diff": "Sin diff disponible para este archivo.",
+  "file.diff_hint": "j/k línea · Enter/I comentar en la línea · Esc cerrar",
+  "file.compose_title": "Comentario inline en %1:%2",
+  "file.truncated": "Diff truncado"
 }

@@ -197,6 +197,14 @@ Panel {
   property int settingsCursor: 0
   property string selectedId: ""
   property bool detailOpen: false
+  property bool fileDiffOpen: false
+  property string fileDiffPath: ""
+  property var fileDiff: null
+  property bool fileDiffLoading: false
+  property string fileDiffError: ""
+  property int fileDiffCursor: 0
+  property bool fileComposeOpen: false
+  property string fileComposeText: ""
   property bool issueOpen: false
   property string issueKey: ""
   property var issueDetail: null
@@ -514,6 +522,11 @@ Panel {
 
   function close() {
     root.cancelConfirm()
+    root.fileDiffOpen = false
+    root.fileDiffPath = ""
+    root.fileDiff = null
+    root.fileComposeOpen = false
+    root.fileComposeText = ""
     root.issueOpen = false
     root.issueKey = ""
     root.issueDetail = null
@@ -559,6 +572,11 @@ Panel {
 
   onOpenedChanged: if (!root.opened) {
     root.cancelConfirm()
+    root.fileDiffOpen = false
+    root.fileDiffPath = ""
+    root.fileDiff = null
+    root.fileComposeOpen = false
+    root.fileComposeText = ""
     root.issueOpen = false
     root.issueKey = ""
     root.issueDetail = null
@@ -1209,6 +1227,114 @@ Panel {
   function composeMultiline() {
     return root.composeMode === "edit-body" || root.composeMode === "reply-thread"
       || root.composeMode === "inline-comment"
+  }
+
+  function openFileDiff(index) {
+    if (!root.detail || !root.detail.files || root.detail.files.length === 0) return
+    var safeIndex = Math.max(0, Math.min(index, root.detail.files.length - 1))
+    root.inlineFileIndex = safeIndex
+    var file = root.detail.files[safeIndex]
+    if (!file) return
+    root.fileDiffOpen = true
+    root.fileDiffPath = file.path
+    root.fileDiff = null
+    root.fileDiffError = ""
+    root.fileDiffCursor = 0
+    root.fileComposeOpen = false
+    root.fileComposeText = ""
+    root.fetchFileDiff()
+  }
+
+  function closeFileDiff() {
+    root.fileDiffOpen = false
+    root.fileDiffPath = ""
+    root.fileDiff = null
+    root.fileDiffError = ""
+    root.fileDiffLoading = false
+    root.fileComposeOpen = false
+    root.fileComposeText = ""
+  }
+
+  function fetchFileDiff() {
+    if (!root.detail || root.fileDiffPath === "" || fileDiffProc.running) return
+    root.fileDiffLoading = true
+    root.fileDiffError = ""
+    var cmd = ["python3", root.helperPath]
+    if (root.demoMode) cmd.push("--demo")
+    cmd = cmd.concat([
+      "file-diff", "--repo", root.detail.repo, "--number", String(root.detail.number),
+      "--path", root.fileDiffPath,
+      "--platform", root.platformSetting,
+      "--host", root.hostSetting, "--account", root.accountSetting
+    ])
+    fileDiffProc.command = cmd
+    fileDiffProc.running = true
+  }
+
+  function handleFileDiff(raw) {
+    root.fileDiffLoading = false
+    var result = Model.parseFileDiff(raw)
+    if (result.ok) {
+      root.fileDiff = result.file
+      root.fileDiffError = ""
+      root.fileDiffCursor = 0
+      for (var i = 0; i < result.file.lines.length; i++) {
+        if (root.fileDiffLineCommentable(i)) {
+          root.fileDiffCursor = i
+          break
+        }
+      }
+    } else {
+      root.fileDiffError = result.error
+    }
+  }
+
+  function fileDiffLineCommentable(index) {
+    if (!root.fileDiff || !root.fileDiff.lines) return false
+    if (index < 0 || index >= root.fileDiff.lines.length) return false
+    var line = root.fileDiff.lines[index]
+    if (["add", "del", "ctx"].indexOf(line.kind) < 0) return false
+    return line.newLine > 0 || line.oldLine > 0
+  }
+
+  function moveFileDiffCursor(delta) {
+    if (!root.fileDiff || !root.fileDiff.lines || root.fileDiff.lines.length === 0) return
+    var next = root.fileDiffCursor + delta
+    while (next >= 0 && next < root.fileDiff.lines.length && !root.fileDiffLineCommentable(next)) next += delta
+    if (next < 0 || next >= root.fileDiff.lines.length) return
+    root.fileDiffCursor = next
+  }
+
+  function selectedFileDiffLine() {
+    if (!root.fileDiff || !root.fileDiff.lines) return null
+    if (!root.fileDiffLineCommentable(root.fileDiffCursor)) return null
+    return root.fileDiff.lines[root.fileDiffCursor]
+  }
+
+  function startFileCompose() {
+    if (!root.selectedFileDiffLine() || root.actionRunning) return
+    root.fileComposeOpen = true
+    root.fileComposeText = ""
+    var content = panel.loadedContent
+    if (content && content.focusFileComposeField) Qt.callLater(function() { content.focusFileComposeField() })
+  }
+
+  function submitFileCompose() {
+    if (!root.detail || !root.fileDiff || !root.selectedFileDiffLine()
+        || root.actionRunning || root.fileComposeText.trim() === "") {
+      if (root.fileComposeText.trim() === "") root.showToast(strings.t("compose.empty"), true)
+      return
+    }
+    var line = root.selectedFileDiffLine()
+    var side = line.newLine > 0 ? "RIGHT" : "LEFT"
+    var lineNumber = line.newLine > 0 ? line.newLine : line.oldLine
+    root.fileComposeOpen = false
+    root.runAction("inline-comment", [
+      "inline-comment", "--repo", root.detail.repo, "--number", String(root.detail.number),
+      "--path", root.fileDiffPath, "--line", String(lineNumber), "--side", side,
+      "--commit", root.detail.headSha, "--body", root.fileComposeText
+    ])
+    root.fileComposeText = ""
   }
 
   function startCompose(mode) {
@@ -2116,6 +2242,11 @@ Panel {
   }
 
   function closeDetail() {
+    root.fileDiffOpen = false
+    root.fileDiffPath = ""
+    root.fileDiff = null
+    root.fileComposeOpen = false
+    root.fileComposeText = ""
     root.detailOpen = false
     root.detailKey = ""
     root.detailRequestKey = ""
@@ -2513,6 +2644,7 @@ Panel {
       if (quickTarget) {
         root.showToast(strings.t("toast." + quickKeys[kind]).arg(quickTarget.repo).arg(Commons.I18n.formatNumber(quickTarget.number)), false)
       }
+      if (kind === "inline-comment") root.closeFileDiff()
       root.cancelConfirm()
       root.resetComposeState()
       root.detailLoading = false
@@ -2628,6 +2760,15 @@ Panel {
   }
 
   Process {
+    id: fileDiffProc
+    running: false
+    stdout: StdioCollector { id: fileDiffOut }
+    onExited: function(exitCode) {
+      root.handleFileDiff(exitCode === 0 ? fileDiffOut.text : "")
+    }
+  }
+
+  Process {
     id: actionProc
     running: false
     stdout: StdioCollector { id: actionOut }
@@ -2686,6 +2827,10 @@ Panel {
         issueComposeField.forceActiveFocus()
       }
 
+      function focusFileComposeField() {
+        fileComposeArea.forceActiveFocus()
+      }
+
       function focusComposeField() {
         if (root.composeMultiline()) {
           composeArea.text = root.composeText
@@ -2714,6 +2859,10 @@ Panel {
       }
 
       onMoveRequested: function(dx, dy) {
+        if (root.fileDiffOpen) {
+          if (!root.fileComposeOpen && dy !== 0) root.moveFileDiffCursor(dy)
+          return
+        }
         if (root.issueOpen) return
         if (root.settingsOpen) {
           if (dy !== 0) root.moveSettings(dy)
@@ -2735,6 +2884,10 @@ Panel {
         if (dy !== 0) root.moveSelection(dy)
       }
       onActivateRequested: function(modifiers) {
+        if (root.fileDiffOpen) {
+          if (!root.fileComposeOpen) root.startFileCompose()
+          return
+        }
         if (root.settingsOpen) {
           root.activateSettings(root.settingsCursor)
           return
@@ -2751,6 +2904,7 @@ Panel {
         root.openDetailFor(root.selectedPr)
       }
       onDeleteRequested: function() {
+        if (root.fileDiffOpen) return
         if (root.filterOpen || root.settingsOpen || root.issueOpen) {
           if (root.issueOpen && root.confirmMode === "" && root.issueDetail) {
             root.startIssueConfirm(root.issueDetail.state === "CLOSED" ? "issue-reopen" : "issue-close")
@@ -2765,6 +2919,12 @@ Panel {
         else root.startConfirm("close")
       }
       onTextKey: function(t, modifiers) {
+        if (root.fileDiffOpen) {
+          if (root.fileComposeOpen) return
+          if (t === "c" || t === "C" || t === "i" || t === "I") root.startFileCompose()
+          else if (t === "r" || t === "R") root.fetchFileDiff()
+          return
+        }
         if (root.settingsOpen) {
           if (t === "," || t === ".") root.settingsOpen = false
           return
@@ -2820,7 +2980,7 @@ Panel {
           else if (t === "T") root.startCompose("edit-title")
           else if (t === "B") root.startCompose("edit-body")
           else if (t === "E") root.startCompose("manage")
-          else if (t === "I") root.startCompose("inline-comment")
+          else if (t === "I") root.openFileDiff(root.inlineFileIndex)
           else if (t === "s" || t === "S") root.startThreadResolve()
           else if (t === "y" || t === "Y") root.startCompose("reply-thread")
           else if (t === "m" || t === "M") root.startConfirm("merge")
@@ -2860,6 +3020,15 @@ Panel {
         }
       }
       onCloseRequested: function() {
+        if (root.fileDiffOpen) {
+          if (root.fileComposeOpen) {
+            root.fileComposeOpen = false
+            root.fileComposeText = ""
+          } else {
+            root.closeFileDiff()
+          }
+          return
+        }
         if (root.composeMode !== "") { root.cancelCompose(); return }
         if (root.searchEditing) { root.finishSearchEdit(); return }
         if (root.settingsOpen) { root.settingsOpen = false; return }
@@ -3952,9 +4121,9 @@ Panel {
 
                   MouseArea {
                     anchors.fill: parent
-                    enabled: !root.isGitLab
-                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: root.inlineFileIndex = index
+                    enabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.openFileDiff(index)
                   }
 
                   Text {
@@ -4796,15 +4965,15 @@ Panel {
                 Button {
                   Accessible.role: Accessible.Button
                   Accessible.name: text !== "" ? text : tooltipText
-                  visible: !root.isGitLab && root.detail !== null && root.selectedInlineFile !== null
-                  text: strings.t("pr.inline_comment")
+                  visible: root.detail !== null && root.selectedInlineFile !== null
+                  text: strings.t("pr.view_diff")
                   fontSize: Style.font.bodySmall
                   bordered: true
                   foreground: root.contentForeground
                   fontFamily: root.contentFontFamily
                   enabled: !root.actionRunning
                   opacity: enabled ? 1 : 0.45
-                  onClicked: root.startCompose("inline-comment")
+                  onClicked: root.openFileDiff(root.inlineFileIndex)
                 }
                 Button {
                   Accessible.role: Accessible.Button
@@ -5834,6 +6003,308 @@ Panel {
                   }
                 }
               }
+            }
+          }
+        }
+      }
+
+      // ---- File diff overlay --------------------------------------------
+      Item {
+        id: fileOverlay
+        objectName: "prFileDiffOverlay"
+        anchors.fill: parent
+        z: 60
+        visible: root.fileDiffOpen
+
+        MouseArea {
+          anchors.fill: parent
+          acceptedButtons: Qt.AllButtons
+          onClicked: root.closeFileDiff()
+        }
+
+        Rectangle {
+          id: fileCard
+          objectName: "prFileDiffCard"
+          anchors.horizontalCenter: parent.horizontalCenter
+          anchors.verticalCenter: parent.verticalCenter
+          width: Math.min(parent.width - Style.space(16), Style.space(620))
+          height: Math.min(parent.height - Style.space(16), Style.space(620))
+          radius: Style.cornerRadius
+          color: Commons.Color.popups.background
+          border.width: 1
+          border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+          MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onPressed: function(mouse) { mouse.accepted = true }
+          }
+
+          Column {
+            id: fileColumn
+            anchors.fill: parent
+            anchors.margins: Style.space(10)
+            spacing: Style.space(6)
+
+            Row {
+              id: fileHeader
+              width: parent.width
+              spacing: Style.space(8)
+
+              Text {
+                textFormat: Text.PlainText
+                width: Math.max(0, parent.width - fileCloseButton.width - Style.space(8))
+                elide: Text.ElideMiddle
+                text: root.fileDiffPath
+                color: root.contentForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.body
+                font.bold: true
+              }
+              Button {
+                id: fileCloseButton
+                Accessible.role: Accessible.Button
+                Accessible.name: text !== "" ? text : tooltipText
+                text: strings.t("file.close")
+                fontSize: Style.font.bodySmall
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                onClicked: root.closeFileDiff()
+              }
+            }
+
+            Text {
+              id: fileHint
+              textFormat: Text.PlainText
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: strings.t("file.diff_hint")
+              color: root.dimForeground
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.caption
+            }
+
+            Text {
+              visible: root.fileDiffLoading && root.fileDiff === null
+              textFormat: Text.PlainText
+              text: strings.t("file.loading")
+              color: root.dimForeground
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+            Text {
+              visible: root.fileDiffError !== "" && root.fileDiff === null
+              textFormat: Text.PlainText
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: root.fileDiffError !== "" ? strings.t("error." + root.fileDiffError) : ""
+              color: root.urgentColor
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+            Text {
+              visible: root.fileDiff !== null && root.fileDiff.lines.length === 0
+              textFormat: Text.PlainText
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: strings.t("file.no_diff")
+              color: root.dimForeground
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+
+            Flickable {
+              id: diffFlick
+              width: parent.width
+              height: Math.max(Style.space(100),
+                fileCard.height - fileHeader.implicitHeight - fileHint.implicitHeight
+                - fileComposeBox.height - Style.space(64))
+              contentWidth: diffColumn.implicitWidth
+              contentHeight: diffColumn.implicitHeight
+              clip: true
+              boundsBehavior: Flickable.StopAtBounds
+              interactive: contentHeight > height || contentWidth > width
+
+              Column {
+                id: diffColumn
+                width: implicitWidth
+                spacing: 0
+
+                Repeater {
+                  model: root.fileDiff && root.fileDiff.lines ? root.fileDiff.lines : []
+                  Rectangle {
+                    required property int index
+                    required property var modelData
+                    width: Math.max(diffFlick.width, diffLineRow.implicitWidth + Style.space(20))
+                    height: diffLineRow.implicitHeight + Style.space(4)
+                    color: index === root.fileDiffCursor
+                      ? Util.alpha(root.accentColor, 0.18)
+                      : (modelData.kind === "add"
+                        ? Util.alpha(root.accentColor, 0.06)
+                        : (modelData.kind === "del"
+                          ? Util.alpha(root.urgentColor, 0.08)
+                          : "transparent"))
+
+                    Row {
+                      id: diffLineRow
+                      spacing: Style.space(8)
+                      anchors.verticalCenter: parent.verticalCenter
+
+                      Text {
+                        textFormat: Text.PlainText
+                        width: Style.space(34)
+                        horizontalAlignment: Text.AlignRight
+                        text: modelData.newLine > 0
+                          ? Commons.I18n.formatNumber(modelData.newLine)
+                          : (modelData.oldLine > 0 ? Commons.I18n.formatNumber(modelData.oldLine) : "")
+                        color: root.dimForeground
+                        font.family: root.contentFontFamily
+                        font.pixelSize: Style.font.caption
+                      }
+                      Text {
+                        textFormat: Text.PlainText
+                        width: Style.space(12)
+                        text: modelData.kind === "add" ? "+"
+                          : (modelData.kind === "del" ? "-"
+                            : (modelData.kind === "hunk" ? "@" : (modelData.kind === "meta" ? "\\" : " ")))
+                        color: modelData.kind === "add" ? root.accentColor
+                          : (modelData.kind === "del" ? root.urgentColor : root.dimForeground)
+                        font.family: root.contentFontFamily
+                        font.pixelSize: Style.font.bodySmall
+                      }
+                      Text {
+                        textFormat: Text.PlainText
+                        text: modelData.text
+                        color: root.contentForeground
+                        font.family: root.contentFontFamily
+                        font.pixelSize: Style.font.bodySmall
+                      }
+                    }
+
+                    MouseArea {
+                      anchors.fill: parent
+                      enabled: root.fileDiffLineCommentable(index)
+                      cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                      onClicked: root.fileDiffCursor = index
+                      onDoubleClicked: {
+                        root.fileDiffCursor = index
+                        root.startFileCompose()
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            Rectangle {
+              id: fileComposeBox
+              visible: root.fileComposeOpen
+              width: parent.width
+              height: root.fileComposeOpen ? fileComposeColumn.implicitHeight + Style.space(16) : 0
+              radius: Style.cornerRadius
+              color: Util.alpha(root.accentColor, 0.12)
+              border.width: 1
+              border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+              Column {
+                id: fileComposeColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: Style.space(10)
+                anchors.rightMargin: Style.space(10)
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Style.space(6)
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  elide: Text.ElideRight
+                  text: root.selectedFileDiffLine()
+                    ? strings.t("file.compose_title")
+                      .arg(root.fileDiffPath)
+                      .arg(Commons.I18n.formatNumber(
+                        root.selectedFileDiffLine().newLine > 0
+                          ? root.selectedFileDiffLine().newLine
+                          : root.selectedFileDiffLine().oldLine))
+                    : ""
+                  color: root.contentForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  font.bold: true
+                }
+                Controls.TextArea {
+                  id: fileComposeArea
+                  width: parent.width
+                  height: Style.space(68)
+                  placeholderText: strings.t("compose.inline_placeholder")
+                  placeholderTextColor: Util.alpha(root.contentForeground, 0.5)
+                  color: root.contentForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.body
+                  wrapMode: TextEdit.Wrap
+                  background: Rectangle {
+                    color: Util.alpha(root.contentForeground, 0.04)
+                    border.width: 1
+                    border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+                    radius: Style.cornerRadius
+                  }
+                  onTextChanged: {
+                    if (root.fileComposeText !== text) root.fileComposeText = text
+                  }
+                  Keys.onPressed: function(event) {
+                    if (event.key === Qt.Key_Escape) {
+                      root.fileComposeOpen = false
+                      root.fileComposeText = ""
+                      event.accepted = true
+                    } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                        && (event.modifiers & Qt.ControlModifier)) {
+                      root.submitFileCompose()
+                      event.accepted = true
+                    }
+                  }
+                }
+                Row {
+                  spacing: Style.space(6)
+                  Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
+                    text: strings.t("compose.submit")
+                    selected: true
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    enabled: !root.actionRunning && root.fileComposeText.trim() !== ""
+                    opacity: enabled ? 1 : 0.45
+                    onClicked: root.submitFileCompose()
+                  }
+                  Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
+                    text: strings.t("compose.cancel")
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    onClicked: {
+                      root.fileComposeOpen = false
+                      root.fileComposeText = ""
+                    }
+                  }
+                }
+              }
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              visible: root.fileDiff && root.fileDiff.linesTruncated
+              width: parent.width
+              elide: Text.ElideRight
+              text: strings.t("file.truncated")
+              color: root.dimForeground
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.caption
             }
           }
         }

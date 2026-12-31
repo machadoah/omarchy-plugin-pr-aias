@@ -1039,6 +1039,28 @@ test("parseExtras normalizes actions, alerts, repos and contributions", () => {
   assert.equal(M.parseExtras("nope").ok, false)
 })
 
+test("parseFileDiff validates diff lines and clamps limits", () => {
+  const parsed = M.parseFileDiff(JSON.stringify({
+    ok: true,
+    file: {
+      repo: "acme/app", number: 12, path: "src/a.py", changeType: "MODIFIED",
+      additions: 1, deletions: 1,
+      lines: [
+        { kind: "hunk", oldLine: 0, newLine: 0, text: "@@ -1 +1 @@" },
+        { kind: "del", oldLine: 10, newLine: 0, text: "old" },
+        { kind: "add", oldLine: 0, newLine: 10, text: "new" },
+        { kind: "ctx", oldLine: 11, newLine: 11, text: "same" }
+      ]
+    }
+  }))
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.file.path, "src/a.py")
+  assert.deepEqual(parsed.file.lines.map(line => line.kind), ["hunk", "del", "add", "ctx"])
+  assert.equal(parsed.file.lines[2].newLine, 10)
+  assert.equal(M.parseFileDiff("nope").ok, false)
+  assert.equal(M.parseFileDiff(JSON.stringify({ ok: false, error: "not_found" })).error, "not_found")
+})
+
 test("parseIssue validates issue detail and actions shape", () => {
   const parsed = M.parseIssue(JSON.stringify({
     ok: true,

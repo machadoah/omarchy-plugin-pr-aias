@@ -57,11 +57,12 @@ configurado, lido, guardado ou passado em argumentos.
   cancelar após confirmação) e **Alertas de segurança** resumindo alertas
   abertos de Dependabot, code scanning e secret scanning por severidade,
   respeitando filtro/foco/ocultos e privacidade de repo privado.
-- **Review inline**: escolha um arquivo no detalhe e pressione `I` (ou
-  **Comentário inline**) para postar comentário ancorado na linha do head
-  commit; **Dispensar review** e **Aprovar com comentário** têm fluxos de
-  confirmação/compositor. A seção de revisões lista autor/estado/corpo de cada
-  review.
+- **Review inline**: clique em um arquivo no detalhe (ou pressione `I` /
+  **Ver alterações**) para abrir uma janela de diff com o patch e números de
+  linha. Selecione uma linha (`j/k` ou clique) e pressione `Enter`/`I` (ou
+  clique duas vezes) para postar comentário inline ancorado no head commit;
+  **Dispensar review** e **Aprovar com comentário** têm fluxos de confirmação/
+  compositor. A seção de revisões lista autor/estado/corpo de cada review.
 - **Issues e ações na inbox**: issues atribuídas/mencionadas abrem um detalhe
   (corpo, etiquetas, responsáveis, comentários recentes) com ações confirmadas
   de comentar, fechar/reabrir e adicionar/remover etiqueta/responsável.
@@ -259,7 +260,8 @@ Teclado no painel:
 
 No detalhe: `j/k` seleciona uma thread de review, `o` (abrir link), `c` (copiar
 link), `g` (copiar `owner/repo#numero`), `i` (Perguntar ao agente: copiar
-relatório sanitizado), `l` (abrir checkout local), `L` (fazer checkout da
+relatório sanitizado), `I` (abrir janela de diff do arquivo selecionado; depois
+`Enter`/`I` comenta na linha selecionada), `l` (abrir checkout local), `L` (fazer checkout da
 branch local), `w` (criar worktree), `a` (aprovar), `C`
 (comentar), `R` (pedir mudanças), `T` (editar título), `B` (editar descrição),
 `E` (etiquetas e pessoas), `s` (resolver/reabrir thread selecionada), `y`
@@ -451,13 +453,14 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 72 testes unitários/de integração: contrato do helper com `gh`
-fake no `PATH`, modelo puro em Node e checagens estáticas de fontes/i18n/
-manifest. Também roda um teste QML offscreen do Quickshell (`tests/qml`,
-38 checks) que exercita a `PanelKeyCatcher` real com dados demo — sem chamadas
-reais de API — cobrindo abrir/fechar, filtro por teclado e clique fora,
-configurações, pin, detalhe e confirmações de merge/close. O CI roda o mesmo
-`./tests/run.sh` no GitHub Actions.
+A suíte tem 83 testes unitários/de integração: contrato do helper com
+`gh`/`glab` falsos no `PATH`, modelo puro em Node e checagens estáticas de
+fontes/i18n/manifest. Também roda um teste QML offscreen do Quickshell
+(`tests/qml`, 142 checks) que exercita a `PanelKeyCatcher` real com dados demo —
+sem chamadas reais de API — cobrindo lista/filtro/configurações/pin, detalhe/
+review/ciclo, janela de diff/compositores inline/dismiss/approve, detalhe/ações
+de issue, filtros/undo da inbox, actions/alerts/insights, docket e invariantes
+de layout/acessibilidade. O CI roda o mesmo `./tests/run.sh` no GitHub Actions.
 
 ```text
 manifest.json          id io.github.machadoah.omarchy-plugin-pr-aias, schema e defaults

@@ -586,6 +586,53 @@ function parseExtras(raw, host, platform) {
   }
 }
 
+function parseFileDiff(raw) {
+  var doc
+  try {
+    doc = JSON.parse(String(raw || ""))
+  } catch (e) {
+    return { ok: false, error: "api_error", message: "" }
+  }
+  if (!doc || typeof doc !== "object") return { ok: false, error: "api_error", message: "" }
+  if (doc.ok !== true) {
+    return {
+      ok: false,
+      error: normalizedError(doc.error),
+      message: clip(doc.message, 240)
+    }
+  }
+  var file = doc.file && typeof doc.file === "object" ? doc.file : {}
+  var path = clip(file.path, 300)
+  if (!path) return { ok: false, error: "api_error", message: "" }
+  var lines = []
+  var rawLines = toArray(file.lines)
+  for (var i = 0; i < rawLines.length && lines.length < 800; i++) {
+    var line = rawLines[i]
+    if (!line || typeof line !== "object") continue
+    var kind = String(line.kind || "ctx")
+    if (["add", "del", "ctx", "hunk", "meta"].indexOf(kind) < 0) kind = "ctx"
+    lines.push({
+      kind: kind,
+      oldLine: toInt(line.oldLine, 0),
+      newLine: toInt(line.newLine, 0),
+      text: clip(line.text, 400)
+    })
+  }
+  return {
+    ok: true,
+    file: {
+      repo: clip(file.repo, 200),
+      number: toInt(file.number, 0),
+      path: path,
+      changeType: clip(file.changeType, 20) || "MODIFIED",
+      additions: toInt(file.additions, 0),
+      deletions: toInt(file.deletions, 0),
+      lines: lines,
+      linesTruncated: file.linesTruncated === true
+    }
+  }
+}
+
 function normalizeIssue(raw, host, platform) {
   if (!raw || typeof raw !== "object") return null
   var cleanPlatform = (platform || raw.platform) === "gitlab" ? "gitlab" : "github"
@@ -1615,6 +1662,7 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     parseList: parseList,
     parseExtras: parseExtras,
+    parseFileDiff: parseFileDiff,
     parseIssue: parseIssue,
     normalizeIssue: normalizeIssue,
     parseDetail: parseDetail,

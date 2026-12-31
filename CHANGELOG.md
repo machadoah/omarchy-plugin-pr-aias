@@ -3,6 +3,23 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.3.1] - 2026-12-31
+
+### Added
+
+- File diff overlay: clicking a file in the detail view (or `I` / **View
+  changes**) opens a dedicated window with the file patch, old/new line
+  numbers and add/delete coloring; select a line (`j/k` or click) and press
+  `Enter`/`I` or double-click to post a line-anchored inline comment. Helper
+  command `file-diff` fetches GitHub PR files patches (and GitLab MR changes)
+  with validation, line limits and demo fixtures; Model `parseFileDiff`
+  normalizes the lines.
+
+### Tests
+
+- Helper file-diff contract coverage, Model diff parsing tests and offscreen
+  QML flow extended to 142 checks (83 tests total).
+
 ## [0.3.0] - 2026-12-31
 
 ### Fixed
@@ -178,8 +195,8 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   offscreen Quickshell QML flow test (`tests/qml`, 38 checks) covering
   open/close, keyboard filter, click-outside, settings, pin, detail and
   merge/close confirmations with demo data only.
-- 82 tests (43 helper, 31 model, 8 static source/i18n/manifest) plus the
-  offscreen QML flow suite (136 checks); catalog parity covers en, pt-BR and es.
+- 83 tests (43 helper, 32 model, 8 static source/i18n/manifest) plus the
+  offscreen QML flow suite (142 checks); catalog parity covers en, pt-BR and es.
 
 ## [0.2.0] - 2026-12-30
 

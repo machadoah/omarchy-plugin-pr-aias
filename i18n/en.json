@@ -310,7 +310,7 @@
   "empty.search_title": "Nothing found",
   "empty.search_body": "Try another search or clear it.",
   "footer.keys_list": "j/k move · Enter detail · o open · c copy · / search · f filter · s sort · g group · F focus · z drain · Z restore · m read · M all · u undo · U mute · y reason · t type · v repos · r refresh · , settings · p pin",
-  "footer.keys_detail": "o open · c copy · g ref · i agent · l local · L checkout · w worktree · a approve · C comment · R changes · E labels · s thread · y reply · m merge · x close · Esc back · , settings · p pin",
+  "footer.keys_detail": "o open · c copy · g ref · i agent · I diff · l local · L checkout · w worktree · a approve · C comment · R changes · E labels · s thread · y reply · m merge · x close · Esc back · , settings · p pin",
   "notify.review.title": "PRaias · review requested",
   "notify.review.body": "%1#%2: %3",
   "notify.ci_failed.title": "PRaias · CI failed",
@@ -409,5 +409,12 @@
   "pr.unapprove": "Revoke approval",
   "confirm.unapprove": "Revoke approval on %1#%2?",
   "toast.unapproved": "Approval revoked on %1#%2",
-  "inbox.filter": "Inbox: %1"
+  "inbox.filter": "Inbox: %1",
+  "pr.view_diff": "View changes",
+  "file.close": "Close",
+  "file.loading": "Loading file changes…",
+  "file.no_diff": "No diff available for this file.",
+  "file.diff_hint": "j/k line · Enter/I comment on line · Esc close",
+  "file.compose_title": "Inline comment on %1:%2",
+  "file.truncated": "Diff truncated"
 }

@@ -303,35 +303,50 @@ ShellRoot {
         if (!expect(panel.manageKind === "assignee", "manage kind should switch")) return
         keyItem.closeRequested()
         keyItem.textKey("I", 0)
-        if (!expect(panel.composeMode === "inline-comment" && panel.selectedInlineFile !== null,
-          "I should open inline comment composer for the selected file")) return
-        panel.composeInlineLine = 12
-        if (!expect(panel.composeInlineLine === 12, "inline line should be editable")) return
-        keyItem.closeRequested()
-        if (!expect(panel.composeMode === "", "Esc should cancel inline composer")) return
-        panel.startCompose("dismiss-review")
-        if (!expect(panel.composeMode === "dismiss-review" && panel.composeTargetReviewId !== "",
-          "dismiss review composer should target a review")) return
-        keyItem.closeRequested()
-        panel.startCompose("approve-comment")
-        if (!expect(panel.composeMode === "approve-comment", "approve with comment composer should open")) return
-        keyItem.closeRequested()
-        if (!expect(panel.composeMode === "", "Esc should cancel approval composer")) return
-        panel.detail.local = {
-          configured: true, root: "/tmp", checkout: "/tmp/demo-checkout",
-          dirty: false, worktree: "/tmp/demo-worktree", worktreeExists: false
-        }
-        keyItem.textKey("l", 0)
-        if (!expect(panel.confirmMode === "local-open", "l should confirm local open")) return
-        keyItem.closeRequested()
-        keyItem.textKey("L", 0)
-        if (!expect(panel.confirmMode === "local-checkout", "L should confirm local checkout")) return
-        keyItem.closeRequested()
-        keyItem.textKey("w", 0)
-        if (!expect(panel.confirmMode === "local-worktree", "w should confirm worktree creation")) return
-        keyItem.closeRequested()
-        phase = "closeReviewDetail"
+        if (!expect(panel.fileDiffOpen && panel.fileDiffPath !== "",
+          "I should open the file diff overlay for the selected file")) return
+        phase = "waitFileDiff"
       }
+    } else if (phase === "waitFileDiff") {
+      if (panel.fileDiff === null) return
+      if (!expect(panel.fileDiff.lines.length > 0, "file diff should expose lines")) return
+      if (!expect(panel.fileDiffLineCommentable(panel.fileDiffCursor),
+        "file diff cursor should start on a commentable line")) return
+      var firstLine = panel.fileDiffCursor
+      keyItem.moveRequested(0, 1)
+      if (!expect(panel.fileDiffCursor > firstLine, "j should move to the next diff line")) return
+      keyItem.activateRequested(0)
+      if (!expect(panel.fileComposeOpen, "Enter on a diff line should open the inline composer")) return
+      panel.fileComposeText = "Inline note"
+      if (!expect(panel.fileComposeText === "Inline note", "inline comment text should be editable")) return
+      keyItem.closeRequested()
+      if (!expect(!panel.fileComposeOpen && panel.fileDiffOpen,
+        "Esc should cancel the inline composer but keep the file diff open")) return
+      keyItem.closeRequested()
+      if (!expect(!panel.fileDiffOpen, "Esc should close the file diff overlay")) return
+      if (!expect(panel.detailOpen, "closing the file diff should return to the PR detail")) return
+      panel.startCompose("dismiss-review")
+      if (!expect(panel.composeMode === "dismiss-review" && panel.composeTargetReviewId !== "",
+        "dismiss review composer should target a review")) return
+      keyItem.closeRequested()
+      panel.startCompose("approve-comment")
+      if (!expect(panel.composeMode === "approve-comment", "approve with comment composer should open")) return
+      keyItem.closeRequested()
+      if (!expect(panel.composeMode === "", "Esc should cancel approval composer")) return
+      panel.detail.local = {
+        configured: true, root: "/tmp", checkout: "/tmp/demo-checkout",
+        dirty: false, worktree: "/tmp/demo-worktree", worktreeExists: false
+      }
+      keyItem.textKey("l", 0)
+      if (!expect(panel.confirmMode === "local-open", "l should confirm local open")) return
+      keyItem.closeRequested()
+      keyItem.textKey("L", 0)
+      if (!expect(panel.confirmMode === "local-checkout", "L should confirm local checkout")) return
+      keyItem.closeRequested()
+      keyItem.textKey("w", 0)
+      if (!expect(panel.confirmMode === "local-worktree", "w should confirm worktree creation")) return
+      keyItem.closeRequested()
+      phase = "closeReviewDetail"
     } else if (phase === "closeReviewDetail") {
       keyItem.closeRequested()
       if (!expect(!panel.detailOpen, "Esc should close the threaded detail")) return

@@ -58,10 +58,12 @@ configured, read, stored or passed as an argument.
   confirmation) and a **Security alerts** section summarizing open Dependabot,
   code-scanning and secret-scanning alerts by severity, respecting filter/focus/
   hidden rules and private-repo privacy.
-- **Inline review**: pick a file in the detail view and press `I` (or **Inline
-  comment**) to post a line-anchored comment on the head commit; `Dismiss
-  review` and `Approve with comment` are confirm-first/composer flows. Review
-  details list each review author/state/body.
+- **Inline review**: click a file in the detail view (or press `I` / **View
+  changes**) to open a diff overlay with the file patch and line numbers. Select a
+  line (`j/k` or click) and press `Enter`/`I` (or double-click) to post a
+  line-anchored inline comment on the head commit; `Dismiss review` and
+  `Approve with comment` are confirm-first/composer flows. Review details list
+  each review author/state/body.
 - **Issues and inbox actions**: assigned/mentioned issues open a detail view
   (body, labels, assignees, recent comments) with confirm-first comment,
   close/reopen and label/assignee add/remove actions. Notifications expose
@@ -263,7 +265,8 @@ Keyboard in the panel:
 
 In the detail view: `j/k` selects a review thread, `o` (open link), `c` (copy
 link), `g` (copy `owner/repo#number`), `i` (Ask agent: copy sanitized report),
-`l` (open local checkout), `L` (checkout branch locally), `w` (create
+`I` (open the selected file diff overlay; then `Enter`/`I` comments on the
+selected line), `l` (open local checkout), `L` (checkout branch locally), `w` (create
 worktree), `a` (approve),
 `C` (comment), `R` (request changes), `T` (edit title), `B` (edit description),
 `E` (labels & people), `s` (resolve/reopen selected thread), `y` (reply to
@@ -454,13 +457,14 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 72 unit/integration tests: helper contract tests against a fake
-`gh` on `PATH`, pure model tests in Node, and static source/i18n/manifest
-checks. It also runs an offscreen Quickshell QML flow test (`tests/qml`,
-38 checks) that drives the real `PanelKeyCatcher` with demo data — no real API
-calls — covering open/close, keyboard filter and click-outside, settings, pin,
-detail and merge/close confirmations. CI runs the same `./tests/run.sh` on
-GitHub Actions.
+The suite has 83 unit/integration tests: helper contract tests against fake
+`gh`/`glab` binaries on `PATH`, pure model tests in Node, and static
+source/i18n/manifest checks. It also runs an offscreen Quickshell QML flow test
+(`tests/qml`, 142 checks) that drives the real `PanelKeyCatcher` with demo data
+— no real API calls — covering list/filter/settings/pin, detail/review/cycle,
+file diff/inline/dismiss/approve composers, issue detail/actions, inbox
+filters/undo, actions/alerts/insights, docket and layout/accessibility
+invariants. CI runs the same `./tests/run.sh` on GitHub Actions.
 
 ```text
 manifest.json          id io.github.machadoah.omarchy-plugin-pr-aias, schema and defaults
