@@ -157,6 +157,8 @@ ShellRoot {
       }
     } else if (phase === "layoutHeader") {
       if (!checkHeaderLayout()) return
+      if (!expect(panel.settingsItems().indexOf("demoScenario") >= 0,
+        "demo mode settings should expose the demo scenario selector")) return
       phase = "filterClickOutside"
     } else if (phase === "filterClickOutside") {
       keyItem.textKey("f", 0)

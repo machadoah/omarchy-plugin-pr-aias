@@ -3495,6 +3495,88 @@ class HelperTest(unittest.TestCase):
         self.assertTrue(undo["ok"])
         self.assertEqual(undo["restored"], 1)
 
+    def test_demo_scenarios_cover_large_inbox_enterprise_and_stress(self):
+        large_list = self.run_helper(
+            "list", "--demo", "--demo-scenario", "large-pr", "--limit", "50"
+        )
+        self.assertTrue(large_list["ok"])
+        self.assertTrue(any(item["number"] == 107 for item in large_list["authored"]))
+        large_detail = self.run_helper(
+            "detail", "--demo", "--demo-scenario", "large-pr",
+            "--repo", "acme/web", "--number", "107",
+        )
+        self.assertTrue(large_detail["ok"])
+        pr = large_detail["pr"]
+        self.assertEqual(len(pr["files"]), 50)
+        self.assertTrue(pr["filesTruncated"])
+        self.assertEqual(pr["totalFiles"], 137)
+        self.assertEqual(len(pr["threads"]), 12)
+        self.assertIn("Fundação", pr["files"][0]["path"])
+        large_diff = self.run_helper(
+            "file-diff", "--demo", "--demo-scenario", "large-pr",
+            "--repo", "acme/web", "--number", "107", "--path", "src/large/module_01.ts",
+        )
+        self.assertTrue(large_diff["ok"])
+        self.assertGreaterEqual(len(large_diff["file"]["lines"]), 300)
+        large_extras = self.run_helper("extras", "--demo", "--demo-scenario", "large-pr")
+        self.assertEqual(len(large_extras["actions"]["items"]), 12)
+        self.assertEqual(len(large_extras["alerts"]["items"]), 20)
+        self.assertEqual(len(large_extras["repos"]), 6)
+        self.assertEqual(len(large_extras["contributions"]["weeks"]), 8)
+
+        inbox_list = self.run_helper(
+            "list", "--demo", "--demo-scenario", "large-inbox", "--limit", "50"
+        )
+        inbox = inbox_list["inbox"]
+        self.assertEqual(len(inbox["notifications"]), 30)
+        self.assertEqual(len(inbox["mentions"]), 15)
+        self.assertEqual(len(inbox["assigned"]), 15)
+        self.assertEqual(len(inbox_list["recent"]), 20)
+        reasons = {item["reason"] for item in inbox["notifications"]}
+        self.assertTrue({"mention", "assign", "security_alert"} <= reasons)
+        generated_issue = self.run_helper(
+            "issue-detail", "--demo", "--demo-scenario", "large-inbox",
+            "--repo", "acme/web", "--number", "801",
+        )
+        self.assertTrue(generated_issue["ok"])
+        self.assertIn("estresse", generated_issue["issue"]["title"])
+
+        enterprise_list = self.run_helper(
+            "list", "--demo", "--demo-scenario", "enterprise", "--limit", "10"
+        )
+        self.assertEqual(enterprise_list["host"], "ghe.example.com")
+        self.assertEqual(enterprise_list["account"], "machadoah")
+        self.assertTrue(any(item["host"] == "ghe.example.com" for item in enterprise_list["accounts"]))
+        self.assertTrue(any(item["platform"] == "gitlab" for item in enterprise_list["accounts"]))
+        self.assertTrue(all(item["url"].startswith("https://ghe.example.com/") for item in enterprise_list["authored"]))
+        enterprise_detail = self.run_helper(
+            "detail", "--demo", "--demo-scenario", "enterprise",
+            "--repo", "acme/web", "--number", "101",
+        )
+        self.assertTrue(enterprise_detail["ok"])
+        self.assertEqual(enterprise_detail["pr"]["host"], "ghe.example.com")
+        self.assertTrue(enterprise_detail["pr"]["url"].startswith("https://ghe.example.com/"))
+        enterprise_extras = self.run_helper("extras", "--demo", "--demo-scenario", "enterprise")
+        self.assertEqual(enterprise_extras["host"], "ghe.example.com")
+        self.assertTrue(enterprise_extras["repos"][0]["release"]["url"].startswith("https://ghe.example.com/"))
+
+        stress_list = self.run_helper(
+            "list", "--demo", "--demo-scenario", "stress", "--limit", "50"
+        )
+        self.assertEqual(len(stress_list["authored"]), 50)
+        self.assertEqual(len(stress_list["reviewRequests"]), 43)
+        self.assertEqual(len(stress_list["inbox"]["notifications"]), 30)
+        self.assertEqual(len(stress_list["recent"]), 20)
+        stress_pr = stress_list["authored"][0]
+        stress_detail = self.run_helper(
+            "detail", "--demo", "--demo-scenario", "stress",
+            "--repo", stress_pr["repo"], "--number", str(stress_pr["number"]),
+        )
+        self.assertTrue(stress_detail["ok"])
+        stress_extras = self.run_helper("extras", "--demo", "--demo-scenario", "stress")
+        self.assertEqual(len(stress_extras["actions"]["items"]), 12)
+        self.assertEqual(len(stress_extras["alerts"]["items"]), 20)
+
     def test_gitlab_edit_ready_unapprove_and_threads(self):
         self.install_fake_glab()
         mr = glab_mr(5, "Draft: Feature", "group/project", author="gluser", draft=True)

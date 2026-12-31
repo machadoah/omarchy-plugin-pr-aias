@@ -206,6 +206,12 @@ configured, read, stored or passed as an argument.
 - **Demo mode** (`demoMode` setting or helper `--demo`): built-in fictional PRs
   covering failing/running/passing/draft/private/conflict cases, with every
   action blocked and zero GitHub calls — used for previews and screenshots.
+  Selectable demo scenarios (`demoScenario` setting or `--demo-scenario`):
+  `default`, `large-pr` (large PR with 50 files/137 total, 12 threads, long
+  Unicode diff), `large-inbox` (30 notifications, 15 mentions, 15 assigned,
+  20 recent), `enterprise` (GitHub Enterprise host + multiple accounts) and
+  `stress` (60 PRs + 40 reviews + large PR + large inbox + full Actions/alerts/
+  insights).
 
 ## Requirements
 
@@ -345,7 +351,13 @@ and private review requests. Every action (`merge`, `close`, `approve`, `open`,
 ```bash
 omarchy bar set io.github.machadoah.omarchy-plugin-pr-aias demoMode true --json
 bin/prs-helper --demo list --limit 50
+bin/prs-helper --demo --demo-scenario stress list --limit 50
+bin/prs-helper --demo --demo-scenario large-pr detail --repo acme/web --number 107
+bin/prs-helper --demo --demo-scenario enterprise list --limit 10
 ```
+
+In the panel, demo mode adds a **Demo scenario** row to the in-panel settings
+(`demoScenario`) so the scenarios can be switched live.
 
 ## How it works
 
@@ -458,10 +470,10 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 83 unit/integration tests: helper contract tests against fake
+The suite has 84 unit/integration tests: helper contract tests against fake
 `gh`/`glab` binaries on `PATH`, pure model tests in Node, and static
 source/i18n/manifest checks. It also runs an offscreen Quickshell QML flow test
-(`tests/qml`, 144 checks) that drives the real `PanelKeyCatcher` with demo data
+(`tests/qml`, 145 checks) that drives the real `PanelKeyCatcher` with demo data
 — no real API calls — covering list/filter/settings/pin, detail/review/cycle,
 file diff/inline/dismiss/approve composers, issue detail/actions, inbox
 filters/undo, actions/alerts/insights, docket and layout/accessibility

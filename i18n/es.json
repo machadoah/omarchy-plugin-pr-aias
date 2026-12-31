@@ -418,5 +418,11 @@
   "file.compose_title": "Comentario inline en %1:%2",
   "file.truncated": "Diff truncado",
   "file.compose_range": "Comentario multilínea en %1:%2–%3",
-  "file.invalid_range": "Selecciona líneas del mismo lado del diff."
+  "file.invalid_range": "Selecciona líneas del mismo lado del diff.",
+  "settings.demo_scenario": "Escenario demo: %1",
+  "demo.scenario.default": "predeterminado",
+  "demo.scenario.large-pr": "PR grande",
+  "demo.scenario.large-inbox": "inbox grande",
+  "demo.scenario.enterprise": "Enterprise",
+  "demo.scenario.stress": "estrés"
 }

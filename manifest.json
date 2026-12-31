@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.machadoah.omarchy-plugin-pr-aias",
   "name": "PRaias",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "author": "machadoah",
   "license": "MIT",
   "homepage": "https://github.com/machadoah/omarchy-plugin-pr-aias",
@@ -65,7 +65,8 @@
       "mcpEnabled": false,
       "authoredQuery": "",
       "reviewQuery": "",
-      "pinPanel": false
+      "pinPanel": false,
+      "demoScenario": "default"
     },
     "schema": [
       {
@@ -256,6 +257,20 @@
         "label": "Demo mode",
         "description": "Serve built-in fictional PRs and disable all actions (no GitHub calls), useful for previews, screenshots and trying the panel offline.",
         "defaultValue": false
+      },
+      {
+        "key": "demoScenario",
+        "type": "enum",
+        "label": "Demo scenario",
+        "description": "Fixture used in demo mode: default (small showcase), large-pr (large PR/files/diff/threads), large-inbox (30 notifications/mentions/issues/recent), enterprise (GitHub Enterprise host + multiple accounts) or stress (large PR + large inbox + 60 PRs/40 reviews + full Actions/alerts/insights).",
+        "options": [
+          "default",
+          "large-pr",
+          "large-inbox",
+          "enterprise",
+          "stress"
+        ],
+        "defaultValue": "default"
       },
       {
         "key": "localRoot",

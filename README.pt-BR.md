@@ -202,6 +202,12 @@ configurado, lido, guardado ou passado em argumentos.
 - **Modo demo** (setting `demoMode` ou `--demo` no helper): PRs fictícios
   cobrindo falha/rodando/passando/rascunho/privado/conflito, com todas as ações
   bloqueadas e zero chamadas ao GitHub — usado em previews e screenshots.
+  Cenários demo selecionáveis (`demoScenario` ou `--demo-scenario`): `default`,
+  `large-pr` (PR grande com 50 arquivos/137 no total, 12 threads e diff longo com
+  Unicode), `large-inbox` (30 notificações, 15 menções, 15 atribuídas, 20
+  recentes), `enterprise` (host GitHub Enterprise + múltiplas contas) e `stress`
+  (60 PRs + 40 reviews + PR grande + inbox grande + Actions/alertas/insights
+  completos).
 
 ## Requisitos
 
@@ -343,7 +349,13 @@ recusada no modo demo e nenhum cache, estado ou chamada ao `gh` é feito.
 ```bash
 omarchy bar set io.github.machadoah.omarchy-plugin-pr-aias demoMode true --json
 bin/prs-helper --demo list --limit 50
+bin/prs-helper --demo --demo-scenario stress list --limit 50
+bin/prs-helper --demo --demo-scenario large-pr detail --repo acme/web --number 107
+bin/prs-helper --demo --demo-scenario enterprise list --limit 10
 ```
+
+No painel, o modo demo adiciona a linha **Cenário demo** nas configurações
+in-panel (`demoScenario`) para trocar os cenários ao vivo.
 
 ## Como funciona
 
@@ -455,10 +467,10 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 83 testes unitários/de integração: contrato do helper com
+A suíte tem 84 testes unitários/de integração: contrato do helper com
 `gh`/`glab` falsos no `PATH`, modelo puro em Node e checagens estáticas de
 fontes/i18n/manifest. Também roda um teste QML offscreen do Quickshell
-(`tests/qml`, 144 checks) que exercita a `PanelKeyCatcher` real com dados demo —
+(`tests/qml`, 145 checks) que exercita a `PanelKeyCatcher` real com dados demo —
 sem chamadas reais de API — cobrindo lista/filtro/configurações/pin, detalhe/
 review/ciclo, janela de diff/compositores inline/dismiss/approve, detalhe/ações
 de issue, filtros/undo da inbox, actions/alerts/insights, docket e invariantes

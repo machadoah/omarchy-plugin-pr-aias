@@ -418,5 +418,11 @@
   "file.compose_title": "Inline comment on %1:%2",
   "file.truncated": "Diff truncated",
   "file.compose_range": "Multi-line comment on %1:%2–%3",
-  "file.invalid_range": "Select lines on the same side of the diff."
+  "file.invalid_range": "Select lines on the same side of the diff.",
+  "settings.demo_scenario": "Demo scenario: %1",
+  "demo.scenario.default": "default",
+  "demo.scenario.large-pr": "large PR",
+  "demo.scenario.large-inbox": "large inbox",
+  "demo.scenario.enterprise": "Enterprise",
+  "demo.scenario.stress": "stress"
 }

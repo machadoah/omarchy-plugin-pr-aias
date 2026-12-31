@@ -3,6 +3,27 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.3.4] - 2026-12-31
+
+### Added
+
+- Selectable demo scenarios via `demoScenario` setting / `--demo-scenario`
+  (and `OMARCHY_PRS_DEMO_SCENARIO`): `default`, `large-pr` (50 visible files,
+  137 total, 12 threads, 8-hunk 360-line diff with Unicode paths), `large-inbox`
+  (30 notifications, 15 mentions, 15 assigned issues, 20 recent), `enterprise`
+  (GitHub Enterprise host, multiple GitHub/GitLab accounts, rewritten URLs) and
+  `stress` (60 PRs, 40 reviews, large PR, large inbox, 12 actions, 20 alerts,
+  6 repos, 8-week contribution heatmap). Demo mode settings can switch the
+  scenario live.
+- Project-local skill `.agents/skills/update-projects-site/SKILL.md` requiring
+  the machadoah.github.io `/projects` showcase to be updated after any
+  feature/UI/branding/release change.
+
+### Tests
+
+- Demo scenario contract coverage (large-pr, large-inbox, enterprise, stress)
+  and QML check for the in-panel scenario setting: 84 tests + 145 QML checks.
+
 ## [0.3.3] - 2026-12-31
 
 ### Added

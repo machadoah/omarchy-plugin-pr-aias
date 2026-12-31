@@ -166,6 +166,11 @@ Panel {
   readonly property var focusRules: Model.parseRuleList(setting("focusOwners", []))
   readonly property bool focusMode: settingBool("focusMode", false)
   readonly property bool demoMode: settingBool("demoMode", false)
+  readonly property string demoScenarioSetting: {
+    var value = String(setting("demoScenario", "default") || "default")
+    var options = ["default", "large-pr", "large-inbox", "enterprise", "stress"]
+    return options.indexOf(value) >= 0 ? value : "default"
+  }
   readonly property bool pinned: settingBool("pinPanel", false)
 
   // ---- State -------------------------------------------------------------
@@ -418,7 +423,11 @@ Panel {
     var parts = []
     if (root.rateLimitText !== "") parts.push(root.rateLimitText)
     parts.push(strings.t("group.button").arg(strings.t("group." + root.groupBy)))
-    if (root.demoMode) parts.push(strings.t("demo.badge"))
+    if (root.demoMode) {
+      var demoLabel = strings.t("demo.badge")
+      if (root.demoScenarioSetting !== "default") demoLabel += " · " + strings.t("demo.scenario." + root.demoScenarioSetting)
+      parts.push(demoLabel)
+    }
     if (root.focusMode || root.focusRules.length > 0 || root.hiddenRules.length > 0) {
       parts.push(strings.t("focus.meta")
         .arg(root.focusMode ? strings.t("focus.on") : strings.t("focus.off"))
@@ -603,6 +612,13 @@ Panel {
 
   // ---- List fetch ---------------------------------------------------------
 
+  function appendDemoArgs(cmd) {
+    if (!root.demoMode) return cmd
+    cmd.push("--demo")
+    if (root.demoScenarioSetting !== "default") cmd.push("--demo-scenario", root.demoScenarioSetting)
+    return cmd
+  }
+
   function refresh(force) {
     if (root.loading) {
       if (force) root.refreshPending = true
@@ -612,7 +628,7 @@ Panel {
     root.lastAttemptMs = Date.now()
     var forced = force === true
     var cmd = ["python3", root.helperPath]
-    if (root.demoMode) cmd.push("--demo")
+    cmd = root.appendDemoArgs(cmd)
     cmd = cmd.concat([
       "list",
       "--limit", String(root.maxItems),
@@ -633,7 +649,7 @@ Panel {
     if (extrasProc.running) return
     root.extrasLoading = true
     var cmd = ["python3", root.helperPath]
-    if (root.demoMode) cmd.push("--demo")
+    cmd = root.appendDemoArgs(cmd)
     cmd = cmd.concat([
       "extras",
       "--cache-seconds", force === true ? "0" : "300",
@@ -1262,7 +1278,7 @@ Panel {
     root.fileDiffLoading = true
     root.fileDiffError = ""
     var cmd = ["python3", root.helperPath]
-    if (root.demoMode) cmd.push("--demo")
+    cmd = root.appendDemoArgs(cmd)
     cmd = cmd.concat([
       "file-diff", "--repo", root.detail.repo, "--number", String(root.detail.number),
       "--path", root.fileDiffPath,
@@ -1698,7 +1714,7 @@ Panel {
   }
 
   function settingsItems() {
-    return [
+    var items = [
       "refresh",
       "badge",
       "notify",
@@ -1708,6 +1724,8 @@ Panel {
       "filter",
       "pin"
     ]
+    if (root.demoMode) items.splice(2, 0, "demoScenario")
+    return items
   }
 
   function toggleSettings() {
@@ -1752,6 +1770,7 @@ Panel {
     if (key === "notifyReady") return root.notifyReady ? strings.t("settings.on") : strings.t("settings.off")
     if (key === "filter") return root.filterLabel
     if (key === "pin") return root.pinned ? strings.t("settings.on") : strings.t("settings.off")
+    if (key === "demoScenario") return strings.t("demo.scenario." + root.demoScenarioSetting)
     return ""
   }
 
@@ -1798,6 +1817,15 @@ Panel {
       root.persistFilter()
     } else if (key === "pin") {
       root.togglePin()
+    } else if (key === "demoScenario") {
+      var scenarios = ["default", "large-pr", "large-inbox", "enterprise", "stress"]
+      var scenarioIndex = scenarios.indexOf(root.demoScenarioSetting)
+      root.persistSetting("demoScenario", scenarios[(scenarioIndex + 1) % scenarios.length])
+      root.data = null
+      root.extras = null
+      root.closeDetail()
+      root.closeIssue()
+      root.refresh(true)
     }
   }
 
@@ -2245,7 +2273,7 @@ Panel {
     root.issueLoading = true
     root.issueError = ""
     var cmd = ["python3", root.helperPath]
-    if (root.demoMode) cmd.push("--demo")
+    cmd = root.appendDemoArgs(cmd)
     cmd = cmd.concat([
       "issue-detail", "--repo", parts[0], "--number", parts[1],
       "--platform", root.platformSetting,
@@ -2352,7 +2380,7 @@ Panel {
     root.detailError = ""
     root.detailRequestKey = root.detailKey
     var detailCmd = ["python3", root.helperPath]
-    if (root.demoMode) detailCmd.push("--demo")
+    detailCmd = root.appendDemoArgs(detailCmd)
     detailCmd = detailCmd.concat([
       "detail", "--repo", parts[0], "--number", parts[1],
       "--platform", root.platformSetting,

@@ -48,6 +48,31 @@ BACKOFF_BASE = 60
 BACKOFF_CAP = 900
 RATE_LIMIT_MIN_PAUSE = 60
 RATE_LIMIT_MAX_PAUSE = 3600
+DEMO_SCENARIOS = ("default", "large-pr", "large-inbox", "enterprise", "stress")
+DEMO_SCENARIO = "default"
+
+
+def valid_demo_scenario(value):
+    text = str(value or "").strip().lower()
+    return text if text in DEMO_SCENARIOS else "default"
+
+
+def demo_scenario_host():
+    return "ghe.example.com" if DEMO_SCENARIO == "enterprise" else "github.com"
+
+
+def rewrite_demo_host(value, host):
+    if host == "github.com":
+        return value
+    prefix = "https://github.com/"
+    replacement = "https://%s/" % host
+    if isinstance(value, dict):
+        return {key: rewrite_demo_host(item, host) for key, item in value.items()}
+    if isinstance(value, list):
+        return [rewrite_demo_host(item, host) for item in value]
+    if isinstance(value, str) and value.startswith(prefix):
+        return replacement + value[len(prefix):]
+    return value
 
 REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:/[A-Za-z0-9._-]{1,100}){1,4}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -1335,30 +1360,96 @@ def demo_extras_payload():
     for offset in range(13, -1, -1):
         day = today - timedelta(days=offset)
         days.append({"date": day.strftime("%Y-%m-%d"), "count": 4 if offset % 3 == 0 else (1 if offset % 2 == 0 else 0)})
-    return {
+    weeks = [{"days": days}]
+    host = demo_scenario_host()
+    if DEMO_SCENARIO in ("stress", "large-pr"):
+        base_repos = list(repos)
+        for index in range(2, 6):
+            repo_name = "acme/module-%d" % index
+            repos.append({
+                "repo": repo_name,
+                "isPrivate": index % 2 == 0,
+                "pushedAt": demo_time(index * 3),
+                "release": {
+                    "name": "Release %d" % index,
+                    "tag": "v%d.0.0" % index,
+                    "publishedAt": demo_time(20 + index * 4),
+                    "url": "https://%s/%s/releases/tag/v%d.0.0" % (host, repo_name, index),
+                },
+                "commit": {
+                    "branch": "main",
+                    "sha": demo_sha(repo_name, index),
+                    "message": "Stress commit %d — validação e acentuação" % index,
+                    "date": demo_time(index * 2),
+                    "url": "https://%s/%s/commit/%s" % (host, repo_name, demo_sha(repo_name, index)),
+                },
+            })
+        actions = []
+        states = ["failing", "running", "passing", "none"]
+        for index in range(12):
+            state = states[index % len(states)]
+            actions.append({
+                "kind": "action", "type": "action", "repo": "acme/web" if index % 2 == 0 else "acme/api",
+                "number": 600 + index, "runId": 600 + index,
+                "title": "Workflow %02d — %s" % (index + 1, "run de demonstração"),
+                "workflow": "CI" if index % 2 == 0 else "Release",
+                "branch": "stress/%d" % index,
+                "status": "in_progress" if state == "running" else "completed",
+                "conclusion": "failure" if state == "failing" else ("success" if state == "passing" else ""),
+                "actionState": state,
+                "url": "https://%s/%s/actions/runs/%d" % (host, "acme/web" if index % 2 == 0 else "acme/api", 600 + index),
+                "isPrivate": index % 5 == 0, "updatedAt": demo_time(index), "createdAt": demo_time(index + 1),
+                "action": True,
+            })
+        alerts = []
+        severities = ["critical", "high", "medium", "low"]
+        alert_kinds = ["dependabot", "code_scanning", "secret_scanning"]
+        for index in range(20):
+            kind = alert_kinds[index % len(alert_kinds)]
+            severity = severities[index % len(severities)]
+            repo_name = repos[index % len(repos)]["repo"]
+            alerts.append({
+                "kind": "alert", "type": kind, "repo": repo_name, "number": 100 + index,
+                "title": "Alerta de estresse %02d — %s" % (index + 1, kind),
+                "severity": severity, "alertKind": kind,
+                "url": "https://%s/%s/security/%s/%d" % (host, repo_name, kind, 100 + index),
+                "isPrivate": index % 4 == 0, "updatedAt": demo_time(index), "createdAt": demo_time(index + 1),
+                "alert": True,
+            })
+        days = []
+        for offset in range(55, -1, -1):
+            day = today - timedelta(days=offset)
+            days.append({"date": day.strftime("%Y-%m-%d"), "count": (offset * 7) % 6})
+        weeks = [{"days": days[i:i + 7]} for i in range(0, len(days), 7)]
+    alert_summary = {"critical": 0, "high": 0, "medium": 0, "low": 0, "total": len(alerts)}
+    for item in alerts:
+        sev = item.get("severity", "medium")
+        alert_summary[sev] = alert_summary.get(sev, 0) + 1
+    payload = {
         "ok": True,
         "platform": "github",
-        "host": "github.com",
+        "host": host,
         "account": "machadoah",
         "generatedAt": iso_now(),
         "cacheHit": False,
         "rateLimit": None,
-        "actions": {"items": actions, "total": len(actions), "truncated": False, "warning": ""},
+        "actions": {"items": actions, "total": len(actions), "truncated": len(actions) >= 12, "warning": ""},
         "alerts": {
             "items": alerts,
             "total": len(alerts),
-            "summary": {"critical": 0, "high": 1, "medium": 1, "low": 0, "total": 2},
-            "truncated": False,
+            "summary": alert_summary,
+            "truncated": len(alerts) >= 20,
             "warning": "",
         },
         "repos": repos,
         "contributions": {
             "total": sum(item["count"] for item in days),
-            "weeks": [{"days": days}],
-            "from": (today - timedelta(days=13)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "weeks": weeks,
+            "from": (today - timedelta(days=len(days) - 1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "to": today.strftime("%Y-%m-%dT%H:%M:%SZ"),
         },
     }
+    return rewrite_demo_host(payload, host)
 
 
 def cmd_extras(args):
@@ -2958,12 +3049,137 @@ def demo_fixture():
     return authored, review_requests
 
 
-def demo_list_payload(limit):
+def demo_large_pr():
+    return demo_pr(
+        "acme/web", 107,
+        "Large refactor: split checkout, billing and UI modules with Unicode — Fundação",
+        author="machadoah", review="REVIEW_REQUIRED", merge_state="BLOCKED",
+        checks=(8, 3, 2), updated_hours=1, created_hours=220, head="refactor/large",
+    )
+
+
+def demo_stress_fixture():
+    owners = ["acme", "beta", "gamma", "machadoah", "universo-tech", "delta"]
+    authored = []
+    for index in range(60):
+        owner = owners[index % len(owners)]
+        repo = "%s/service-%d" % (owner, index % 9)
+        checks = (3, 1, 0) if index % 5 == 0 else ((2, 0, 2) if index % 3 == 0 else (4, 0, 0))
+        authored.append(demo_pr(
+            repo, 300 + index,
+            "Stress PR %02d — %s" % (index + 1, "validação de fluxo com título longo e acentuação" if index % 4 == 0 else "mudança de módulo"),
+            author="machadoah", draft=(index % 11 == 0), private=(index % 13 == 0),
+            review="CHANGES_REQUESTED" if index % 7 == 0 else ("APPROVED" if index % 6 == 0 else ""),
+            mergeable="CONFLICTING" if index % 10 == 0 else "MERGEABLE",
+            merge_state="DIRTY" if index % 10 == 0 else "CLEAN",
+            checks=checks, updated_hours=index % 96, created_hours=30 + index * 5,
+            head="feature/stress-%d" % index,
+        ))
+    reviews = []
+    for index in range(40):
+        owner = owners[index % len(owners)]
+        repo = "%s/review-%d" % (owner, index % 7)
+        reviews.append(demo_pr(
+            repo, 500 + index,
+            "Review request %02d — %s" % (index + 1, "revisão pendente com contexto longo"),
+            author="reviewer%d" % (index % 5), review="REVIEW_REQUIRED",
+            checks=(3, 1, 1) if index % 4 == 0 else (2, 0, 0),
+            updated_hours=index % 120, created_hours=12 + index * 4,
+            head="review/stress-%d" % index,
+        ))
+    return authored, reviews
+
+
+def demo_scenario_fixture():
     authored, reviews = demo_fixture()
+    if DEMO_SCENARIO in ("large-pr", "stress"):
+        authored = [demo_large_pr()] + authored
+    if DEMO_SCENARIO == "stress":
+        extra_authored, extra_reviews = demo_stress_fixture()
+        authored = extra_authored + authored
+        reviews = extra_reviews + reviews
+    return authored, reviews
+
+
+def demo_large_inbox():
+    reasons = ["mention", "assign", "review_requested", "ci_activity", "author", "comment", "team_mention", "security_alert"]
+    repos = ["acme/web", "acme/api", "beta/design-system", "gamma/private-tool", "universo-tech/demo-repository"]
+    notifications = []
+    for index in range(30):
+        repo = repos[index % len(repos)]
+        item_type = "issue" if index % 3 == 1 else "pr"
+        number = 700 + index
+        notifications.append({
+            "id": str(9001 + index),
+            "repo": repo,
+            "number": number,
+            "title": ("Notificação %02d — %s" % (index + 1, "assunto longo com acentuação e contexto"))[:300],
+            "url": canonical_item_url(repo, number, item_type, demo_scenario_host()),
+            "kind": "notification",
+            "type": item_type,
+            "reason": reasons[index % len(reasons)],
+            "isPrivate": index % 6 == 0,
+            "unread": True,
+            "author": "",
+            "state": "",
+            "createdAt": "",
+            "updatedAt": demo_time(index % 48),
+        })
+    mentions = []
+    for index in range(15):
+        repo = repos[index % len(repos)]
+        item_type = "pr" if index % 2 == 0 else "issue"
+        mentions.append({
+            "id": "", "repo": repo, "number": 800 + index,
+            "title": "Menção %02d" % (index + 1),
+            "url": canonical_item_url(repo, 800 + index, item_type, demo_scenario_host()),
+            "kind": "mention", "type": item_type, "reason": "mention",
+            "isPrivate": index % 5 == 0, "unread": False, "author": "lucas",
+            "state": "OPEN", "createdAt": demo_time(100), "updatedAt": demo_time(index % 30),
+        })
+    assigned = []
+    for index in range(15):
+        repo = repos[index % len(repos)]
+        assigned.append({
+            "id": "", "repo": repo, "number": 900 + index,
+            "title": "Issue atribuída %02d — %s" % (index + 1, "correção pendente"),
+            "url": canonical_item_url(repo, 900 + index, "issue", demo_scenario_host()),
+            "kind": "assigned", "type": "issue", "reason": "assigned",
+            "isPrivate": index % 7 == 0, "unread": False, "author": "machadoah",
+            "state": "OPEN", "createdAt": demo_time(200), "updatedAt": demo_time(index % 60),
+        })
+    recent = []
+    for index in range(20):
+        repo = repos[index % len(repos)]
+        merged = index % 2 == 0
+        recent.append({
+            "id": "", "repo": repo, "number": 980 - index,
+            "title": "Recente %02d — %s" % (index + 1, "mergeado" if merged else "fechado"),
+            "url": canonical_url(repo, 980 - index, demo_scenario_host()),
+            "kind": "recent", "type": "pr", "state": "MERGED" if merged else "CLOSED",
+            "merged": merged,
+            "mergedAt": demo_time(index % 60) if merged else "",
+            "closedAt": demo_time(index % 60),
+            "isPrivate": index % 8 == 0, "author": "machadoah",
+            "createdAt": demo_time(300), "updatedAt": demo_time(index % 60),
+            "recent": True,
+        })
+    return {
+        "notifications": notifications, "mentions": mentions, "assigned": assigned,
+        "recent": recent,
+        "totalNotifications": len(notifications), "totalMentions": len(mentions),
+        "totalAssigned": len(assigned), "totalRecent": len(recent),
+        "notificationsTruncated": True, "mentionsTruncated": False,
+        "assignedTruncated": False, "recentTruncated": True, "warning": "",
+    }
+
+
+def demo_list_payload(limit):
+    authored, reviews = demo_scenario_fixture()
     authored = authored[:limit]
     reviews = reviews[:limit]
     reset = datetime.now(timezone.utc) + timedelta(hours=1)
-    return {
+    payload = {
         "ok": True,
         "host": "github.com",
         "account": "machadoah",
@@ -3113,6 +3329,41 @@ def demo_list_payload(limit):
         "retryAt": "",
         "retrySeconds": 0,
     }
+    if DEMO_SCENARIO in ("large-inbox", "stress"):
+        big = demo_large_inbox()
+        payload["inbox"] = {
+            "notifications": big["notifications"],
+            "mentions": big["mentions"],
+            "assigned": big["assigned"],
+            "totalNotifications": big["totalNotifications"],
+            "totalMentions": big["totalMentions"],
+            "totalAssigned": big["totalAssigned"],
+            "notificationsTruncated": big["notificationsTruncated"],
+            "mentionsTruncated": big["mentionsTruncated"],
+            "assignedTruncated": big["assignedTruncated"],
+            "warning": "",
+        }
+        payload["recent"] = big["recent"]
+        payload["totalRecent"] = big["totalRecent"]
+        payload["recentTruncated"] = big["recentTruncated"]
+    if DEMO_SCENARIO == "enterprise":
+        host = demo_scenario_host()
+        payload = rewrite_demo_host(payload, host)
+        payload["host"] = host
+        payload["account"] = "machadoah"
+        payload["viewer"] = "machadoah"
+        payload["accounts"] = [
+            {"platform": "github", "host": "github.com", "login": "machadoah", "active": False},
+            {"platform": "github", "host": host, "login": "machadoah", "active": True},
+            {"platform": "gitlab", "host": "gitlab.com", "login": "gluser", "active": False},
+        ]
+    elif DEMO_SCENARIO == "stress":
+        payload["accounts"] = [
+            {"platform": "github", "host": "github.com", "login": "machadoah", "active": True},
+            {"platform": "github", "host": "ghe.example.com", "login": "machadoah", "active": False},
+            {"platform": "gitlab", "host": "gitlab.com", "login": "gluser", "active": False},
+        ]
+    return payload
 
 
 def demo_check_items(checks):
@@ -3127,7 +3378,7 @@ def demo_check_items(checks):
 
 
 def demo_detail(repo, number):
-    authored, reviews = demo_fixture()
+    authored, reviews = demo_scenario_fixture()
     for pr in authored + reviews:
         if pr["repo"] != repo or pr["number"] != number:
             continue
@@ -3194,6 +3445,69 @@ def demo_detail(repo, number):
                     ],
                 },
             ]
+        files = [
+            {"path": "src/checkout/validation.ts", "additions": 48, "deletions": 12, "changeType": "MODIFIED"},
+            {"path": "src/checkout/validation.test.ts", "additions": 62, "deletions": 4, "changeType": "MODIFIED"},
+            {"path": "src/checkout/address.ts", "additions": 18, "deletions": 18, "changeType": "MODIFIED"},
+        ]
+        total_files = 7 if pr["number"] == 101 else 3
+        files_truncated = pr["number"] == 101
+        additions = 128 if pr["number"] == 101 else 42
+        deletions = 34 if pr["number"] == 101 else 10
+        changed_files = 7 if pr["number"] == 101 else 3
+        comments_count = 3 if pr["number"] == 101 else 1
+        assignees = ["machadoah"] if pr["number"] == 101 else ["marina"]
+        large_pr = repo == "acme/web" and pr["number"] == 107
+        if large_pr:
+            body = (
+                "## Resumo\n\n"
+                + "\n".join("- Alteração grande de demonstração %02d — validação de layout, diff e comentários." % (i + 1) for i in range(12))
+                + "\n\n## Testes\n\n"
+                + "Cenário de estresse com arquivos, linhas e acentos: Fundação / atribuição / declaração.\n"
+                + ("Texto longo para testar rolagem e truncamento. " * 10)
+            )[:800]
+            files = []
+            for index in range(50):
+                path = (
+                    "03 - Fundação/01 - Entendendo a primeira linha/main.go"
+                    if index == 0 else "src/large/module_%02d.ts" % index
+                )
+                files.append({
+                    "path": path,
+                    "additions": 20 + index,
+                    "deletions": index % 9,
+                    "changeType": "ADDED" if index % 4 == 0 else "MODIFIED",
+                })
+            total_files = 137
+            files_truncated = True
+            additions = 1280
+            deletions = 340
+            changed_files = 137
+            comments_count = 12
+            reviewers = [
+                {"login": "marina", "state": "APPROVED"},
+                {"login": "lucas", "state": "CHANGES_REQUESTED"},
+                {"login": "diego", "state": "COMMENTED"},
+            ]
+            review_requests = ["diego", "team:core"]
+            labels = ["demo", "large-pr", "stress", "ui", "checkout", "billing"]
+            assignees = ["machadoah", "marina"]
+            threads = []
+            for index in range(12):
+                threads.append({
+                    "id": "PRRT_demo_107_%d" % (index + 1),
+                    "path": "src/large/module_%02d.ts" % (index + 1),
+                    "line": 10 + index * 7,
+                    "originalLine": 10 + index * 7,
+                    "isResolved": index % 3 == 0,
+                    "isOutdated": index % 5 == 0,
+                    "commentsTotal": 1 + (index % 3),
+                    "comments": [
+                        {"author": "lucas" if index % 2 == 0 else "marina",
+                         "body": "Comentário de estresse %d: verificar validação e limites de layout." % (index + 1),
+                         "createdAt": demo_time(index + 1)},
+                    ],
+                })
         open_threads = sum(1 for thread in threads if not thread["isResolved"])
         inline_comments = sum(thread["commentsTotal"] for thread in threads)
         review_details = []
@@ -3225,9 +3539,9 @@ def demo_detail(repo, number):
             "headRef": pr["headRef"],
             "baseRef": pr["baseRef"],
             "headSha": pr["headSha"],
-            "additions": 128 if pr["number"] == 101 else 42,
-            "deletions": 34 if pr["number"] == 101 else 10,
-            "changedFiles": 7 if pr["number"] == 101 else 3,
+            "additions": additions,
+            "deletions": deletions,
+            "changedFiles": changed_files,
             "mergeable": pr["mergeable"],
             "mergeStateStatus": pr["mergeStateStatus"],
             "reviewDecision": pr["reviewDecision"],
@@ -3238,22 +3552,18 @@ def demo_detail(repo, number):
             "reviewRequestRefs": [
                 ("acme/core" if item == "team:core" else item) for item in review_requests
             ],
-            "comments": 3 if pr["number"] == 101 else 1,
+            "comments": comments_count,
             "inlineComments": inline_comments,
             "inlineThreads": len(threads),
             "inlinePartial": False,
             "threads": threads,
             "openThreads": open_threads,
             "threadsTruncated": False,
-            "files": [
-                {"path": "src/checkout/validation.ts", "additions": 48, "deletions": 12, "changeType": "MODIFIED"},
-                {"path": "src/checkout/validation.test.ts", "additions": 62, "deletions": 4, "changeType": "MODIFIED"},
-                {"path": "src/checkout/address.ts", "additions": 18, "deletions": 18, "changeType": "MODIFIED"},
-            ],
-            "totalFiles": 7 if pr["number"] == 101 else 3,
-            "filesTruncated": pr["number"] == 101,
+            "files": files,
+            "totalFiles": total_files,
+            "filesTruncated": files_truncated,
             "labels": labels,
-            "assignees": ["machadoah"] if pr["number"] == 101 else ["marina"],
+            "assignees": assignees,
             "mergeMethods": ["squash", "rebase"] if pr["number"] == 101 else ["squash", "merge"],
         }
     raise HelperError("not_found", "demo pull request not found")
@@ -4338,8 +4648,10 @@ def cmd_detail(args):
         raise HelperError("bad_request", "invalid repository or number")
     if getattr(args, "demo", False):
         demo_pr = demo_detail(repo, number)
-        demo_pr["host"] = "github.com"
-        demo_pr["local"] = local_repo_info(repo, "github.com", "github", "", 0)
+        demo_host = demo_scenario_host()
+        demo_pr["host"] = demo_host
+        demo_pr = rewrite_demo_host(demo_pr, demo_host)
+        demo_pr["local"] = local_repo_info(repo, demo_host, "github", "", 0)
         return {"ok": True, "pr": demo_pr}
     platform = valid_platform(getattr(args, "platform", "") or "github")
     if not platform:
@@ -4750,28 +5062,53 @@ def parse_issue(raw, repo, host="github.com"):
 
 
 def demo_issue(repo, number):
-    if repo != "machadoah/dotfiles" or number != 12:
-        raise HelperError("not_found", "demo issue not found")
-    return {
-        "platform": "github",
-        "host": "github.com",
-        "repo": repo,
-        "number": number,
-        "title": "Clean up shell aliases",
-        "url": "https://github.com/machadoah/dotfiles/issues/12",
-        "body": "Remove aliases that moved to the Omarchy defaults and keep the local overrides documented.",
-        "state": "OPEN",
-        "isPrivate": False,
-        "author": "machadoah",
-        "createdAt": demo_time(200),
-        "updatedAt": demo_time(52),
-        "labels": ["cleanup", "shell"],
-        "assignees": ["machadoah"],
-        "comments": [
-            {"author": "machadoah", "body": "I will keep only the local overrides.", "createdAt": demo_time(60)}
-        ],
-        "commentsTotal": 1,
-    }
+    host = demo_scenario_host()
+    if repo == "machadoah/dotfiles" and number == 12:
+        issue = {
+            "platform": "github",
+            "host": host,
+            "repo": repo,
+            "number": number,
+            "title": "Clean up shell aliases",
+            "url": canonical_item_url(repo, number, "issue", host),
+            "body": "Remove aliases that moved to the Omarchy defaults and keep the local overrides documented.",
+            "state": "OPEN",
+            "isPrivate": False,
+            "author": "machadoah",
+            "createdAt": demo_time(200),
+            "updatedAt": demo_time(52),
+            "labels": ["cleanup", "shell"],
+            "assignees": ["machadoah"],
+            "comments": [
+                {"author": "machadoah", "body": "I will keep only the local overrides.", "createdAt": demo_time(60)}
+            ],
+            "commentsTotal": 1,
+        }
+        return issue
+    if DEMO_SCENARIO in ("large-inbox", "stress"):
+        issue = {
+            "platform": "github",
+            "host": host,
+            "repo": repo,
+            "number": number,
+            "title": "Issue de estresse %s#%d — validação de fluxo" % (repo, number),
+            "url": canonical_item_url(repo, number, "issue", host),
+            "body": "Corpo de issue de demonstração com acentuação, texto longo e vários comentários para testar o detalhe.",
+            "state": "OPEN" if number % 3 != 0 else "CLOSED",
+            "isPrivate": number % 7 == 0,
+            "author": "machadoah",
+            "createdAt": demo_time(200),
+            "updatedAt": demo_time(number % 60),
+            "labels": ["demo", "stress", "bug"],
+            "assignees": ["machadoah", "marina"],
+            "comments": [
+                {"author": "marina", "body": "Comentário de demonstração %d" % (index + 1), "createdAt": demo_time(index + 1)}
+                for index in range(3)
+            ],
+            "commentsTotal": 3,
+        }
+        return issue
+    raise HelperError("not_found", "demo issue not found")
 
 
 def cmd_issue_detail(args):
@@ -5119,7 +5456,25 @@ def parse_patch_lines(patch, limit=800):
 def demo_file_diff(repo, number, path):
     if not valid_code_path(path):
         raise HelperError("bad_request", "invalid file path")
-    if path.endswith(".gitkeep"):
+    if DEMO_SCENARIO in ("large-pr", "stress") and (
+        number == 107 or path.startswith("src/large/") or "Fundação" in path
+    ):
+        chunks = []
+        for hunk in range(8):
+            start = 1 + hunk * 60
+            chunks.append("@@ -%d,45 +%d,50 @@" % (start, start))
+            for line in range(45):
+                absolute = start + line
+                if line % 9 == 4:
+                    chunks.append("-old line %03d — validação anterior" % absolute)
+                elif line % 9 == 5:
+                    chunks.append("+new line %03d — validação atualizada com acentuação" % absolute)
+                elif line % 9 == 6:
+                    chunks.append("+extra guard %03d" % absolute)
+                else:
+                    chunks.append(" context line %03d for %s" % (absolute, path))
+        patch = "\n".join(chunks) + "\n"
+    elif path.endswith(".gitkeep"):
         patch = "@@ -0,0 +1,0 @@\n"
     elif path.endswith("main.go"):
         patch = (
@@ -6326,6 +6681,7 @@ def build_parser():
         subparser.add_argument("--platform", default="github")
         subparser.add_argument("--host", default="")
         subparser.add_argument("--account", default="")
+        subparser.add_argument("--demo-scenario", default="")
         return subparser
 
     list_cmd = with_identity(sub.add_parser("list"))
@@ -6575,6 +6931,10 @@ def main(argv=None):
             raw_argv = [arg for arg in raw_argv if arg != "--demo"]
         args = build_parser().parse_args(raw_argv)
         args.demo = demo
+        global DEMO_SCENARIO
+        DEMO_SCENARIO = valid_demo_scenario(
+            getattr(args, "demo_scenario", "") or os.environ.get("OMARCHY_PRS_DEMO_SCENARIO", "")
+        )
         if getattr(args, "streaming", False):
             return int(args.handler(args) or 0)
         result = args.handler(args)
