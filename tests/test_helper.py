@@ -3312,6 +3312,12 @@ class HelperTest(unittest.TestCase):
                 "additions": 2,
                 "deletions": 1,
                 "patch": "@@ -10,2 +10,3 @@\n context\n-old line\n+new line\n+extra\n",
+            }, {
+                "filename": "03 - Fundação/01 - Entendendo a primeira linha/main.go",
+                "status": "added",
+                "additions": 3,
+                "deletions": 0,
+                "patch": "@@ -0,0 +1,3 @@\n+package main\n+// ok\n+func main() {}\n",
             }],
         })
         parsed = self.run_helper("detail", "--repo", "acme/app", "--number", "12")
@@ -3332,6 +3338,20 @@ class HelperTest(unittest.TestCase):
         added = [line for line in diff["file"]["lines"] if line["kind"] == "add"][0]
         self.assertEqual(added["newLine"], 11)
         self.assertEqual(added["text"], "new line")
+        unicode_diff = self.run_helper(
+            "file-diff", "--repo", "acme/app", "--number", "12",
+            "--path", "03 - Fundação/01 - Entendendo a primeira linha/main.go",
+        )
+        self.assertTrue(unicode_diff["ok"])
+        self.assertEqual(unicode_diff["file"]["path"], "03 - Fundação/01 - Entendendo a primeira linha/main.go")
+        self.assertEqual(unicode_diff["file"]["changeType"], "ADDED")
+        self.assertEqual(unicode_diff["file"]["lines"][1]["kind"], "add")
+        unicode_inline = self.run_helper(
+            "inline-comment", "--repo", "acme/app", "--number", "12",
+            "--path", "03 - Fundação/01 - Entendendo a primeira linha/main.go",
+            "--line", "2", "--commit", "a" * 40, "--body", "ok",
+        )
+        self.assertTrue(unicode_inline["ok"])
         missing_file = self.run_helper(
             "file-diff", "--repo", "acme/app", "--number", "12", "--path", "src/missing.py"
         )

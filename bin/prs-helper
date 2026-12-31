@@ -5049,7 +5049,19 @@ def cmd_dismiss_review(args):
     return {"ok": True, "message": "Review dismissed"}
 
 
-INLINE_PATH_RE = re.compile(r"^[A-Za-z0-9._@+ -]{1,300}(?:/[A-Za-z0-9._@+ -]{1,300})*$")
+def valid_code_path(value):
+    text = "" if value is None else str(value).strip()
+    if not text or len(text) > 300:
+        return ""
+    if text.startswith("/") or text.endswith("/") or "\\" in text:
+        return ""
+    if re.search(r"[\x00-\x1f\x7f]", text) or BIDI_RE.search(text):
+        return ""
+    parts = text.split("/")
+    for part in parts:
+        if part in ("", ".", "..") or len(part) > 200:
+            return ""
+    return text
 
 
 def clean_code_line(value, limit=400):
@@ -5105,7 +5117,7 @@ def parse_patch_lines(patch, limit=800):
 
 
 def demo_file_diff(repo, number, path):
-    if not INLINE_PATH_RE.match(path):
+    if not valid_code_path(path):
         raise HelperError("bad_request", "invalid file path")
     if path.endswith(".gitkeep"):
         patch = "@@ -0,0 +1,0 @@\n"
@@ -5145,10 +5157,10 @@ def demo_file_diff(repo, number, path):
 def cmd_file_diff(args):
     repo = valid_repo(getattr(args, "repo", ""))
     number = valid_number(getattr(args, "number", ""))
-    path = str(getattr(args, "path", "") or "").strip()
+    path = valid_code_path(getattr(args, "path", ""))
     if not repo or not number:
         raise HelperError("bad_request", "invalid repository or number")
-    if not path or ".." in path.split("/") or path.startswith("/") or not INLINE_PATH_RE.match(path):
+    if not path:
         raise HelperError("bad_request", "invalid file path")
     if getattr(args, "demo", False):
         return {"ok": True, "file": demo_file_diff(repo, number, path)}
@@ -5239,8 +5251,8 @@ def cmd_inline_comment(args):
     number = valid_number(getattr(args, "number", ""))
     if not repo or not number:
         raise HelperError("bad_request", "invalid repository or number")
-    path = str(getattr(args, "path", "") or "").strip()
-    if not path or ".." in path.split("/") or path.startswith("/") or not INLINE_PATH_RE.match(path):
+    path = valid_code_path(getattr(args, "path", ""))
+    if not path:
         raise HelperError("bad_request", "invalid file path")
     try:
         line = int(getattr(args, "line", 0) or 0)

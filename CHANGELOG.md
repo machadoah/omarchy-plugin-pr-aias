@@ -3,6 +3,15 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.3.2] - 2026-12-31
+
+### Fixed
+
+- File diff and inline comment paths now accept Unicode/accents, spaces and
+  other valid Git paths (for example `03 - Fundação/01 - Entendendo a primeira
+  linha/main.go`) while still rejecting traversal (`..`), absolute paths,
+  backslashes and control/bidi characters.
+
 ## [0.3.1] - 2026-12-31
 
 ### Added
