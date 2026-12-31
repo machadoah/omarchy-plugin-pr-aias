@@ -7,7 +7,7 @@ import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
-// PRs panel: bar data, keyboard-driven list, on-demand PR detail and
+// PRaias panel: bar data, keyboard-driven list, on-demand PR detail and
 // confirm-first merge / close / approve actions. All GitHub traffic goes
 // through bin/prs-helper using the user's existing gh CLI login.
 Panel {
@@ -171,17 +171,29 @@ Panel {
   // ---- State -------------------------------------------------------------
 
   property var data: null
+  property var extras: null
+  property bool extrasLoading: false
+  property bool insightsOpen: false
   property string sortMode: "status"
   property string groupBy: "owner"
   property string searchQuery: ""
   property bool searchEditing: false
   property string filterKey: "all"
+  property string inboxReasonFilter: ""
+  property string inboxTypeFilter: ""
   property bool filterOpen: false
   property int filterCursor: 0
   property bool settingsOpen: false
   property int settingsCursor: 0
   property string selectedId: ""
   property bool detailOpen: false
+  property bool issueOpen: false
+  property string issueKey: ""
+  property var issueDetail: null
+  property bool issueLoading: false
+  property string issueError: ""
+  property string issueComposeMode: ""
+  property string issueComposeText: ""
   property bool detailLoading: false
   property string detailKey: ""
   property string detailRequestKey: ""
@@ -203,6 +215,9 @@ Panel {
   property string composeMode: ""
   property string composeText: ""
   property string manageKind: "label"
+  property int inlineFileIndex: 0
+  property int composeInlineLine: 1
+  property string composeTargetReviewId: ""
   property bool composeEditing: false
   property bool autoMerge: false
   property int methodIndex: 0
@@ -212,6 +227,8 @@ Panel {
   property string undoThreadId: ""
   property bool undoAvailable: false
   property string pendingInboxThreadId: ""
+  property string pendingActionRepo: ""
+  property int pendingActionRunId: 0
   property string replyThreadId: ""
   property string replyThreadPath: ""
   property int replyThreadLine: 0
@@ -246,16 +263,20 @@ Panel {
     focusMode: focusMode,
     focusOwners: focusRules
   })
+  readonly property var inboxFilterOptions: ({
+    reason: inboxReasonFilter,
+    type: inboxTypeFilter
+  })
   readonly property var scopedNotifications: Model.filterVisible(
-    Model.filterByOwner(rawInbox.notifications || [], filterKey),
+    Model.filterInbox(Model.filterByOwner(rawInbox.notifications || [], filterKey), inboxFilterOptions),
     { hidden: hiddenRules, focusMode: focusMode, focusOwners: focusRules }
   )
   readonly property var scopedMentions: Model.filterVisible(
-    Model.filterByOwner(rawInbox.mentions || [], filterKey),
+    Model.filterInbox(Model.filterByOwner(rawInbox.mentions || [], filterKey), inboxFilterOptions),
     { hidden: hiddenRules, focusMode: focusMode, focusOwners: focusRules }
   )
   readonly property var scopedAssigned: Model.filterVisible(
-    Model.filterByOwner(rawInbox.assigned || [], filterKey),
+    Model.filterInbox(Model.filterByOwner(rawInbox.assigned || [], filterKey), inboxFilterOptions),
     { hidden: hiddenRules, focusMode: focusMode, focusOwners: focusRules }
   )
   readonly property var scopedRecent: Model.filterVisible(
@@ -298,6 +319,10 @@ Panel {
       notifications: notificationsSorted,
       mentions: mentionsSorted,
       assigned: assignedSorted
+    },
+    extras: {
+      actions: extras && extras.actions ? Model.filterByQuery(extras.actions.items, searchQuery) : [],
+      alerts: extras && extras.alerts ? Model.filterByQuery(extras.alerts.items, searchQuery) : []
     }
   })
   readonly property var summary: Model.summary(
@@ -325,7 +350,7 @@ Panel {
   }
   readonly property bool barActive: summary.active
   readonly property string barTooltip: {
-    if (errorCode !== "" && !data) return "PRs · " + strings.t("error." + errorCode)
+    if (errorCode !== "" && !data) return "PRaias · " + strings.t("error." + errorCode)
     if (!data) return loading ? strings.t("bar.loading") : strings.t("app.tooltip")
     var parts = []
     var s = root.summary
@@ -334,7 +359,7 @@ Panel {
     if (s.notificationsCount > 0) parts.push(strings.t("bar.unread").arg(Commons.I18n.formatNumber(s.notificationsCount)))
     if (s.running > 0) parts.push(strings.t("bar.running").arg(Commons.I18n.formatNumber(s.running)))
     if (parts.length === 0) parts.push(strings.t("bar.idle"))
-    var line = "PRs · "
+    var line = "PRaias · "
     var prefix = []
     if (root.filterKey !== "all") prefix.push(strings.t("filter.button").arg(root.filterLabel))
     if (root.focusMode) prefix.push(strings.t("focus.badge"))
@@ -397,6 +422,21 @@ Panel {
     if (root.rawInbox && root.rawInbox.warning) {
       parts.push(strings.t("inbox.warning").arg(strings.t("error." + root.rawInbox.warning)))
     }
+    if (root.inboxReasonFilter !== "" || root.inboxTypeFilter !== "") {
+      var inboxParts = []
+      if (root.inboxReasonFilter !== "") inboxParts.push("reason=" + root.inboxReasonFilter)
+      if (root.inboxTypeFilter !== "") inboxParts.push("type=" + root.inboxTypeFilter)
+      parts.push(strings.t("inbox.filter").arg(inboxParts.join(" · ")))
+    }
+    if (root.extras) {
+      if (root.extras.actions && root.extras.actions.items.length > 0) {
+        parts.push(strings.t("actions.footer").arg(Commons.I18n.formatNumber(root.extras.actions.items.length)))
+      }
+      if (root.extras.alerts && root.extras.alerts.total > 0) {
+        parts.push(strings.t("alerts.footer").arg(Commons.I18n.formatNumber(root.extras.alerts.total)))
+      }
+      if (root.extras.warning) parts.push(strings.t("insights.warning").arg(strings.t("error." + root.extras.warning)))
+    }
     if (root.queryFooterText !== "") parts.push(root.queryFooterText)
     return parts.join(" · ")
   }
@@ -427,6 +467,11 @@ Panel {
       }
     }
     return out
+  }
+  readonly property var selectedInlineFile: {
+    if (!detail || !detail.files || detail.files.length === 0) return null
+    var index = Math.max(0, Math.min(inlineFileIndex, detail.files.length - 1))
+    return detail.files[index]
   }
   readonly property var selectedThread: {
     if (!detail || !detail.threads || detail.threads.length === 0) return null
@@ -459,8 +504,14 @@ Panel {
 
   function close() {
     root.cancelConfirm()
+    root.issueOpen = false
+    root.issueKey = ""
+    root.issueDetail = null
+    root.issueComposeMode = ""
+    root.issueComposeText = ""
     root.filterOpen = false
     root.settingsOpen = false
+    root.insightsOpen = false
     root.resetSearchState()
     root.resetComposeState()
     root.toast = ""
@@ -498,8 +549,14 @@ Panel {
 
   onOpenedChanged: if (!root.opened) {
     root.cancelConfirm()
+    root.issueOpen = false
+    root.issueKey = ""
+    root.issueDetail = null
+    root.issueComposeMode = ""
+    root.issueComposeText = ""
     root.filterOpen = false
     root.settingsOpen = false
+    root.insightsOpen = false
     root.resetSearchState()
     root.resetComposeState()
     root.toast = ""
@@ -543,6 +600,29 @@ Panel {
     if (forced && root.detailOpen && !root.detailLoading) root.fetchDetail()
   }
 
+  function fetchExtras(force) {
+    if (extrasProc.running) return
+    root.extrasLoading = true
+    var cmd = ["python3", root.helperPath]
+    if (root.demoMode) cmd.push("--demo")
+    cmd = cmd.concat([
+      "extras",
+      "--cache-seconds", force === true ? "0" : "300",
+      "--platform", root.platformSetting,
+      "--host", root.hostSetting,
+      "--account", root.accountSetting
+    ])
+    if (force === true) cmd.push("--force")
+    extrasProc.command = cmd
+    extrasProc.running = true
+  }
+
+  function handleExtras(raw) {
+    root.extrasLoading = false
+    var result = Model.parseExtras(raw, root.hostSetting, root.platformSetting)
+    if (result.ok) root.extras = result.data
+  }
+
   function handleList(raw) {
     root.loading = false
     var result = Model.parseList(raw)
@@ -567,6 +647,7 @@ Panel {
     root.ensureFilterValid()
     root.ensureSelection()
     if (root.detailOpen && !root.detailLoading && !root.actionRunning) root.fetchDetail()
+    root.fetchExtras(false)
     root.handleEvents(result.data.events, result.data.eventsMore)
     if (root.refreshPending) {
       root.refreshPending = false
@@ -580,10 +661,15 @@ Panel {
     if (ids.length === 0) {
       root.selectedId = ""
       if (root.detailOpen) root.closeDetail()
+      if (root.issueOpen) root.closeIssue()
       return
     }
     if (root.detailOpen) {
       if (ids.indexOf(root.detailKey) < 0) root.closeDetail()
+      return
+    }
+    if (root.issueOpen) {
+      if (ids.indexOf(root.selectedId) < 0) root.closeIssue()
       return
     }
     if (ids.indexOf(root.selectedId) < 0) root.selectedId = ids[0]
@@ -646,7 +732,7 @@ Panel {
   }
 
   function sendNotification(title, body) {
-    Util.execArgv(["notify-send", "-a", "PRs", title, body])
+    Util.execArgv(["notify-send", "-a", "PRaias", title, body])
   }
 
   // ---- Formatting helpers -------------------------------------------------
@@ -659,6 +745,8 @@ Panel {
 
   function statusText(pr) {
     if (!pr) return ""
+    if (pr.action === true) return strings.t("actions.state." + (pr.actionState || "none"))
+    if (pr.alert === true) return strings.t("alerts.severity." + (pr.severity || "medium"))
     if (pr.recent === true) return strings.t(pr.merged ? "recent.merged" : "recent.closed")
     if (pr.inbox === true) return strings.t("inbox.type." + (pr.type || "other"))
     if (pr.status === "failing") {
@@ -693,6 +781,18 @@ Panel {
 
   function prMeta(pr, section) {
     if (!pr) return ""
+    if (pr.action === true) {
+      var actionParts = [pr.repo]
+      if (pr.workflow !== "") actionParts.push(pr.workflow)
+      if (pr.branch !== "") actionParts.push(pr.branch)
+      actionParts.push(strings.t("pr.updated").arg(root.ageText(pr.updatedAt)))
+      return actionParts.join(" · ")
+    }
+    if (pr.alert === true) {
+      var alertParts = [pr.repo, strings.t("alerts.kind." + (pr.alertKind || "dependabot"))]
+      alertParts.push(strings.t("pr.updated").arg(root.ageText(pr.updatedAt)))
+      return alertParts.join(" · ")
+    }
     if (pr.recent === true) {
       var recentParts = [pr.repo + "#" + Commons.I18n.formatNumber(pr.number)]
       recentParts.push(strings.t(pr.merged ? "recent.merged" : "recent.closed"))
@@ -806,13 +906,53 @@ Panel {
     if (root.actionKind === "docket-drain" || root.actionKind === "docket-undrain") {
       return strings.t("action.saving")
     }
-    if (root.actionKind === "local-open" || root.actionKind === "local-checkout") {
+    if (root.actionKind === "local-open" || root.actionKind === "local-checkout"
+        || root.actionKind === "issue-comment" || root.actionKind === "issue-add-label"
+        || root.actionKind === "issue-add-assignee" || root.actionKind === "issue-remove-label"
+        || root.actionKind === "issue-remove-assignee" || root.actionKind === "issue-close"
+        || root.actionKind === "issue-reopen" || root.actionKind === "inline-comment"
+        || root.actionKind === "dismiss-review" || root.actionKind === "action-rerun"
+        || root.actionKind === "action-cancel" || root.actionKind === "unsubscribe-thread") {
       return strings.t("action.saving")
     }
     return ""
   }
 
+  function startActionConfirm(mode) {
+    var target = root.selectedPr
+    if (!target || target.action !== true || root.actionRunning) return
+    if (mode === "action-cancel" && target.actionState !== "running") return
+    root.cancelConfirm()
+    root.pendingActionRepo = target.repo
+    root.pendingActionRunId = target.runId
+    root.confirmValue = target.repo + "#" + String(target.runId)
+    root.confirmMode = mode
+    Qt.callLater(function() { root.scrollToBottom() })
+  }
+
   function confirmText() {
+    if (root.confirmMode === "issue-close" || root.confirmMode === "issue-reopen") {
+      return strings.t(root.confirmMode === "issue-close" ? "confirm.issue_close" : "confirm.issue_reopen")
+        .arg(root.issueDetail ? root.issueDetail.repo : "")
+        .arg(root.issueDetail ? Commons.I18n.formatNumber(root.issueDetail.number) : "")
+    }
+    if (root.confirmMode === "issue-remove-label" || root.confirmMode === "issue-remove-assignee") {
+      return strings.t(root.confirmMode === "issue-remove-label" ? "confirm.issue_remove_label" : "confirm.issue_remove_assignee")
+        .arg(root.confirmValue)
+        .arg(root.issueDetail ? root.issueDetail.repo : "")
+        .arg(root.issueDetail ? Commons.I18n.formatNumber(root.issueDetail.number) : "")
+    }
+    if (root.confirmMode === "action-rerun") {
+      return strings.t("confirm.action_rerun").arg(root.pendingActionRepo).arg(Commons.I18n.formatNumber(root.pendingActionRunId))
+    }
+    if (root.confirmMode === "action-cancel") {
+      return strings.t("confirm.action_cancel").arg(root.pendingActionRepo).arg(Commons.I18n.formatNumber(root.pendingActionRunId))
+    }
+    if (root.confirmMode === "unsubscribe-thread") {
+      var muted = root.notificationByThreadId(root.confirmValue)
+      var mutedLabel = muted ? muted.repo + "#" + Commons.I18n.formatNumber(muted.number) : ""
+      return strings.t("confirm.unsubscribe").arg(mutedLabel)
+    }
     if (root.confirmMode === "mark-read") {
       var notif = root.notificationByThreadId(root.confirmValue)
       var notifLabel = notif ? notif.repo + "#" + Commons.I18n.formatNumber(notif.number) : ""
@@ -835,6 +975,9 @@ Panel {
     }
     if (root.confirmMode === "approve") {
       return strings.t("confirm.approve").arg(d.repo).arg(Commons.I18n.formatNumber(d.number))
+    }
+    if (root.confirmMode === "unapprove") {
+      return strings.t("confirm.unapprove").arg(d.repo).arg(Commons.I18n.formatNumber(d.number))
     }
     if (root.confirmMode === "local-open") {
       return strings.t("confirm.local_open").arg(root.confirmValue)
@@ -859,7 +1002,7 @@ Panel {
     if (root.confirmMode === "resolve-thread" || root.confirmMode === "unresolve-thread") {
       var targetLabel = root.threadLabel(root.confirmValue)
       if (targetLabel === "") targetLabel = d.repo + "#" + Commons.I18n.formatNumber(d.number)
-      return strings.t("confirm." + root.confirmMode).arg(targetLabel)
+      return strings.t("confirm." + root.confirmMode.replace("-", "_")).arg(targetLabel)
     }
     return ""
   }
@@ -872,7 +1015,9 @@ Panel {
 
   function confirmHint() {
     if (root.confirmMode === "") return ""
-    return root.mirrorArrows(strings.t("confirm.hint." + root.confirmMode))
+    var key = root.confirmMode
+    if (key === "action-rerun" || key === "action-cancel" || key === "unsubscribe-thread" || key.indexOf("issue-") === 0) key = "mark-read"
+    return root.mirrorArrows(strings.t("confirm.hint." + key))
   }
 
   // ---- Navigation and actions --------------------------------------------
@@ -893,7 +1038,7 @@ Panel {
   }
 
   function moveSelection(dy) {
-    if (root.detailOpen || dy === 0) return
+    if (root.detailOpen || root.issueOpen || dy === 0) return
     var next = Model.nextId(root.rowsData, root.selectedId, dy)
     if (next !== "" && next !== root.selectedId) {
       root.selectedId = next
@@ -913,6 +1058,18 @@ Panel {
     var index = order.indexOf(root.groupBy)
     root.groupBy = order[(index + 1) % order.length]
     root.persistSetting("groupBy", root.groupBy)
+  }
+
+  function cycleInboxReason() {
+    var order = ["", "mention", "assign", "review_requested", "ci_activity", "author", "comment", "team_mention"]
+    var index = order.indexOf(root.inboxReasonFilter)
+    root.inboxReasonFilter = order[(index + 1) % order.length]
+  }
+
+  function cycleInboxType() {
+    var order = ["", "pr", "issue"]
+    var index = order.indexOf(root.inboxTypeFilter)
+    root.inboxTypeFilter = order[(index + 1) % order.length]
   }
 
   function toggleFocusMode() {
@@ -955,6 +1112,7 @@ Panel {
 
   function openSearch() {
     if (root.detailOpen) root.closeDetail()
+    if (root.issueOpen) root.closeIssue()
     root.filterOpen = false
     root.settingsOpen = false
     root.searchEditing = true
@@ -1006,6 +1164,18 @@ Panel {
     if (root.composeMode === "manage") {
       return strings.t("compose.manage_" + root.manageKind).arg(args[0]).arg(args[1])
     }
+    if (root.composeMode === "inline-comment") {
+      var inlineFile = root.selectedInlineFile
+      return strings.t("compose.inline_comment")
+        .arg(inlineFile ? inlineFile.path : "")
+        .arg(Commons.I18n.formatNumber(root.composeInlineLine))
+    }
+    if (root.composeMode === "dismiss-review") {
+      return strings.t("compose.dismiss_review").arg(args[0]).arg(args[1])
+    }
+    if (root.composeMode === "approve-comment") {
+      return strings.t("compose.approve_comment").arg(args[0]).arg(args[1])
+    }
     return ""
   }
 
@@ -1014,6 +1184,9 @@ Panel {
     if (root.composeMode === "edit-body") return strings.t("compose.body_placeholder")
     if (root.composeMode === "reply-thread") return strings.t("compose.reply_placeholder")
     if (root.composeMode === "manage") return strings.t("compose.add_" + root.manageKind + "_placeholder")
+    if (root.composeMode === "inline-comment") return strings.t("compose.inline_placeholder")
+    if (root.composeMode === "dismiss-review") return strings.t("compose.dismiss_placeholder")
+    if (root.composeMode === "approve-comment") return strings.t("compose.approve_placeholder")
     return strings.t(root.composeMode === "comment" ? "compose.comment_placeholder" : "compose.changes_placeholder")
   }
 
@@ -1025,13 +1198,23 @@ Panel {
 
   function composeMultiline() {
     return root.composeMode === "edit-body" || root.composeMode === "reply-thread"
+      || root.composeMode === "inline-comment"
   }
 
   function startCompose(mode) {
     if (!root.detail || root.actionRunning) return
     if (mode !== "comment" && mode !== "request-changes" && mode !== "edit-title"
-        && mode !== "edit-body" && mode !== "reply-thread" && mode !== "manage") return
-    if ((mode === "comment" || mode === "request-changes") && !root.canApprove) return
+        && mode !== "edit-body" && mode !== "reply-thread" && mode !== "manage"
+        && mode !== "inline-comment" && mode !== "dismiss-review" && mode !== "approve-comment") return
+    if ((mode === "comment" || mode === "request-changes" || mode === "approve-comment") && !root.canApprove) return
+    if (mode === "inline-comment" && !root.selectedInlineFile) return
+    if (mode === "dismiss-review") {
+      var review = root.dismissibleReview()
+      if (!review) return
+      root.composeTargetReviewId = review.id
+    } else {
+      root.composeTargetReviewId = ""
+    }
     if (mode === "reply-thread") {
       var thread = root.selectedThread
       if (!thread) return
@@ -1046,6 +1229,7 @@ Panel {
     root.cancelConfirm()
     root.composeMode = mode
     if (mode === "manage") root.manageKind = "label"
+    if (mode === "inline-comment") root.composeInlineLine = 1
     root.composeText = mode === "edit-title"
       ? root.detail.title
       : (mode === "edit-body" ? root.detail.body : "")
@@ -1108,10 +1292,21 @@ Panel {
     })
   }
 
+  function dismissibleReview() {
+    if (!root.detail || !root.detail.reviewDetails) return null
+    for (var i = 0; i < root.detail.reviewDetails.length; i++) {
+      var review = root.detail.reviewDetails[i]
+      if (review.id && review.state !== "DISMISSED" && review.state !== "PENDING") return review
+    }
+    return null
+  }
+
   function resetComposeState() {
     root.composeMode = ""
     root.composeText = ""
     root.manageKind = "label"
+    root.composeTargetReviewId = ""
+    root.composeInlineLine = 1
     root.replyThreadId = ""
     root.replyThreadPath = ""
     root.replyThreadLine = 0
@@ -1167,8 +1362,52 @@ Panel {
         return
       }
       if (root.replyThreadId === "") return
-      args = ["reply-thread", "--thread-id", root.replyThreadId, "--body", root.composeText]
+      args = [
+        "reply-thread", "--thread-id", root.replyThreadId, "--body", root.composeText,
+        "--repo", root.detail.repo, "--number", String(root.detail.number)
+      ]
       root.runAction("reply-thread", args)
+      root.finishCompose()
+      return
+    } else if (mode === "inline-comment") {
+      if (!root.selectedInlineFile) return
+      if (root.composeText.trim() === "") {
+        root.showToast(strings.t("compose.empty"), true)
+        return
+      }
+      if (root.composeText.length > 2000) {
+        root.showToast(strings.t("compose.body_long"), true)
+        return
+      }
+      args = [
+        "inline-comment", "--repo", root.detail.repo, "--number", String(root.detail.number),
+        "--path", root.selectedInlineFile.path,
+        "--line", String(root.composeInlineLine),
+        "--commit", root.detail.headSha,
+        "--body", root.composeText
+      ]
+      root.runAction("inline-comment", args)
+      root.finishCompose()
+      return
+    } else if (mode === "dismiss-review") {
+      if (root.composeTargetReviewId === "") return
+      args = [
+        "dismiss-review", "--review-id", root.composeTargetReviewId,
+        "--message", root.composeText, "--confirm"
+      ]
+      root.runAction("dismiss-review", args)
+      root.finishCompose()
+      return
+    } else if (mode === "approve-comment") {
+      if (root.composeText.length > 2000) {
+        root.showToast(strings.t("compose.body_long"), true)
+        return
+      }
+      args = [
+        "approve", "--repo", root.detail.repo, "--number", String(root.detail.number),
+        "--body", root.composeText
+      ]
+      root.runAction("approve", args)
       root.finishCompose()
       return
     } else if (mode === "manage") {
@@ -1218,6 +1457,7 @@ Panel {
       return
     }
     root.settingsOpen = false
+    root.insightsOpen = false
     if (root.searchEditing) root.finishSearchEdit()
     root.filterCursor = root.filterOptionIndex(root.filterKey)
     root.filterOpen = true
@@ -1259,6 +1499,7 @@ Panel {
       return
     }
     root.filterOpen = false
+    root.insightsOpen = false
     if (root.searchEditing) root.finishSearchEdit()
     if (root.settingsCursor < 0 || root.settingsCursor >= root.settingsItems().length) root.settingsCursor = 0
     root.settingsOpen = true
@@ -1450,6 +1691,23 @@ Panel {
     if (unread <= 0) return
     root.confirmMode = "mark-all-read"
     root.confirmValue = ""
+    root.toast = ""
+    Qt.callLater(function() { root.scrollToTop() })
+  }
+
+  function startUnsubscribeConfirm() {
+    var pr = root.selectedPr
+    if (root.platformSetting === "gitlab") {
+      root.showToast(strings.t("error.not_supported"), true)
+      return
+    }
+    if (!pr || pr.inbox !== true || pr.kind !== "notification"
+        || !pr.threadId || root.actionRunning) {
+      root.showToast(strings.t("inbox.select_notification"), true)
+      return
+    }
+    root.confirmMode = "unsubscribe-thread"
+    root.confirmValue = String(pr.threadId)
     root.toast = ""
     Qt.callLater(function() { root.scrollToTop() })
   }
@@ -1694,6 +1952,7 @@ Panel {
       root.bar.shell.updateEntryInline(root.moduleName, entry)
     root.closeDetail()
     root.data = null
+    root.extras = null
     root.errorCode = ""
     root.errorDetail = ""
     root.selectedId = ""
@@ -1713,7 +1972,11 @@ Panel {
 
   function openDetailFor(pr) {
     if (!pr) return
-    if (pr.inbox === true || pr.recent === true) {
+    if (pr.inbox === true && pr.type === "issue" && root.platformSetting !== "gitlab") {
+      root.openIssueFor(pr)
+      return
+    }
+    if (pr.inbox === true || pr.recent === true || pr.action === true || pr.alert === true) {
       root.actionOpenFor(pr)
       return
     }
@@ -1729,6 +1992,117 @@ Panel {
     if (!root.detail || root.detail.repo + "#" + root.detail.number !== pr.id) root.detail = null
     root.fetchDetail()
     Qt.callLater(function() { root.scrollToTop() })
+  }
+
+  function openIssueFor(pr) {
+    if (!pr || root.platformSetting === "gitlab") return
+    root.searchEditing = false
+    root.selectedId = pr.id
+    root.issueOpen = true
+    root.issueKey = pr.repo + "#" + String(pr.number)
+    root.issueDetail = null
+    root.issueError = ""
+    root.issueComposeMode = ""
+    root.issueComposeText = ""
+    root.cancelConfirm()
+    root.fetchIssue()
+    Qt.callLater(function() { root.scrollToTop() })
+  }
+
+  function closeIssue() {
+    root.issueOpen = false
+    root.issueKey = ""
+    root.issueDetail = null
+    root.issueError = ""
+    root.issueLoading = false
+    root.issueComposeMode = ""
+    root.issueComposeText = ""
+    root.cancelConfirm()
+    Qt.callLater(function() { root.revealRow(root.selectedId) })
+  }
+
+  function fetchIssue() {
+    var parts = String(root.issueKey || "").split("#")
+    if (parts.length !== 2) return
+    if (issueProc.running) return
+    root.issueLoading = true
+    root.issueError = ""
+    var cmd = ["python3", root.helperPath]
+    if (root.demoMode) cmd.push("--demo")
+    cmd = cmd.concat([
+      "issue-detail", "--repo", parts[0], "--number", parts[1],
+      "--platform", root.platformSetting,
+      "--host", root.hostSetting, "--account", root.accountSetting
+    ])
+    issueProc.command = cmd
+    issueProc.running = true
+  }
+
+  function handleIssue(raw) {
+    root.issueLoading = false
+    var result = Model.parseIssue(raw)
+    if (result.ok) {
+      root.issueDetail = result.issue
+      root.issueError = ""
+    } else {
+      root.issueError = result.error
+    }
+  }
+
+  function startIssueCompose(mode) {
+    if (!root.issueDetail || root.actionRunning) return
+    root.cancelConfirm()
+    root.issueComposeMode = mode
+    root.issueComposeText = ""
+    var content = panel.loadedContent
+    if (content && content.focusIssueComposeField) Qt.callLater(function() { content.focusIssueComposeField() })
+  }
+
+  function submitIssueCompose() {
+    if (!root.issueDetail || root.actionRunning || root.issueComposeMode === "") return
+    var d = root.issueDetail
+    var body = root.issueComposeText.trim()
+    var mode = root.issueComposeMode
+    if (mode === "issue-comment") {
+      if (body === "") {
+        root.showToast(strings.t("compose.empty"), true)
+        return
+      }
+      root.runAction("issue-comment", [
+        "issue-comment", "--repo", d.repo, "--number", String(d.number), "--body", root.issueComposeText
+      ])
+    } else if (mode === "issue-add-label") {
+      if (body === "") {
+        root.showToast(strings.t("compose.empty_value"), true)
+        return
+      }
+      if (body.length > 50 || body.charAt(0) === "-" || /[\u0000-\u001f\u007f]/.test(body)) {
+        root.showToast(strings.t("compose.invalid_label"), true)
+        return
+      }
+      root.runAction("issue-add-label", [
+        "issue-edit", "--repo", d.repo, "--number", String(d.number), "--add-label", body
+      ])
+    } else if (mode === "issue-add-assignee") {
+      if (body === "" || body.length > 120
+          || !/^(?:[A-Za-z0-9-]{1,39}(?:\/[A-Za-z0-9_.-]{1,100})?|@me|@copilot)$/.test(body)) {
+        root.showToast(strings.t("compose.invalid_login"), true)
+        return
+      }
+      root.runAction("issue-add-assignee", [
+        "issue-edit", "--repo", d.repo, "--number", String(d.number), "--add-assignee", body
+      ])
+    }
+    root.issueComposeMode = ""
+    root.issueComposeText = ""
+  }
+
+  function startIssueConfirm(mode, value) {
+    if (!root.issueDetail || root.actionRunning) return
+    root.cancelConfirm()
+    root.confirmMode = mode
+    root.confirmValue = value === undefined ? "" : String(value)
+    Qt.callLater(function() { root.scrollToBottom() })
   }
 
   function closeDetail() {
@@ -1814,10 +2188,43 @@ Panel {
 
   function executeConfirm() {
     if (root.actionRunning || root.confirmMode === "") return
+    if (root.confirmMode === "action-rerun" || root.confirmMode === "action-cancel") {
+      if (root.pendingActionRepo === "" || root.pendingActionRunId <= 0) return
+      root.runAction(root.confirmMode, [
+        root.confirmMode,
+        "--repo", root.pendingActionRepo,
+        "--run-id", String(root.pendingActionRunId),
+        "--confirm"
+      ])
+      return
+    }
+    if (root.confirmMode === "issue-close" || root.confirmMode === "issue-reopen") {
+      if (!root.issueDetail) return
+      root.runAction(root.confirmMode, [
+        "issue-state", "--repo", root.issueDetail.repo, "--number", String(root.issueDetail.number),
+        "--state", root.confirmMode === "issue-close" ? "closed" : "open"
+      ])
+      return
+    }
+    if (root.confirmMode === "issue-remove-label" || root.confirmMode === "issue-remove-assignee") {
+      if (!root.issueDetail || root.confirmValue === "") return
+      var issueKind = root.confirmMode === "issue-remove-label" ? "label" : "assignee"
+      root.runAction("issue-remove-" + issueKind, [
+        "issue-edit", "--repo", root.issueDetail.repo, "--number", String(root.issueDetail.number),
+        "--remove-" + issueKind, root.confirmValue
+      ])
+      return
+    }
     if (root.confirmMode === "mark-read") {
       if (root.confirmValue === "") return
       root.pendingInboxThreadId = root.confirmValue
       root.runAction("mark-read", ["mark-read", "--thread-id", root.confirmValue, "--confirm"])
+      return
+    }
+    if (root.confirmMode === "unsubscribe-thread") {
+      if (root.confirmValue === "") return
+      root.pendingInboxThreadId = root.confirmValue
+      root.runAction("unsubscribe-thread", ["unsubscribe-thread", "--thread-id", root.confirmValue, "--confirm"])
       return
     }
     if (root.confirmMode === "mark-all-read") {
@@ -1861,6 +2268,8 @@ Panel {
       root.runAction("close", closeArgs)
     } else if (root.confirmMode === "approve") {
       root.runAction("approve", ["approve", "--repo", d.repo, "--number", String(d.number)])
+    } else if (root.confirmMode === "unapprove") {
+      root.runAction("unapprove", ["unapprove", "--repo", d.repo, "--number", String(d.number)])
     } else if (root.confirmMode.indexOf("remove-") === 0) {
       var removeKind = root.confirmMode.slice(7)
       root.runAction("remove-" + removeKind, [
@@ -1868,7 +2277,10 @@ Panel {
         "--remove-" + removeKind, root.confirmValue
       ])
     } else if (root.confirmMode === "resolve-thread" || root.confirmMode === "unresolve-thread") {
-      root.runAction(root.confirmMode, [root.confirmMode, "--thread-id", root.confirmValue])
+      root.runAction(root.confirmMode, [
+        root.confirmMode, "--thread-id", root.confirmValue,
+        "--repo", d.repo, "--number", String(d.number)
+      ])
     }
   }
 
@@ -1919,9 +2331,15 @@ Panel {
         root.detailLoading = false
         root.fetchDetail()
       }
-      if (kind === "mark-read" || kind === "mark-all-read" || kind === "undo-read"
-          || kind === "local-open" || kind === "local-checkout") {
+      if (kind === "mark-read" || kind === "mark-all-read" || kind === "unsubscribe-thread"
+          || kind === "undo-read" || kind === "local-open" || kind === "local-checkout"
+          || kind === "action-rerun" || kind === "action-cancel"
+          || kind.indexOf("issue-") === 0) {
         root.cancelConfirm()
+      }
+      if (kind === "inline-comment" || kind === "dismiss-review" || kind === "approve") {
+        root.detailLoading = false
+        root.fetchDetail()
       }
       return
     }
@@ -1986,6 +2404,53 @@ Panel {
       root.showToast(readMessage, false)
       return
     }
+    if (kind === "action-rerun" || kind === "action-cancel") {
+      root.cancelConfirm()
+      root.showToast(strings.t(kind === "action-rerun" ? "toast.action_rerun" : "toast.action_cancel"), false)
+      root.fetchExtras(true)
+      return
+    }
+    if (kind === "issue-comment" || kind === "issue-add-label" || kind === "issue-add-assignee"
+        || kind === "issue-remove-label" || kind === "issue-remove-assignee"
+        || kind === "issue-close" || kind === "issue-reopen") {
+      root.cancelConfirm()
+      var issueTarget = root.issueDetail
+      if (issueTarget) {
+        var issueToastKey = {
+          "issue-comment": "issue_commented",
+          "issue-add-label": "issue_label_added",
+          "issue-add-assignee": "issue_assignee_added",
+          "issue-remove-label": "issue_label_removed",
+          "issue-remove-assignee": "issue_assignee_removed",
+          "issue-close": "issue_closed",
+          "issue-reopen": "issue_reopened"
+        }[kind]
+        if (issueToastKey) {
+          root.showToast(strings.t("toast." + issueToastKey)
+            .arg(issueTarget.repo)
+            .arg(Commons.I18n.formatNumber(issueTarget.number)), false)
+        }
+      }
+      root.issueLoading = false
+      root.fetchIssue()
+      root.refresh(true)
+      return
+    }
+    if (kind === "unsubscribe-thread") {
+      var mutedId = root.pendingInboxThreadId
+      var mutedRemoved = root.removeNotificationsLocal(mutedId)
+      root.pendingInboxThreadId = ""
+      root.cancelConfirm()
+      if (mutedRemoved.length > 0) {
+        root.undoItems = mutedRemoved
+        root.undoThreadId = mutedId
+        root.undoAvailable = true
+        undoTimer.restart()
+      }
+      root.showToast(strings.t("toast.notification_muted")
+        + (mutedRemoved.length > 0 ? " · " + strings.t("toast.undo_hint") : ""), false)
+      return
+    }
     if (kind === "undo-read") {
       var restoreTarget = root.undoThreadId
       var restoredItems = root.undoItems || []
@@ -2029,7 +2494,9 @@ Panel {
       "remove-reviewer": "reviewer_removed",
       "resolve-thread": "thread_resolved",
       "unresolve-thread": "thread_reopened",
-      "reply-thread": "thread_replied"
+      "reply-thread": "thread_replied",
+      "inline-comment": "inline_commented",
+      "dismiss-review": "review_dismissed"
     }
     if (quickKeys[kind]) {
       var quickTarget = root.detail
@@ -2052,10 +2519,11 @@ Panel {
       }
       else if (kind === "close") label = strings.t("toast.closed").arg(target.repo).arg(Commons.I18n.formatNumber(target.number))
       else if (kind === "approve") label = strings.t("toast.approved").arg(target.repo).arg(Commons.I18n.formatNumber(target.number))
+      else if (kind === "unapprove") label = strings.t("toast.unapproved").arg(target.repo).arg(Commons.I18n.formatNumber(target.number))
       if (label !== "") root.showToast(label, false)
     }
     root.cancelConfirm()
-    if (kind === "approve") {
+    if (kind === "approve" || kind === "unapprove") {
       root.detailLoading = false
       root.fetchDetail()
       root.refresh(true)
@@ -2132,6 +2600,24 @@ Panel {
   }
 
   Process {
+    id: extrasProc
+    running: false
+    stdout: StdioCollector { id: extrasOut }
+    onExited: function(exitCode) {
+      root.handleExtras(exitCode === 0 ? extrasOut.text : "")
+    }
+  }
+
+  Process {
+    id: issueProc
+    running: false
+    stdout: StdioCollector { id: issueOut }
+    onExited: function(exitCode) {
+      root.handleIssue(exitCode === 0 ? issueOut.text : "")
+    }
+  }
+
+  Process {
     id: actionProc
     running: false
     stdout: StdioCollector { id: actionOut }
@@ -2186,6 +2672,10 @@ Panel {
         searchField.text = ""
       }
 
+      function focusIssueComposeField() {
+        issueComposeField.forceActiveFocus()
+      }
+
       function focusComposeField() {
         if (root.composeMultiline()) {
           composeArea.text = root.composeText
@@ -2214,6 +2704,7 @@ Panel {
       }
 
       onMoveRequested: function(dx, dy) {
+        if (root.issueOpen) return
         if (root.settingsOpen) {
           if (dy !== 0) root.moveSettings(dy)
           return
@@ -2246,12 +2737,20 @@ Panel {
           root.executeConfirm()
           return
         }
-        if (root.detailOpen) return
+        if (root.detailOpen || root.issueOpen) return
         root.openDetailFor(root.selectedPr)
       }
       onDeleteRequested: function() {
-        if (root.filterOpen || root.settingsOpen) return
-        if (!root.detailOpen) return
+        if (root.filterOpen || root.settingsOpen || root.issueOpen) {
+          if (root.issueOpen && root.confirmMode === "" && root.issueDetail) {
+            root.startIssueConfirm(root.issueDetail.state === "CLOSED" ? "issue-reopen" : "issue-close")
+          }
+          return
+        }
+        if (!root.detailOpen) {
+          if (root.confirmMode === "") root.startActionConfirm("action-cancel")
+          return
+        }
         if (root.confirmMode === "close") root.executeConfirm()
         else root.startConfirm("close")
       }
@@ -2260,8 +2759,27 @@ Panel {
           if (t === "," || t === ".") root.settingsOpen = false
           return
         }
+        if (root.insightsOpen) {
+          if (t === "v" || t === "V") root.insightsOpen = false
+          else if (t === "r" || t === "R") root.fetchExtras(true)
+          return
+        }
         if (root.filterOpen) {
           if (t === "F") root.toggleFocusMode()
+          return
+        }
+        if (root.issueOpen) {
+          if (root.confirmMode !== "") return
+          if (t === "o" || t === "O") {
+            if (root.issueDetail) root.actionOpenFor(root.issueDetail)
+          } else if (t === "c" || t === "C") {
+            root.startIssueCompose("issue-comment")
+          } else if (t === "E" || t === "e") {
+            root.startIssueCompose("issue-add-label")
+          } else if (t === "r" || t === "R") {
+            root.refresh(true)
+            root.fetchIssue()
+          }
           return
         }
         if (root.detailOpen) {
@@ -2282,7 +2800,7 @@ Panel {
           else if (t === ",") root.toggleSettings()
           else if (t === "p" || t === "P") root.togglePin()
           else if (t === "g") root.actionCopyRef()
-          else if (t === "i" || t === "I") root.actionAskAgent()
+          else if (t === "i") root.actionAskAgent()
           else if (t === "l") root.startLocalConfirm("local-open")
           else if (t === "L") root.startLocalConfirm("local-checkout")
           else if (t === "w" || t === "W") root.startLocalConfirm("local-worktree")
@@ -2292,6 +2810,7 @@ Panel {
           else if (t === "T") root.startCompose("edit-title")
           else if (t === "B") root.startCompose("edit-body")
           else if (t === "E") root.startCompose("manage")
+          else if (t === "I") root.startCompose("inline-comment")
           else if (t === "s" || t === "S") root.startThreadResolve()
           else if (t === "y" || t === "Y") root.startCompose("reply-thread")
           else if (t === "m" || t === "M") root.startConfirm("merge")
@@ -2306,7 +2825,11 @@ Panel {
             }
             return
           }
-          if (t === "o" || t === "O") root.actionOpen()
+          if (t === "A" && root.selectedPr && root.selectedPr.action === true) {
+            root.startActionConfirm("action-rerun")
+          } else if (t === "v" || t === "V") {
+            root.insightsOpen = !root.insightsOpen
+          } else if (t === "o" || t === "O") root.actionOpen()
           else if (t === "c" || t === "C") root.actionCopy()
           else if (t === ",") root.toggleSettings()
           else if (t === "p" || t === "P") root.togglePin()
@@ -2315,9 +2838,12 @@ Panel {
           else if (t === "F") root.toggleFocusMode()
           else if (t === "s" || t === "S") root.toggleSort()
           else if (t === "g" || t === "G") root.toggleGroup()
+          else if (t === "y" || t === "Y") root.cycleInboxReason()
+          else if (t === "t" || t === "T") root.cycleInboxType()
           else if (t === "m") root.startMarkReadConfirm()
           else if (t === "M") root.startMarkAllReadConfirm()
-          else if (t === "u" || t === "U") root.undoLastRead()
+          else if (t === "u") root.undoLastRead()
+          else if (t === "U") root.startUnsubscribeConfirm()
           else if (t === "z") root.drainSelected()
           else if (t === "Z") root.restoreDrained()
           else if (t === "r" || t === "R") root.refresh(true)
@@ -2327,8 +2853,10 @@ Panel {
         if (root.composeMode !== "") { root.cancelCompose(); return }
         if (root.searchEditing) { root.finishSearchEdit(); return }
         if (root.settingsOpen) { root.settingsOpen = false; return }
+        if (root.insightsOpen) { root.insightsOpen = false; return }
         if (root.filterOpen) { root.filterOpen = false; return }
         if (root.confirmMode !== "") { root.cancelConfirm(); return }
+        if (root.issueOpen) { root.closeIssue(); return }
         if (root.detailOpen) { root.closeDetail(); return }
         if (root.searchQuery.trim() !== "") { root.clearSearch(); return }
         root.close()
@@ -2352,6 +2880,7 @@ Panel {
           // ---- Header -----------------------------------------------------
           Column {
             id: header
+            objectName: "prHeader"
             width: parent.width
             spacing: Style.space(8)
 
@@ -2361,6 +2890,7 @@ Panel {
 
               Row {
                 id: headerTitleRow
+                objectName: "prHeaderTitleRow"
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
@@ -2411,6 +2941,7 @@ Panel {
 
               Row {
                 id: headerActions
+                objectName: "prHeaderActions"
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
@@ -2651,12 +3182,16 @@ Panel {
           // ---- List view ---------------------------------------------------
           Column {
             id: listColumn
-            visible: !root.detailOpen
+            visible: !root.detailOpen && !root.issueOpen
             width: parent.width
             spacing: Style.space(4)
 
             Rectangle {
-              visible: !root.detailOpen && (root.confirmMode === "mark-read" || root.confirmMode === "mark-all-read")
+              visible: !root.detailOpen && !root.issueOpen && (root.confirmMode === "mark-read"
+                || root.confirmMode === "mark-all-read"
+                || root.confirmMode === "unsubscribe-thread"
+                || root.confirmMode === "action-rerun"
+                || root.confirmMode === "action-cancel")
               width: parent.width
               height: listConfirmColumn.implicitHeight + Style.space(20)
               radius: Style.cornerRadius
@@ -2753,7 +3288,8 @@ Panel {
                       text: modelData.type === "section" ? strings.t(modelData.titleKey).toUpperCase() : ""
                       color: (modelData.key === "review" || modelData.key === "recent"
                         || modelData.key === "notifications"
-                        || modelData.key === "mentions" || modelData.key === "assigned")
+                        || modelData.key === "mentions" || modelData.key === "assigned"
+                        || modelData.key === "actions" || modelData.key === "alerts")
                         ? Style.selectedStateColor(root.contentForeground, root.accentColor)
                         : root.dimForeground
                       font.family: root.contentFontFamily
@@ -2941,7 +3477,7 @@ Panel {
             }
 
             Item {
-              visible: !root.detailOpen && root.rowsData.length === 0 && !(root.errorCode !== "" && !root.data)
+              visible: !root.detailOpen && !root.issueOpen && root.rowsData.length === 0 && !(root.errorCode !== "" && !root.data)
               width: parent.width
               height: Math.max(Style.space(170), emptyColumn.implicitHeight + Style.space(40))
 
@@ -3394,17 +3930,31 @@ Panel {
               }
               Repeater {
                 model: root.detail && root.detail.files ? root.detail.files.slice(0, 8) : []
-                Item {
+                Rectangle {
                   required property var modelData
+                  required property int index
                   width: detailColumn.width
-                  height: filePath.implicitHeight
+                  height: filePath.implicitHeight + Style.space(6)
+                  radius: Style.cornerRadius
+                  color: index === root.inlineFileIndex && !root.isGitLab
+                    ? Util.alpha(root.accentColor, 0.14)
+                    : "transparent"
+
+                  MouseArea {
+                    anchors.fill: parent
+                    enabled: !root.isGitLab
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: root.inlineFileIndex = index
+                  }
 
                   Text {
                     id: filePath
                     textFormat: Text.PlainText
                     anchors.left: parent.left
+                    anchors.leftMargin: Style.space(4)
                     anchors.right: fileStats.left
                     anchors.rightMargin: Style.space(8)
+                    anchors.verticalCenter: parent.verticalCenter
                     elide: Text.ElideMiddle
                     text: modelData.path
                     color: root.contentForeground
@@ -3415,6 +3965,7 @@ Panel {
                     id: fileStats
                     textFormat: Text.PlainText
                     anchors.right: parent.right
+                    anchors.rightMargin: Style.space(4)
                     anchors.verticalCenter: parent.verticalCenter
                     text: strings.t("detail.file_stats")
                       .arg(Commons.I18n.formatNumber(modelData.additions))
@@ -3492,6 +4043,21 @@ Panel {
                 color: root.dimForeground
                 font.family: root.contentFontFamily
                 font.pixelSize: Style.font.bodySmall
+              }
+              Repeater {
+                model: root.detail && root.detail.reviewDetails ? root.detail.reviewDetails : []
+                Text {
+                  required property var modelData
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  elide: Text.ElideRight
+                  text: (modelData.author !== "" ? modelData.author + " · " : "")
+                    + strings.t("reviews.state." + String(modelData.state || "COMMENTED").toLowerCase())
+                    + (modelData.body !== "" ? " · " + modelData.body : "")
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.caption
+                }
               }
             }
 
@@ -3733,6 +4299,28 @@ Panel {
                 }
 
                 TextField {
+                  id: composeLineField
+                  visible: root.composeMode === "inline-comment"
+                  width: Style.space(160)
+                  placeholderText: strings.t("compose.inline_line")
+                  foreground: root.contentForeground
+                  font.family: root.contentFontFamily
+                  text: String(root.composeInlineLine)
+                  onTextChanged: {
+                    var parsed = parseInt(text, 10)
+                    if (isFinite(parsed) && parsed >= 1 && parsed <= 100000 && parsed !== root.composeInlineLine) {
+                      root.composeInlineLine = parsed
+                    }
+                  }
+                  Keys.onPressed: function(event) {
+                    if (event.key === Qt.Key_Escape) {
+                      root.cancelCompose()
+                      event.accepted = true
+                    }
+                  }
+                }
+
+                TextField {
                   id: composeField
                   visible: !root.composeMultiline()
                   width: parent.width
@@ -3801,7 +4389,8 @@ Panel {
                     fontFamily: root.contentFontFamily
                     enabled: !root.actionRunning
                       && (!(root.composeMode === "comment" || root.composeMode === "edit-title"
-                          || root.composeMode === "reply-thread" || root.composeMode === "manage")
+                          || root.composeMode === "reply-thread" || root.composeMode === "manage"
+                          || root.composeMode === "inline-comment")
                         || root.composeText.trim() !== "")
                     opacity: enabled ? 1 : 0.45
                     onClicked: root.submitCompose()
@@ -3949,6 +4538,7 @@ Panel {
               spacing: Style.space(6)
 
               JustifiedButtonFlow {
+                objectName: "prDetailActions"
                 width: parent.width
                 spacing: Style.space(6)
 
@@ -4076,6 +4666,19 @@ Panel {
                 Button {
                   Accessible.role: Accessible.Button
                   Accessible.name: text !== "" ? text : tooltipText
+                  visible: root.isGitLab && root.detail !== null && root.detail.state !== "CLOSED"
+                  text: strings.t("pr.unapprove")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startConfirm("unapprove")
+                }
+                Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
                   visible: root.detail !== null && root.detail.state !== "CLOSED"
                   text: strings.t("pr.merge")
                   fontSize: Style.font.bodySmall
@@ -4118,7 +4721,7 @@ Panel {
                 Button {
                   Accessible.role: Accessible.Button
                   Accessible.name: text !== "" ? text : tooltipText
-                  visible: !root.isGitLab && root.detail !== null && root.detail.state !== "CLOSED"
+                  visible: root.detail !== null && root.detail.state !== "CLOSED"
                   text: root.detail && root.detail.isDraft
                     ? strings.t("pr.mark_ready")
                     : strings.t("pr.convert_draft")
@@ -4144,7 +4747,7 @@ Panel {
                 Button {
                   Accessible.role: Accessible.Button
                   Accessible.name: text !== "" ? text : tooltipText
-                  visible: !root.isGitLab && root.detail !== null
+                  visible: root.detail !== null
                   text: strings.t("pr.edit_title")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -4157,7 +4760,7 @@ Panel {
                 Button {
                   Accessible.role: Accessible.Button
                   Accessible.name: text !== "" ? text : tooltipText
-                  visible: !root.isGitLab && root.detail !== null
+                  visible: root.detail !== null
                   text: strings.t("pr.edit_body")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -4170,7 +4773,7 @@ Panel {
                 Button {
                   Accessible.role: Accessible.Button
                   Accessible.name: text !== "" ? text : tooltipText
-                  visible: !root.isGitLab && root.detail !== null
+                  visible: root.detail !== null
                   text: strings.t("pr.edit_meta")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -4179,6 +4782,45 @@ Panel {
                   enabled: !root.actionRunning
                   opacity: enabled ? 1 : 0.45
                   onClicked: root.startCompose("manage")
+                }
+                Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
+                  visible: !root.isGitLab && root.detail !== null && root.selectedInlineFile !== null
+                  text: strings.t("pr.inline_comment")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startCompose("inline-comment")
+                }
+                Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
+                  visible: !root.isGitLab && root.dismissibleReview() !== null
+                  text: strings.t("pr.dismiss_review")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startCompose("dismiss-review")
+                }
+                Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
+                  visible: root.canApprove && !root.isGitLab && root.detail !== null && root.detail.state !== "CLOSED"
+                  text: strings.t("pr.approve_comment")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startCompose("approve-comment")
                 }
               }
 
@@ -4198,6 +4840,439 @@ Panel {
                 textFormat: Text.PlainText
                 width: parent.width
                 wrapMode: Text.WordWrap
+                text: root.actionRunningText()
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+            }
+          }
+
+          // ---- Issue detail ------------------------------------------------
+          Column {
+            id: issueColumn
+            visible: root.issueOpen
+            width: parent.width
+            spacing: Style.space(10)
+
+            Item {
+              width: parent.width
+              height: issueBackRow.implicitHeight
+
+              Row {
+                id: issueBackRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                spacing: Style.space(8)
+
+                Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
+                  id: issueBackButton
+                  text: strings.t("pr.back")
+                  iconText: root.mirrorArrows("←")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  onClicked: root.closeIssue()
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  anchors.verticalCenter: parent.verticalCenter
+                  elide: Text.ElideRight
+                  width: Math.max(0, parent.width - issueBackButton.width - Style.space(8))
+                  text: root.issueDetail
+                    ? root.issueDetail.repo + "#" + Commons.I18n.formatNumber(root.issueDetail.number)
+                    : root.issueKey
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.bodySmall
+                }
+              }
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: root.issueDetail ? root.issueDetail.title : ""
+              color: root.contentForeground
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.heading
+              font.bold: true
+            }
+
+            Text {
+              visible: root.issueLoading && !root.issueDetail
+              textFormat: Text.PlainText
+              width: parent.width
+              text: strings.t("issue.loading")
+              color: root.dimForeground
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+
+            Text {
+              visible: root.issueError !== "" && !root.issueDetail
+              textFormat: Text.PlainText
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: root.issueError !== "" ? strings.t("error." + root.issueError) : ""
+              color: root.urgentColor
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+
+            Column {
+              visible: root.issueDetail !== null
+              width: parent.width
+              spacing: Style.space(8)
+
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.issueDetail
+                  ? root.issueDetail.state + " · " + strings.t("pr.by").arg(root.issueDetail.author)
+                    + " · " + strings.t("pr.updated").arg(root.ageText(root.issueDetail.updatedAt))
+                  : ""
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.issueDetail && root.issueDetail.body !== ""
+                  ? root.issueDetail.body
+                  : strings.t("detail.no_body")
+                color: root.contentForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+
+              Text {
+                visible: root.issueDetail !== null && root.issueDetail.labels.length > 0
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.issueDetail && root.issueDetail.labels.length > 0
+                  ? strings.t("detail.labels") + ": " + root.issueDetail.labels.join(", ")
+                  : ""
+                color: root.contentForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Flow {
+                visible: root.issueDetail !== null && root.issueDetail.labels.length > 0
+                width: parent.width
+                spacing: Style.space(6)
+                Repeater {
+                  model: root.issueDetail ? root.issueDetail.labels : []
+                  Button {
+                    required property var modelData
+                    Accessible.role: Accessible.Button
+                    Accessible.name: strings.t("issue.remove_label").arg(modelData)
+                    text: modelData + " ×"
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    enabled: !root.actionRunning
+                    opacity: enabled ? 1 : 0.45
+                    onClicked: root.startIssueConfirm("issue-remove-label", modelData)
+                  }
+                }
+              }
+
+              Text {
+                visible: root.issueDetail !== null && root.issueDetail.assignees.length > 0
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.issueDetail && root.issueDetail.assignees.length > 0
+                  ? strings.t("detail.assignees") + ": " + root.issueDetail.assignees.join(", ")
+                  : ""
+                color: root.contentForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Flow {
+                visible: root.issueDetail !== null && root.issueDetail.assignees.length > 0
+                width: parent.width
+                spacing: Style.space(6)
+                Repeater {
+                  model: root.issueDetail ? root.issueDetail.assignees : []
+                  Button {
+                    required property var modelData
+                    Accessible.role: Accessible.Button
+                    Accessible.name: strings.t("issue.remove_assignee").arg(modelData)
+                    text: modelData + " ×"
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    enabled: !root.actionRunning
+                    opacity: enabled ? 1 : 0.45
+                    onClicked: root.startIssueConfirm("issue-remove-assignee", modelData)
+                  }
+                }
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                text: strings.t("issue.comments").toUpperCase()
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                font.letterSpacing: 1
+              }
+              Text {
+                visible: root.issueDetail !== null && root.issueDetail.comments.length === 0
+                textFormat: Text.PlainText
+                width: parent.width
+                text: strings.t("issue.no_comments")
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Repeater {
+                model: root.issueDetail ? root.issueDetail.comments : []
+                Column {
+                  required property var modelData
+                  width: issueColumn.width
+                  spacing: Style.space(2)
+                  Text {
+                    textFormat: Text.PlainText
+                    width: parent.width
+                    elide: Text.ElideRight
+                    text: (modelData.author !== "" ? modelData.author + " · " : "")
+                      + strings.t("pr.updated").arg(root.ageText(modelData.createdAt))
+                    color: root.dimForeground
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.caption
+                  }
+                  Text {
+                    textFormat: Text.PlainText
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                    text: modelData.body
+                    color: root.contentForeground
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.bodySmall
+                  }
+                }
+              }
+
+              JustifiedButtonFlow {
+                objectName: "prIssueActions"
+                width: parent.width
+                spacing: Style.space(6)
+                Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
+                  text: strings.t("pr.comment")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startIssueCompose("issue-comment")
+                }
+                Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
+                  text: root.issueDetail && root.issueDetail.state === "CLOSED"
+                    ? strings.t("pr.reopen") : strings.t("pr.close")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startIssueConfirm(root.issueDetail && root.issueDetail.state === "CLOSED"
+                    ? "issue-reopen" : "issue-close")
+                }
+                Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
+                  text: strings.t("issue.add_label")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startIssueCompose("issue-add-label")
+                }
+                Button {
+                  Accessible.role: Accessible.Button
+                  Accessible.name: text !== "" ? text : tooltipText
+                  text: strings.t("issue.add_assignee")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startIssueCompose("issue-add-assignee")
+                }
+              }
+
+              Rectangle {
+                visible: root.issueComposeMode !== ""
+                width: parent.width
+                height: issueComposeColumn.implicitHeight + Style.space(20)
+                radius: Style.cornerRadius
+                color: Util.alpha(root.accentColor, 0.12)
+                border.width: 1
+                border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+                Column {
+                  id: issueComposeColumn
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.leftMargin: Style.space(12)
+                  anchors.rightMargin: Style.space(12)
+                  anchors.verticalCenter: parent.verticalCenter
+                  spacing: Style.space(8)
+
+                  Text {
+                    textFormat: Text.PlainText
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: root.issueComposeMode === "issue-comment"
+                      ? strings.t("issue.compose_comment")
+                      : (root.issueComposeMode === "issue-add-label"
+                        ? strings.t("issue.add_label") : strings.t("issue.add_assignee"))
+                    color: root.contentForeground
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.body
+                    font.bold: true
+                  }
+                  TextField {
+                    id: issueComposeField
+                    width: parent.width
+                    placeholderText: root.issueComposeMode === "issue-comment"
+                      ? strings.t("compose.comment_placeholder")
+                      : (root.issueComposeMode === "issue-add-label"
+                        ? strings.t("compose.add_label_placeholder")
+                        : strings.t("compose.add_assignee_placeholder"))
+                    foreground: root.contentForeground
+                    font.family: root.contentFontFamily
+                    onTextChanged: {
+                      if (root.issueComposeText !== text) root.issueComposeText = text
+                    }
+                    Keys.onPressed: function(event) {
+                      if (event.key === Qt.Key_Escape) {
+                        root.issueComposeMode = ""
+                        root.issueComposeText = ""
+                        event.accepted = true
+                      } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                        root.submitIssueCompose()
+                        event.accepted = true
+                      }
+                    }
+                  }
+                  Row {
+                    spacing: Style.space(6)
+                    Button {
+                      Accessible.role: Accessible.Button
+                      Accessible.name: text !== "" ? text : tooltipText
+                      text: strings.t("compose.submit")
+                      selected: true
+                      fontSize: Style.font.bodySmall
+                      bordered: true
+                      foreground: root.contentForeground
+                      fontFamily: root.contentFontFamily
+                      enabled: !root.actionRunning
+                      opacity: enabled ? 1 : 0.45
+                      onClicked: root.submitIssueCompose()
+                    }
+                    Button {
+                      Accessible.role: Accessible.Button
+                      Accessible.name: text !== "" ? text : tooltipText
+                      text: strings.t("compose.cancel")
+                      fontSize: Style.font.bodySmall
+                      bordered: true
+                      foreground: root.contentForeground
+                      fontFamily: root.contentFontFamily
+                      onClicked: {
+                        root.issueComposeMode = ""
+                        root.issueComposeText = ""
+                      }
+                    }
+                  }
+                }
+              }
+
+              Rectangle {
+                visible: root.confirmMode !== ""
+                width: parent.width
+                height: issueConfirmColumn.implicitHeight + Style.space(20)
+                radius: Style.cornerRadius
+                color: Util.alpha(root.accentColor, 0.12)
+                border.width: 1
+                border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+                Column {
+                  id: issueConfirmColumn
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.leftMargin: Style.space(12)
+                  anchors.rightMargin: Style.space(12)
+                  anchors.verticalCenter: parent.verticalCenter
+                  spacing: Style.space(8)
+                  Text {
+                    textFormat: Text.PlainText
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: root.confirmText()
+                    color: root.contentForeground
+                    font.family: root.contentFontFamily
+                    font.pixelSize: Style.font.body
+                    font.bold: true
+                  }
+                  Row {
+                    spacing: Style.space(6)
+                    Button {
+                      Accessible.role: Accessible.Button
+                      Accessible.name: text !== "" ? text : tooltipText
+                      text: strings.t("confirm.button")
+                      selected: true
+                      fontSize: Style.font.bodySmall
+                      bordered: true
+                      foreground: root.contentForeground
+                      fontFamily: root.contentFontFamily
+                      enabled: !root.actionRunning
+                      opacity: enabled ? 1 : 0.45
+                      onClicked: root.executeConfirm()
+                    }
+                    Button {
+                      Accessible.role: Accessible.Button
+                      Accessible.name: text !== "" ? text : tooltipText
+                      text: strings.t("confirm.cancel")
+                      fontSize: Style.font.bodySmall
+                      bordered: true
+                      foreground: root.contentForeground
+                      fontFamily: root.contentFontFamily
+                      onClicked: root.cancelConfirm()
+                    }
+                  }
+                }
+              }
+
+              Text {
+                visible: root.actionRunning
+                textFormat: Text.PlainText
+                width: parent.width
                 text: root.actionRunningText()
                 color: root.dimForeground
                 font.family: root.contentFontFamily
@@ -4241,7 +5316,7 @@ Panel {
         id: menuOverlay
         anchors.fill: parent
         z: 50
-        visible: root.filterOpen || root.settingsOpen
+        visible: root.filterOpen || root.settingsOpen || root.insightsOpen
 
         MouseArea {
           id: menuBackdrop
@@ -4252,6 +5327,7 @@ Panel {
           onClicked: {
             root.filterOpen = false
             root.settingsOpen = false
+            root.insightsOpen = false
           }
         }
 
@@ -4571,6 +5647,164 @@ Panel {
                     font.family: root.contentFontFamily
                     font.pixelSize: Style.font.bodySmall
                     font.bold: index === root.settingsCursor
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // ---- Repositories and contributions -----------------------------
+        Rectangle {
+          id: insightsCard
+          objectName: "prInsightsCard"
+          visible: root.insightsOpen
+          width: Math.min(keyCatcher.width, Style.space(420))
+          x: Math.max(0, Math.round((keyCatcher.width - width) / 2))
+          y: Math.max(Style.space(8), Math.min(keyCatcher.height - Style.space(120),
+            Style.space(56)))
+          height: Math.max(Style.space(90), Math.min(
+            insightsColumn.implicitHeight + Style.space(16),
+            keyCatcher.height - y - Style.space(8)))
+          radius: Style.cornerRadius
+          color: Commons.Color.popups.background
+          border.width: 1
+          border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+          MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onPressed: function(mouse) { mouse.accepted = true }
+          }
+
+          Flickable {
+            anchors.fill: parent
+            anchors.margins: Style.space(8)
+            contentWidth: width
+            contentHeight: insightsColumn.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+
+            Column {
+              id: insightsColumn
+              width: parent.width
+              spacing: Style.space(4)
+
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                elide: Text.ElideRight
+                text: strings.t("insights.title")
+                color: root.contentForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+                font.bold: true
+              }
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                elide: Text.ElideRight
+                text: strings.t("insights.hint")
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+              }
+              Text {
+                visible: root.extrasLoading && !root.extras
+                textFormat: Text.PlainText
+                width: parent.width
+                elide: Text.ElideRight
+                text: strings.t("insights.loading")
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                visible: root.extras !== null && root.extras.contributions
+                textFormat: Text.PlainText
+                width: parent.width
+                elide: Text.ElideRight
+                text: root.extras && root.extras.contributions
+                  ? strings.t("insights.contributions").arg(Commons.I18n.formatNumber(root.extras.contributions.total))
+                  : ""
+                color: root.accentColor
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+                font.bold: true
+              }
+              Text {
+                visible: root.extras && root.extras.warning !== ""
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.extras && root.extras.warning
+                  ? strings.t("insights.warning").arg(strings.t("error." + root.extras.warning))
+                  : ""
+                color: root.urgentColor
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+              }
+              Text {
+                visible: root.extras !== null && root.extras.repos.length === 0
+                textFormat: Text.PlainText
+                width: parent.width
+                elide: Text.ElideRight
+                text: strings.t("insights.empty")
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Repeater {
+                model: root.extras && root.extras.repos ? root.extras.repos : []
+                Rectangle {
+                  required property var modelData
+                  width: insightsColumn.width
+                  height: repoColumn.implicitHeight + Style.space(12)
+                  radius: Style.cornerRadius
+                  color: Util.alpha(root.contentForeground, 0.04)
+
+                  Column {
+                    id: repoColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: Style.space(8)
+                    anchors.rightMargin: Style.space(8)
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Style.space(2)
+
+                    Text {
+                      textFormat: Text.PlainText
+                      width: parent.width
+                      elide: Text.ElideRight
+                      text: modelData.repo
+                      color: root.contentForeground
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.bodySmall
+                      font.bold: true
+                    }
+                    Text {
+                      textFormat: Text.PlainText
+                      width: parent.width
+                      elide: Text.ElideRight
+                      text: modelData.release && modelData.release.tag
+                        ? strings.t("insights.release").arg(modelData.release.tag + (modelData.release.name ? " · " + modelData.release.name : ""))
+                        : ""
+                      color: root.dimForeground
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.caption
+                    }
+                    Text {
+                      textFormat: Text.PlainText
+                      width: parent.width
+                      elide: Text.ElideRight
+                      text: modelData.commit && modelData.commit.sha
+                        ? strings.t("insights.commit").arg(modelData.commit.sha.slice(0, 7) + (modelData.commit.message ? " · " + modelData.commit.message : ""))
+                        : ""
+                      color: root.dimForeground
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.caption
+                    }
                   }
                 }
               }

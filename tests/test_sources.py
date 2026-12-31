@@ -83,6 +83,33 @@ class SourcesTest(unittest.TestCase):
         self.assertTrue((ROOT / "tests" / "qml" / "KeyboardPanel.qml").is_file())
         self.assertTrue(os.access(ROOT / "tests" / "run_qml.sh", os.X_OK))
 
+    def test_top1_branding_and_layout_invariants(self):
+        manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["name"], "PRaias")
+        self.assertEqual(manifest["barWidget"]["displayName"], "PRaias")
+        for name in ("en", "pt-BR", "es"):
+            catalog = json.loads((ROOT / "i18n" / (name + ".json")).read_text(encoding="utf-8"))
+            self.assertEqual(catalog["header.title"], "PRaias")
+            self.assertEqual(catalog["app.title"], "PRaias")
+        self.assertTrue((ROOT / "README.md").read_text(encoding="utf-8").startswith("# PRaias —"))
+        self.assertTrue((ROOT / "README.pt-BR.md").read_text(encoding="utf-8").startswith("# PRaias —"))
+        panel = (ROOT / "Panel.qml").read_text(encoding="utf-8")
+        self.assertIn('objectName: "prHeader"', panel)
+        self.assertIn('objectName: "prHeaderTitleRow"', panel)
+        self.assertIn('objectName: "prHeaderActions"', panel)
+        self.assertIn('objectName: "prDetailActions"', panel)
+        self.assertIn('objectName: "prIssueActions"', panel)
+        self.assertIn("component JustifiedButtonFlow", panel)
+        self.assertIn("buttonExtra", panel)
+        self.assertIn("actionHeight", panel)
+        self.assertNotIn("viewerText", panel)
+        self.assertIn("Accessible.role: Accessible.Button", panel)
+        self.assertIn("Text.PlainText", panel)
+        for token in ("issue-detail", "issue-comment", "issue-edit", "inline-comment",
+                      "dismiss-review", "unsubscribe-thread", "action-rerun", "extras",
+                      "unapprove", "discussion"):
+            self.assertIn(token, (ROOT / "bin" / "prs-helper").read_text(encoding="utf-8"))
+
     def test_all_plugin_text_sinks_are_plain_text(self):
         for name in ("Panel.qml", "BarWidget.qml"):
             source = (ROOT / name).read_text(encoding="utf-8")

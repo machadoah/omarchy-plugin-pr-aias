@@ -46,8 +46,98 @@ ShellRoot {
     return null
   }
 
+  function collectButtons(item, out) {
+    if (!item) return
+    var kids = item.children || []
+    for (var i = 0; i < kids.length; i++) {
+      var kid = kids[i]
+      if (!kid) continue
+      if (kid.visible !== false && typeof kid.text === "string"
+          && kid.iconText !== undefined && kid.implicitWidth !== undefined
+          && kid.width > 0 && kid.height > 0) {
+        out.push(kid)
+      }
+      collectButtons(kid, out)
+    }
+  }
+
   function backdrop() {
     return findObject(panel.keyContent, "prMenuBackdrop")
+  }
+
+  function rowFor(section, predicate) {
+    var rows = panel.rowsData
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i]
+      if (row.type !== "pr" || !row.pr) continue
+      if (section !== "" && row.section !== section) continue
+      if (!predicate || predicate(row.pr, row)) return row
+    }
+    return null
+  }
+
+  function checkHeaderLayout() {
+    var titleRow = findObject(panel.keyContent, "prHeaderTitleRow")
+    var actions = findObject(panel.keyContent, "prHeaderActions")
+    var header = findObject(panel.keyContent, "prHeader")
+    if (!expect(titleRow !== null && actions !== null && header !== null, "header rows should exist")) return false
+    if (!expect(titleRow.parent !== actions.parent, "title and actions should be in separate rows")) return false
+    if (!expect(header.spacing > 0, "header rows should be separated by spacing")) return false
+    var buttons = []
+    collectButtons(actions, buttons)
+    if (!expect(buttons.length >= 6, "header should expose all action buttons")) return false
+    var height = buttons[0].height
+    var total = 0
+    for (var i = 0; i < buttons.length; i++) {
+      if (!expect(Math.abs(buttons[i].height - height) <= 1,
+        "header action buttons should share one height")) return false
+      if (!expect(Math.abs(buttons[i].width - (buttons[i].implicitWidth + actions.buttonExtra)) <= 1,
+        "header action buttons should grow by internal padding")) return false
+      total += buttons[i].width
+    }
+    if (!expect(actions.spacing >= 1 && actions.spacing <= 12,
+      "header external gap should stay compact")) return false
+    if (!expect(Math.abs(total + actions.spacing * (buttons.length - 1) - actions.width) <= 2,
+      "header actions should fill the row with a compact gap")) return false
+    return true
+  }
+
+  function checkActionFlowLayout() {
+    var flow = findObject(panel.keyContent, "prDetailActions")
+    if (!expect(flow !== null && flow.visible, "detail action flow should exist")) return false
+    var buttons = []
+    collectButtons(flow, buttons)
+    if (!expect(buttons.length > 0, "detail action flow should have buttons")) return false
+    var rows = {}
+    for (var i = 0; i < buttons.length; i++) {
+      var p = buttons[i].mapToItem(flow, 0, 0)
+      var key = String(Math.round(p.y))
+      if (!rows[key]) rows[key] = []
+      rows[key].push({ button: buttons[i], x: p.x, y: p.y })
+    }
+    var keys = Object.keys(rows)
+    if (!expect(keys.length > 0, "detail action rows should be grouped")) return false
+    for (var k = 0; k < keys.length; k++) {
+      var row = rows[keys[k]]
+      var h = row[0].button.height
+      var prev = -1
+      var gap = -1
+      for (var j = 0; j < row.length; j++) {
+        var b = row[j].button
+        if (!expect(Math.abs(b.height - h) <= 1,
+          "detail action buttons in a row should share one height")) return false
+        if (j > 0) {
+          var thisGap = row[j].x - prev
+          if (gap < 0) gap = thisGap
+          if (!expect(thisGap >= 0 && Math.abs(thisGap - gap) <= 1,
+            "detail action buttons should have an even compact gap")) return false
+        }
+        prev = row[j].x + b.width
+      }
+      if (!expect(prev <= flow.width + 1,
+        "detail action row should stay inside the flow width")) return false
+    }
+    return true
   }
 
   function tick() {
@@ -63,8 +153,11 @@ ShellRoot {
         if (!expect(panel.selectedId !== "" && panel.rowsData.length > 1, "j should keep a row selected")) return
         keyItem.moveRequested(0, -1)
         if (!expect(panel.selectedId === first, "k should return to the first row")) return
-        phase = "filterClickOutside"
+        phase = "layoutHeader"
       }
+    } else if (phase === "layoutHeader") {
+      if (!checkHeaderLayout()) return
+      phase = "filterClickOutside"
     } else if (phase === "filterClickOutside") {
       keyItem.textKey("f", 0)
       if (!expect(panel.filterOpen, "f should open the filter menu")) return
@@ -127,8 +220,8 @@ ShellRoot {
         phase = "selectMergeable"
       }
     } else if (phase === "selectMergeable") {
-      var rows = panel.rowsData
       var target = ""
+      var rows = panel.rowsData
       for (var i = 0; i < rows.length; i++) {
         var row = rows[i]
         if (row.type === "pr" && row.pr && row.pr.mergeable === "MERGEABLE"
@@ -150,6 +243,7 @@ ShellRoot {
     } else if (phase === "waitMergeDetail") {
       if (panel.detail !== null && panel.detailKey === panel.detailRequestKey) {
         if (!expect(panel.mergeReason === "", "clean PR should be mergeable")) return
+        if (!expect(checkActionFlowLayout(), "detail action layout should be justified")) return
         keyItem.textKey("m", 0)
         if (!expect(panel.confirmMode === "merge", "m should start merge confirmation")) return
         keyItem.textKey("d", 0)
@@ -167,6 +261,177 @@ ShellRoot {
     } else if (phase === "closeDetail") {
       keyItem.closeRequested()
       if (!expect(!panel.detailOpen, "Esc should close the detail view")) return
+      phase = "selectReviewDetail"
+    } else if (phase === "selectReviewDetail") {
+      var reviewRow = rowFor("review", function(pr) { return pr.number === 202 })
+      if (!expect(reviewRow !== null, "demo should include the threaded review request")) return
+      panel.selectedId = reviewRow.key
+      phase = "openReviewDetail"
+    } else if (phase === "openReviewDetail") {
+      keyItem.activateRequested(0)
+      if (!expect(panel.detailOpen, "detail should open for the threaded PR")) return
+      phase = "waitReviewDetail"
+    } else if (phase === "waitReviewDetail") {
+      if (panel.detail !== null && panel.detailKey === panel.detailRequestKey) {
+        if (!expect(panel.detail.threads.length > 0, "threaded demo PR should have review threads")) return
+        if (!expect(panel.detail.reviewDetails.length > 0, "detail should expose review details")) return
+        panel.threadCursor = 0
+        keyItem.textKey("s", 0)
+        if (!expect(panel.confirmMode === "resolve-thread", "s should start thread resolve confirmation")) return
+        keyItem.closeRequested()
+        if (!expect(panel.confirmMode === "", "Esc should cancel thread confirmation")) return
+        keyItem.textKey("y", 0)
+        if (!expect(panel.composeMode === "reply-thread", "y should open reply composer")) return
+        keyItem.closeRequested()
+        if (!expect(panel.composeMode === "", "Esc should cancel reply composer")) return
+        keyItem.textKey("C", 0)
+        if (!expect(panel.composeMode === "comment", "C should open comment composer")) return
+        panel.composeText = "Draft comment"
+        keyItem.closeRequested()
+        if (!expect(panel.composeMode === "", "Esc should cancel comment composer")) return
+        keyItem.textKey("T", 0)
+        if (!expect(panel.composeMode === "edit-title" && panel.composeText === panel.detail.title,
+          "T should edit the title")) return
+        keyItem.closeRequested()
+        keyItem.textKey("B", 0)
+        if (!expect(panel.composeMode === "edit-body", "B should edit the body")) return
+        keyItem.closeRequested()
+        keyItem.textKey("E", 0)
+        if (!expect(panel.composeMode === "manage" && panel.manageKind === "label",
+          "E should open metadata manager")) return
+        panel.setManageKind("assignee")
+        if (!expect(panel.manageKind === "assignee", "manage kind should switch")) return
+        keyItem.closeRequested()
+        keyItem.textKey("I", 0)
+        if (!expect(panel.composeMode === "inline-comment" && panel.selectedInlineFile !== null,
+          "I should open inline comment composer for the selected file")) return
+        panel.composeInlineLine = 12
+        if (!expect(panel.composeInlineLine === 12, "inline line should be editable")) return
+        keyItem.closeRequested()
+        if (!expect(panel.composeMode === "", "Esc should cancel inline composer")) return
+        panel.startCompose("dismiss-review")
+        if (!expect(panel.composeMode === "dismiss-review" && panel.composeTargetReviewId !== "",
+          "dismiss review composer should target a review")) return
+        keyItem.closeRequested()
+        panel.startCompose("approve-comment")
+        if (!expect(panel.composeMode === "approve-comment", "approve with comment composer should open")) return
+        keyItem.closeRequested()
+        if (!expect(panel.composeMode === "", "Esc should cancel approval composer")) return
+        panel.detail.local = {
+          configured: true, root: "/tmp", checkout: "/tmp/demo-checkout",
+          dirty: false, worktree: "/tmp/demo-worktree", worktreeExists: false
+        }
+        keyItem.textKey("l", 0)
+        if (!expect(panel.confirmMode === "local-open", "l should confirm local open")) return
+        keyItem.closeRequested()
+        keyItem.textKey("L", 0)
+        if (!expect(panel.confirmMode === "local-checkout", "L should confirm local checkout")) return
+        keyItem.closeRequested()
+        keyItem.textKey("w", 0)
+        if (!expect(panel.confirmMode === "local-worktree", "w should confirm worktree creation")) return
+        keyItem.closeRequested()
+        phase = "closeReviewDetail"
+      }
+    } else if (phase === "closeReviewDetail") {
+      keyItem.closeRequested()
+      if (!expect(!panel.detailOpen, "Esc should close the threaded detail")) return
+      phase = "selectIssue"
+    } else if (phase === "selectIssue") {
+      var issueRow = rowFor("assigned", function(pr) { return pr.inbox === true && pr.type === "issue" })
+      if (!expect(issueRow !== null, "demo should include an assigned issue")) return
+      panel.selectedId = issueRow.key
+      phase = "openIssue"
+    } else if (phase === "openIssue") {
+      keyItem.activateRequested(0)
+      if (!expect(panel.issueOpen, "Enter on an issue should open the issue detail")) return
+      phase = "waitIssue"
+    } else if (phase === "waitIssue") {
+      if (panel.issueDetail !== null && panel.issueKey !== "") {
+        if (!expect(panel.issueDetail.labels.length > 0, "issue detail should expose labels")) return
+        if (!expect(panel.issueDetail.comments.length > 0, "issue detail should expose comments")) return
+        keyItem.textKey("c", 0)
+        if (!expect(panel.issueComposeMode === "issue-comment", "c should open issue comment composer")) return
+        panel.issueComposeMode = ""
+        panel.issueComposeText = ""
+        panel.startIssueConfirm("issue-close")
+        if (!expect(panel.confirmMode === "issue-close", "issue close confirmation should open")) return
+        keyItem.closeRequested()
+        panel.startIssueConfirm("issue-remove-label", "cleanup")
+        if (!expect(panel.confirmMode === "issue-remove-label", "issue label removal confirmation should open")) return
+        keyItem.closeRequested()
+        phase = "closeIssue"
+      }
+    } else if (phase === "closeIssue") {
+      keyItem.closeRequested()
+      if (!expect(!panel.issueOpen, "Esc should close the issue detail")) return
+      phase = "inboxFlow"
+    } else if (phase === "inboxFlow") {
+      var notifRow = rowFor("notifications", function(pr) { return pr.kind === "notification" })
+      if (!expect(notifRow !== null, "demo should include an unread notification")) return
+      panel.selectedId = notifRow.key
+      keyItem.textKey("m", 0)
+      if (!expect(panel.confirmMode === "mark-read", "m should confirm mark-read")) return
+      keyItem.closeRequested()
+      keyItem.textKey("U", 0)
+      if (!expect(panel.confirmMode === "unsubscribe-thread", "U should confirm unsubscribe")) return
+      keyItem.closeRequested()
+      var beforeCount = panel.data.inbox.notifications.length
+      panel.selectedId = notifRow.key
+      panel.startMarkReadConfirm()
+      panel.pendingInboxThreadId = String(notifRow.pr.threadId)
+      panel.actionKind = "mark-read"
+      panel.handleAction("{\"ok\":true}")
+      if (!expect(panel.data.inbox.notifications.length === beforeCount - 1,
+        "mark-read should remove the notification locally")) return
+      if (!expect(panel.undoAvailable, "mark-read should offer undo")) return
+      panel.actionKind = "undo-read"
+      panel.handleAction("{\"ok\":true}")
+      if (!expect(panel.data.inbox.notifications.length === beforeCount,
+        "undo should restore the notification locally")) return
+      keyItem.textKey("y", 0)
+      if (!expect(panel.inboxReasonFilter !== "", "y should cycle the inbox reason filter")) return
+      panel.inboxReasonFilter = ""
+      keyItem.textKey("t", 0)
+      if (!expect(panel.inboxTypeFilter !== "", "t should cycle the inbox type filter")) return
+      panel.inboxTypeFilter = ""
+      keyItem.textKey("/", 0)
+      if (!expect(panel.searchEditing, "/ should open search")) return
+      panel.clearSearch()
+      if (!expect(!panel.searchEditing && panel.searchQuery === "", "clearSearch should reset search")) return
+      phase = "extrasFlow"
+    } else if (phase === "extrasFlow") {
+      if (panel.extras === null) return
+      var actionRow = rowFor("actions", function(pr) { return pr.action === true && pr.actionState === "failing" })
+      var runningRow = rowFor("actions", function(pr) { return pr.action === true && pr.actionState === "running" })
+      if (!expect(actionRow !== null && runningRow !== null, "extras should add action rows")) return
+      if (!expect(rowFor("alerts", function(pr) { return pr.alert === true }) !== null,
+        "extras should add alert rows")) return
+      panel.selectedId = actionRow.key
+      keyItem.textKey("A", 0)
+      if (!expect(panel.confirmMode === "action-rerun", "A should confirm action rerun")) return
+      keyItem.closeRequested()
+      panel.selectedId = runningRow.key
+      keyItem.deleteRequested()
+      if (!expect(panel.confirmMode === "action-cancel", "x should confirm action cancel")) return
+      keyItem.closeRequested()
+      keyItem.textKey("v", 0)
+      if (!expect(panel.insightsOpen, "v should open insights")) return
+      var insightsCard = findObject(panel.keyContent, "prInsightsCard")
+      if (!expect(insightsCard !== null && insightsCard.visible, "insights card should be visible")) return
+      keyItem.textKey("v", 0)
+      if (!expect(!panel.insightsOpen, "v should close insights")) return
+      phase = "docketFlow"
+    } else if (phase === "docketFlow") {
+      var mineRow = rowFor("mine", function(pr) { return pr.inbox !== true && pr.recent !== true })
+      if (!expect(mineRow !== null, "demo should include an authored PR")) return
+      panel.selectedId = mineRow.key
+      var rowsBefore = panel.rowsData.length
+      panel.actionKind = "docket-drain"
+      panel.handleAction("{\"ok\":true}")
+      if (!expect(panel.rowsData.length < rowsBefore, "docket drain should hide the selected PR locally")) return
+      panel.actionKind = "docket-undrain"
+      panel.handleAction("{\"ok\":true}")
+      if (!expect(panel.opened, "panel should stay open after docket actions")) return
       phase = "closePanel"
     } else if (phase === "closePanel") {
       keyItem.closeRequested()
@@ -194,7 +459,7 @@ ShellRoot {
     width: 760
     height: 760
     visible: true
-    title: "PRs offscreen flow"
+    title: "PRaias offscreen flow"
     color: "#1e1e2e"
 
     PRs.Panel {
@@ -225,7 +490,7 @@ ShellRoot {
   }
 
   Timer {
-    interval: 15000
+    interval: 30000
     repeat: false
     running: true
     onTriggered: shellRoot.fail("timed out in phase " + shellRoot.phase)

@@ -1003,6 +1003,75 @@ test("filterVisible combines hidden rules, focus mode and event-shaped rows", ()
   }), true)
 })
 
+test("parseExtras normalizes actions, alerts, repos and contributions", () => {
+  const parsed = M.parseExtras(JSON.stringify({
+    ok: true,
+    platform: "github",
+    host: "github.com",
+    account: "tester",
+    actions: { items: [
+      { kind: "action", repo: "acme/web", runId: 501, title: "CI", actionState: "failing",
+        url: "https://github.com/acme/web/actions/runs/501", updatedAt: "2026-12-29T10:00:00Z" },
+      { kind: "action", repo: "bad/../repo", runId: 2 }
+    ], total: 2, truncated: false, warning: "" },
+    alerts: { items: [
+      { kind: "alert", alertKind: "dependabot", repo: "acme/web", number: 7,
+        title: "lodash", severity: "high", url: "https://github.com/acme/web/security/dependabot/7" }
+    ], total: 1, summary: { critical: 0, high: 1, medium: 0, low: 0, total: 1 }, warning: "" },
+    repos: [{ repo: "acme/web", isPrivate: false, pushedAt: "2026-12-29T10:00:00Z",
+      release: { name: "v2", tag: "v2.0.0", publishedAt: "2026-12-20T10:00:00Z",
+        url: "https://github.com/acme/web/releases/tag/v2.0.0" },
+      commit: { branch: "main", sha: "a".repeat(40), message: "Fix", date: "2026-12-29T09:00:00Z",
+        url: "https://github.com/acme/web/commit/" + "a".repeat(40) } }],
+    contributions: { total: 7, weeks: [{ days: [{ date: "2026-12-29", count: 3 }] }] }
+  }), "github.com", "github")
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.data.actions.items.length, 1)
+  assert.equal(parsed.data.actions.items[0].status, "failing")
+  assert.equal(parsed.data.alerts.items[0].severity, "high")
+  assert.equal(parsed.data.repos[0].release.tag, "v2.0.0")
+  assert.equal(parsed.data.contributions.weeks[0].days[0].count, 3)
+  const rows = M.buildRows([], [], {
+    groupBy: "none",
+    extras: { actions: parsed.data.actions.items, alerts: parsed.data.alerts.items }
+  })
+  assert.deepEqual(rows.map(row => row.key).filter(key => key === "actions" || key === "alerts"), ["actions", "alerts"])
+  assert.equal(M.parseExtras("nope").ok, false)
+})
+
+test("parseIssue validates issue detail and actions shape", () => {
+  const parsed = M.parseIssue(JSON.stringify({
+    ok: true,
+    issue: {
+      repo: "acme/app", number: 12, title: "Clean up", url: "https://github.com/acme/app/issues/12",
+      body: "Body", state: "OPEN", author: "alice",
+      labels: ["bug"], assignees: ["bob"],
+      comments: [{ author: "bob", body: "On it", createdAt: "2026-12-29T10:00:00Z" }],
+      commentsTotal: 1, updatedAt: "2026-12-29T10:00:00Z"
+    }
+  }))
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.issue.number, 12)
+  assert.deepEqual(parsed.issue.labels, ["bug"])
+  assert.equal(parsed.issue.comments[0].author, "bob")
+  assert.equal(M.parseIssue(JSON.stringify({ ok: false, error: "not_found" })).error, "not_found")
+  assert.equal(M.parseIssue(JSON.stringify({ ok: true, issue: { repo: "acme/app", number: 1, url: "https://evil/x" } })).ok, false)
+})
+
+test("inbox filters and query tokens cover reason and type", () => {
+  const items = [
+    { id: "a", reason: "mention", type: "pr", title: "One", repo: "acme/app", number: 1 },
+    { id: "b", reason: "assign", type: "issue", title: "Two", repo: "acme/app", number: 2 },
+    { id: "c", reason: "ci_activity", type: "pr", title: "Three", repo: "acme/app", number: 3 }
+  ]
+  assert.deepEqual(M.filterInbox(items, { reason: "mention" }).map(i => i.id), ["a"])
+  assert.deepEqual(M.filterInbox(items, { type: "issue" }).map(i => i.id), ["b"])
+  assert.deepEqual(M.filterInbox(items, { reason: "mention", type: "pr" }).map(i => i.id), ["a"])
+  assert.deepEqual(M.filterByQuery(items, "reason:mention").map(i => i.id), ["a"])
+  assert.deepEqual(M.filterByQuery(items, "type:issue").map(i => i.id), ["b"])
+  assert.deepEqual(M.filterByQuery(items, "reason:ci_activity type:pr").map(i => i.id), ["c"])
+})
+
 test("validRepo and validUrl reject unsafe shapes", () => {
   assert.equal(M.validRepo("acme/app"), "acme/app")
   assert.equal(M.validRepo("acme/../app"), "")

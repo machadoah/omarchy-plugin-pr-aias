@@ -3,7 +3,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Bar entry for the PRs plugin. The panel owns the data, timers and actions;
+// Bar entry for the PRaias plugin. The panel owns the data, timers and actions;
 // this widget forwards the bar identity and exposes the open/close shape the
 // shell uses for summon/hide/toggle routing.
 BarWidget {

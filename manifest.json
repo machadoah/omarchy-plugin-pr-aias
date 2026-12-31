@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "io.github.machadoah.omarchy-plugin-pr-aias",
-  "name": "PRs",
+  "name": "PRaias",
   "version": "0.2.0",
   "author": "machadoah",
   "license": "MIT",
@@ -24,7 +24,7 @@
     "barWidget": "BarWidget.qml"
   },
   "barWidget": {
-    "displayName": "PRs",
+    "displayName": "PRaias",
     "description": "Open pull requests, review requests, checks and confirm-first actions",
     "category": "Development",
     "aliases": [

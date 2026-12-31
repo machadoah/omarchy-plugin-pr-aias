@@ -127,6 +127,8 @@ if args[:2] == ["api", "graphql"]:
             data = {"resolveReviewThread": {"thread": {"id": variables.get("threadId"), "isResolved": True}}}
         elif "addPullRequestReviewThreadReply" in query:
             data = {"addPullRequestReviewThreadReply": {"comment": {"id": "PRRC_fake"}}}
+        elif "dismissPullRequestReview" in query:
+            data = {"dismissPullRequestReview": {"pullRequestReview": {"id": variables.get("reviewId"), "state": "DISMISSED"}}}
         else:
             data = {}
         print(json.dumps({"data": data}))
@@ -150,9 +152,46 @@ if args[:2] == ["api", "graphql"]:
             else:
                 data = scenario.get("single_page", scenario.get("list", {}))
         print(json.dumps({"data": data}))
+    elif "contributionsCollection" in query:
+        print(json.dumps({"data": scenario.get("extras_graphql", {"viewer": {"login": "tester"}})}))
+    elif "issue(number:" in query:
+        print(json.dumps({"data": scenario.get("issue_graphql", {})}))
     else:
         print(json.dumps({"data": scenario.get("detail", {})}))
     sys.exit(0)
+
+if args and args[0] == "api":
+    method = ""
+    if "--method" in args:
+        method = args[args.index("--method") + 1].upper()
+    elif "-X" in args:
+        method = args[args.index("-X") + 1].upper()
+    endpoint = ""
+    for value in args[1:]:
+        if value.startswith("repos/") or value.startswith("notifications"):
+            endpoint = value
+            break
+    if "actions/runs" in endpoint:
+        print(json.dumps(scenario.get("actions_runs", {"workflow_runs": []})))
+        sys.exit(0)
+    if "dependabot/alerts" in endpoint:
+        if scenario.get("alerts_error"):
+            sys.stderr.write(scenario["alerts_error"] + "\n")
+            sys.exit(1)
+        print(json.dumps(scenario.get("dependabot_alerts", [])))
+        sys.exit(0)
+    if "code-scanning/alerts" in endpoint:
+        print(json.dumps(scenario.get("code_scanning_alerts", [])))
+        sys.exit(0)
+    if "secret-scanning/alerts" in endpoint:
+        print(json.dumps(scenario.get("secret_scanning_alerts", [])))
+        sys.exit(0)
+    if "/pulls/" in endpoint and endpoint.endswith("/comments") and method == "POST":
+        if scenario.get("action_error"):
+            sys.stderr.write(scenario["action_error"] + "\n")
+            sys.exit(1)
+        print(json.dumps({"id": 9001}))
+        sys.exit(0)
 
 if args[:2] == ["pr", "merge"]:
     if scenario.get("merge_queue_error") and any(flag in args for flag in ("--merge", "--squash", "--rebase")):
@@ -197,6 +236,20 @@ if args[:2] == ["pr", "review"]:
         sys.stderr.write(scenario["action_error"] + "\n")
         sys.exit(1)
     print("Approved pull request #1")
+    sys.exit(0)
+
+if args[:2] in (["issue", "comment"], ["issue", "close"], ["issue", "reopen"], ["issue", "edit"]):
+    if scenario.get("action_error"):
+        sys.stderr.write(scenario["action_error"] + "\n")
+        sys.exit(1)
+    print("Issue updated")
+    sys.exit(0)
+
+if args[:2] in (["run", "rerun"], ["run", "cancel"]):
+    if scenario.get("action_error"):
+        sys.stderr.write(scenario["action_error"] + "\n")
+        sys.exit(1)
+    print("Run updated")
     sys.exit(0)
 
 sys.stderr.write("unexpected gh invocation: %s\n" % " ".join(args))
@@ -246,8 +299,26 @@ if scenario.get("glab_action_error") and method != "GET":
 if endpoint == "user":
     print(json.dumps({"username": scenario.get("glab_user", "gluser"), "id": 1}))
     sys.exit(0)
+if endpoint.startswith("users?username="):
+    username = endpoint.split("username=", 1)[1]
+    users = scenario.get("glab_users")
+    if users is None:
+        print(json.dumps([{"id": 2, "username": username}]))
+    else:
+        print(json.dumps([item for item in users if item.get("username") == username]))
+    sys.exit(0)
+if endpoint.startswith("todos"):
+    if method == "POST":
+        print(json.dumps({"id": 1, "state": "done"}))
+    else:
+        print(json.dumps(scenario.get("glab_todos", [])))
+    sys.exit(0)
 if endpoint.startswith("merge_requests?"):
-    if "scope=created_by_me" in endpoint:
+    if "state=merged" in endpoint:
+        print(json.dumps(scenario.get("glab_recent_merged", [])))
+    elif "state=closed" in endpoint:
+        print(json.dumps(scenario.get("glab_recent_closed", [])))
+    elif "scope=created_by_me" in endpoint:
         print(json.dumps(scenario.get("glab_authored", [])))
     elif "reviewer_username=" in endpoint:
         print(json.dumps(scenario.get("glab_reviews", [])))
@@ -257,11 +328,24 @@ if endpoint.startswith("merge_requests?"):
 if "/jobs" in endpoint:
     print(json.dumps(scenario.get("glab_jobs", [])))
     sys.exit(0)
+if "/discussions" in endpoint:
+    if "/notes" in endpoint and method == "POST":
+        print(json.dumps({"id": 1, "body": fields.get("body", "")}))
+        sys.exit(0)
+    if method == "PUT":
+        print(json.dumps({"id": "disc", "resolved": fields.get("resolved") == "true"}))
+        sys.exit(0)
+    if method == "GET":
+        print(json.dumps(scenario.get("glab_discussions", [])))
+        sys.exit(0)
 if "/notes" in endpoint and method == "POST":
     print(json.dumps({"id": 1, "body": fields.get("body", "")}))
     sys.exit(0)
 if endpoint.endswith("/approve") and method == "POST":
     print(json.dumps({"approved": True}))
+    sys.exit(0)
+if endpoint.endswith("/unapprove") and method == "POST":
+    print(json.dumps({"approved": False}))
     sys.exit(0)
 if endpoint.endswith("/merge") and method == "PUT":
     print(json.dumps({
@@ -270,7 +354,7 @@ if endpoint.endswith("/merge") and method == "PUT":
     }))
     sys.exit(0)
 if "/merge_requests/" in endpoint and method == "PUT":
-    print(json.dumps({"state_event": fields.get("state_event", "")}))
+    print(json.dumps({"state_event": fields.get("state_event", ""), "title": fields.get("title", "")}))
     sys.exit(0)
 if "/merge_requests/" in endpoint and method == "GET":
     detail = scenario.get("glab_detail")
@@ -2140,7 +2224,10 @@ class HelperTest(unittest.TestCase):
             "list", "--platform", "gitlab", "--limit", "10", "--cache-seconds", "60"
         )
         self.assertTrue(cached["cacheHit"])
-        self.assertEqual(len([c for c in self.glab_calls() if c["argv"][1].startswith("merge_requests?")]), 2)
+        self.assertEqual(len([
+            c for c in self.glab_calls()
+            if c["argv"][1].startswith("merge_requests?") and "state=opened" in c["argv"][1]
+        ]), 2)
 
         gl_drain = self.run_helper(
             "docket-drain", "--platform", "gitlab", "--repo", "group/project", "--number", "5",
@@ -2241,13 +2328,15 @@ class HelperTest(unittest.TestCase):
             "--method", "rebase", "--head-sha", "c" * 40,
         )
         self.assertEqual(invalid_merge_method["error"], "bad_request")
-        edit_unsupported = self.run_helper(
+        edited = self.run_helper(
             "edit", "--platform", "gitlab", "--repo", "group/project", "--number", "5",
-            "--title", "New title",
+            "--title", "New title", "--add-label", "ready",
         )
-        self.assertEqual(edit_unsupported["error"], "bad_request")
-        self.assertIn("GitLab", edit_unsupported["message"])
-        self.assertEqual(len(self.glab_calls()), calls_before)
+        self.assertTrue(edited["ok"])
+        edit_call = self.glab_calls()[-1]
+        self.assertEqual(edit_call["argv"][1], "projects/group%2Fproject/merge_requests/5")
+        self.assertIn("title=New title", edit_call["argv"])
+        self.assertIn("add_labels=ready", edit_call["argv"])
 
         # Platform-aware open/copy URL validation.
         good_copy = self.run_helper(
@@ -3082,6 +3171,433 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(result["rateLimit"]["remaining"], 4321)
         self.assertEqual(result["rateLimit"]["resource"], "graphql")
         self.assertTrue(result["rateLimit"]["resetAt"].endswith("Z"))
+
+
+    def test_extras_actions_alerts_repos_and_rerun_cancel(self):
+        self.set_scenario({
+            "extras_graphql": {
+                "viewer": {
+                    "login": "tester",
+                    "contributionsCollection": {
+                        "contributionCalendar": {
+                            "totalContributions": 7,
+                            "weeks": [{"contributionDays": [
+                                {"date": "2026-12-29", "contributionCount": 3},
+                                {"date": "2026-12-30", "contributionCount": 4},
+                            ]}],
+                        }
+                    },
+                    "repositories": {"nodes": [{
+                        "nameWithOwner": "acme/web",
+                        "isPrivate": False,
+                        "pushedAt": "2026-12-30T10:00:00Z",
+                        "defaultBranchRef": {
+                            "name": "main",
+                            "target": {
+                                "oid": "a" * 40,
+                                "messageHeadline": "Fix checkout",
+                                "committedDate": "2026-12-30T09:00:00Z",
+                                "url": "https://github.com/acme/web/commit/" + "a" * 40,
+                            },
+                        },
+                        "releases": {"nodes": [{
+                            "name": "Web 2.4.0", "tagName": "v2.4.0",
+                            "publishedAt": "2026-12-20T10:00:00Z",
+                            "url": "https://github.com/acme/web/releases/tag/v2.4.0",
+                        }]},
+                    }]},
+                },
+                "rateLimit": {"limit": 5000, "remaining": 4900, "cost": 1, "resetAt": "2026-12-30T12:00:00Z"},
+            },
+            "actions_runs": {"workflow_runs": [{
+                "id": 501, "name": "CI", "display_title": "Fix checkout",
+                "head_branch": "fix", "status": "completed", "conclusion": "failure",
+                "html_url": "https://github.com/acme/web/actions/runs/501",
+                "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:05:00Z",
+            }, {
+                "id": 502, "name": "Release", "display_title": "Release",
+                "head_branch": "main", "status": "in_progress", "conclusion": "",
+                "html_url": "https://github.com/acme/web/actions/runs/502",
+                "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:01:00Z",
+            }]},
+            "dependabot_alerts": [{
+                "number": 7, "state": "open",
+                "security_advisory": {"summary": "prototype pollution", "severity": "high"},
+                "dependency": {"package": {"name": "lodash"}},
+                "html_url": "https://github.com/acme/web/security/dependabot/7",
+                "updated_at": "2026-12-30T10:00:00Z",
+            }],
+            "code_scanning_alerts": [{
+                "number": 3, "state": "open",
+                "rule": {"description": "Unsanitized input", "security_severity_level": "medium"},
+                "html_url": "https://github.com/acme/web/security/code-scanning/3",
+                "updated_at": "2026-12-30T09:00:00Z",
+            }],
+            "secret_scanning_alerts": [],
+        })
+        extras = self.run_helper("extras", "--cache-seconds", "0")
+        self.assertTrue(extras["ok"])
+        self.assertEqual(extras["account"], "tester")
+        self.assertEqual(len(extras["actions"]["items"]), 2)
+        self.assertEqual(extras["actions"]["items"][0]["actionState"], "failing")
+        self.assertEqual(extras["actions"]["items"][1]["actionState"], "running")
+        self.assertEqual(extras["alerts"]["summary"]["total"], 2)
+        self.assertEqual(extras["alerts"]["items"][0]["severity"], "high")
+        self.assertEqual(extras["repos"][0]["release"]["tag"], "v2.4.0")
+        self.assertEqual(extras["repos"][0]["commit"]["message"], "Fix checkout")
+        self.assertEqual(extras["contributions"]["total"], 7)
+        self.assertEqual(extras["contributions"]["weeks"][0]["days"][0]["count"], 3)
+        cached = self.run_helper("extras", "--cache-seconds", "60")
+        self.assertTrue(cached["cacheHit"])
+        demo = self.run_helper("extras", "--demo")
+        self.assertTrue(demo["ok"])
+        self.assertGreater(len(demo["actions"]["items"]), 0)
+
+        missing_confirm = self.run_helper("action-rerun", "--repo", "acme/web", "--run-id", "501")
+        self.assertEqual(missing_confirm["error"], "bad_request")
+        rerun = self.run_helper("action-rerun", "--repo", "acme/web", "--run-id", "501", "--confirm")
+        self.assertTrue(rerun["ok"])
+        cancel = self.run_helper("action-cancel", "--repo", "acme/web", "--run-id", "502", "--confirm")
+        self.assertTrue(cancel["ok"])
+        self.assertTrue(any(call["argv"][:3] == ["run", "rerun", "501"] for call in self.gh_calls()))
+        self.assertTrue(any(call["argv"][:3] == ["run", "cancel", "502"] for call in self.gh_calls()))
+
+    def test_inline_comment_dismiss_review_and_approve_body(self):
+        detail = {
+            "repository": {
+                "squashMergeAllowed": True,
+                "pullRequest": {
+                    "number": 12,
+                    "title": "PR",
+                    "body": "Body",
+                    "url": "https://github.com/acme/app/pull/12",
+                    "isDraft": False,
+                    "state": "OPEN",
+                    "headRefOid": "a" * 40,
+                    "headRefName": "feature",
+                    "baseRefName": "main",
+                    "mergeable": "MERGEABLE",
+                    "mergeStateStatus": "CLEAN",
+                    "reviewDecision": "REVIEW_REQUIRED",
+                    "repository": {"nameWithOwner": "acme/app", "isPrivate": False},
+                    "author": {"login": "alice"},
+                    "labels": {"nodes": []},
+                    "assignees": {"nodes": []},
+                    "comments": {"totalCount": 0},
+                    "files": {"totalCount": 1, "pageInfo": {"hasNextPage": False}, "nodes": [
+                        {"path": "src/a.py", "additions": 1, "deletions": 0, "changeType": "MODIFIED"}
+                    ]},
+                    "reviewThreads": {"totalCount": 0, "pageInfo": {"hasNextPage": False}, "nodes": []},
+                    "reviewRequests": {"nodes": []},
+                    "reviews": {"nodes": [{
+                        "id": "PRR_kwDO123", "state": "APPROVED", "submittedAt": "2026-12-30T10:00:00Z",
+                        "body": "Looks good", "author": {"login": "carol"},
+                    }]},
+                    "commits": {"nodes": [{"commit": {"oid": "a" * 40, "statusCheckRollup": {"state": "SUCCESS", "contexts": {"nodes": []}}}}]},
+                },
+            }
+        }
+        self.set_scenario({"detail": detail, "graphql_headers": {}})
+        parsed = self.run_helper("detail", "--repo", "acme/app", "--number", "12")
+        self.assertTrue(parsed["ok"])
+        self.assertEqual(parsed["pr"]["reviewDetails"][0]["id"], "PRR_kwDO123")
+        self.assertEqual(parsed["pr"]["reviewDetails"][0]["body"], "Looks good")
+
+        bad_path = self.run_helper(
+            "inline-comment", "--repo", "acme/app", "--number", "12",
+            "--path", "../evil", "--line", "10", "--commit", "a" * 40, "--body", "hi",
+        )
+        self.assertEqual(bad_path["error"], "bad_request")
+        bad_line = self.run_helper(
+            "inline-comment", "--repo", "acme/app", "--number", "12",
+            "--path", "src/a.py", "--line", "0", "--commit", "a" * 40, "--body", "hi",
+        )
+        self.assertEqual(bad_line["error"], "bad_request")
+        inline = self.run_helper(
+            "inline-comment", "--repo", "acme/app", "--number", "12",
+            "--path", "src/a.py", "--line", "10", "--commit", "a" * 40, "--body", "Please fix",
+        )
+        self.assertTrue(inline["ok"])
+        inline_call = [c for c in self.gh_calls() if any("pulls/12/comments" in a for a in c["argv"])][-1]
+        self.assertIn("body=Please fix", inline_call["argv"])
+        self.assertIn("commit_id=" + "a" * 40, inline_call["argv"])
+        self.assertIn("path=src/a.py", inline_call["argv"])
+        self.assertIn("line=10", inline_call["argv"])
+        self.assertIn("side=RIGHT", inline_call["argv"])
+
+        no_confirm = self.run_helper("dismiss-review", "--review-id", "PRR_kwDO123", "--message", "nope")
+        self.assertEqual(no_confirm["error"], "bad_request")
+        dismissed = self.run_helper(
+            "dismiss-review", "--review-id", "PRR_kwDO123", "--message", "Stale", "--confirm"
+        )
+        self.assertTrue(dismissed["ok"])
+        approved = self.run_helper(
+            "approve", "--repo", "acme/app", "--number", "12", "--body", "Ship it"
+        )
+        self.assertTrue(approved["ok"])
+        approve_call = [c for c in self.gh_calls() if c["argv"][:2] == ["pr", "review"]][-1]
+        self.assertIn("--body", approve_call["argv"])
+        self.assertIn("Ship it", approve_call["argv"])
+
+    def test_issue_detail_and_actions(self):
+        issue_node = {
+            "number": 12, "title": "Clean up aliases", "url": "https://github.com/acme/app/issues/12",
+            "body": "Issue body", "state": "OPEN",
+            "createdAt": "2026-12-20T10:00:00Z", "updatedAt": "2026-12-29T10:00:00Z",
+            "author": {"login": "alice"},
+            "repository": {"nameWithOwner": "acme/app", "isPrivate": False},
+            "labels": {"nodes": [{"name": "bug"}]},
+            "assignees": {"nodes": [{"login": "bob"}]},
+            "comments": {"totalCount": 1, "nodes": [{
+                "author": {"login": "bob"}, "body": "On it", "createdAt": "2026-12-29T09:00:00Z"
+            }]},
+        }
+        self.set_scenario({"issue_graphql": {"repository": {"issue": issue_node}}})
+        detail = self.run_helper("issue-detail", "--repo", "acme/app", "--number", "12")
+        self.assertTrue(detail["ok"])
+        issue = detail["issue"]
+        self.assertEqual(issue["repo"], "acme/app")
+        self.assertEqual(issue["title"], "Clean up aliases")
+        self.assertEqual(issue["labels"], ["bug"])
+        self.assertEqual(issue["assignees"], ["bob"])
+        self.assertEqual(issue["comments"][0]["author"], "bob")
+        demo = self.run_helper("issue-detail", "--repo", "machadoah/dotfiles", "--number", "12", "--demo")
+        self.assertTrue(demo["ok"])
+        self.assertEqual(demo["issue"]["labels"], ["cleanup", "shell"])
+
+        commented = self.run_helper(
+            "issue-comment", "--repo", "acme/app", "--number", "12", "--body", "Working on it"
+        )
+        self.assertTrue(commented["ok"])
+        self.assertTrue(any(c["argv"][:3] == ["issue", "comment", "12"] for c in self.gh_calls()))
+        closed = self.run_helper("issue-state", "--repo", "acme/app", "--number", "12", "--state", "closed")
+        self.assertTrue(closed["ok"])
+        self.assertTrue(any(c["argv"][:3] == ["issue", "close", "12"] for c in self.gh_calls()))
+        reopened = self.run_helper("issue-state", "--repo", "acme/app", "--number", "12", "--state", "open")
+        self.assertTrue(reopened["ok"])
+        edited = self.run_helper(
+            "issue-edit", "--repo", "acme/app", "--number", "12",
+            "--add-label", "triage", "--add-assignee", "bob",
+        )
+        self.assertTrue(edited["ok"])
+        edit_call = [c for c in self.gh_calls() if c["argv"][:3] == ["issue", "edit", "12"]][-1]
+        self.assertIn("triage", edit_call["argv"])
+        self.assertIn("bob", edit_call["argv"])
+        invalid = self.run_helper("issue-state", "--repo", "acme/app", "--number", "12", "--state", "weird")
+        self.assertEqual(invalid["error"], "bad_request")
+        unsupported = self.run_helper(
+            "issue-comment", "--platform", "gitlab", "--repo", "g/p", "--number", "1", "--body", "x"
+        )
+        self.assertEqual(unsupported["error"], "bad_request")
+
+    def test_unsubscribe_thread_and_undo(self):
+        notification = {
+            "id": "9001", "unread": True, "reason": "mention",
+            "updated_at": "2026-12-29T10:00:00Z",
+            "subject": {"title": "Mention", "url": "https://api.github.com/repos/acme/app/issues/12", "type": "Issue"},
+            "repository": {"full_name": "acme/app", "private": False},
+        }
+        self.set_scenario({
+            "notifications": [notification],
+            "notifications_headers": {"ETag": '"n1"'},
+            "list": self.list_response([pr_node(1)], []),
+        })
+        listed = self.run_helper("list", "--cache-seconds", "0")
+        self.assertEqual(len(listed["inbox"]["notifications"]), 1)
+        missing = self.run_helper("unsubscribe-thread", "--thread-id", "9001")
+        self.assertEqual(missing["error"], "bad_request")
+        muted = self.run_helper("unsubscribe-thread", "--thread-id", "9001", "--confirm")
+        self.assertTrue(muted["ok"])
+        call = [c for c in self.gh_calls() if "notifications/threads/9001/subscription" in c["argv"]][-1]
+        self.assertEqual(call["argv"][call["argv"].index("--method") + 1], "DELETE")
+        undo = self.run_helper("undo-read", "--thread-id", "9001")
+        self.assertTrue(undo["ok"])
+        self.assertEqual(undo["restored"], 1)
+
+    def test_gitlab_edit_ready_unapprove_and_threads(self):
+        self.install_fake_glab()
+        mr = glab_mr(5, "Draft: Feature", "group/project", author="gluser", draft=True)
+        self.set_scenario({
+            "glab_user": "gluser",
+            "glab_detail": mr,
+            "glab_discussions": [{
+                "id": "abc123def456",
+                "notes": [
+                    {"author": {"username": "bob"}, "body": "Fix this", "created_at": "2026-12-29T10:00:00Z",
+                     "resolvable": True, "resolved": False, "system": False,
+                     "position": {"new_path": "src/a.py", "new_line": 10}},
+                    {"author": {"username": "gluser"}, "body": "Done", "created_at": "2026-12-29T11:00:00Z",
+                     "resolvable": True, "resolved": False, "system": False},
+                ],
+            }],
+            "glab_users": [{"id": 2, "username": "bob"}, {"id": 3, "username": "carol"}],
+        })
+        detail = self.run_helper(
+            "detail", "--platform", "gitlab", "--repo", "group/project", "--number", "5"
+        )
+        self.assertTrue(detail["ok"])
+        self.assertEqual(len(detail["pr"]["threads"]), 1)
+        self.assertEqual(detail["pr"]["threads"][0]["id"], "abc123def456")
+        self.assertEqual(detail["pr"]["threads"][0]["path"], "src/a.py")
+        self.assertEqual(detail["pr"]["threads"][0]["line"], 10)
+        self.assertFalse(detail["pr"]["threads"][0]["isResolved"])
+        self.assertEqual(detail["pr"]["openThreads"], 1)
+
+        edited = self.run_helper(
+            "edit", "--platform", "gitlab", "--repo", "group/project", "--number", "5",
+            "--title", "New title", "--body", "New body",
+            "--add-label", "bug", "--remove-label", "old",
+            "--add-assignee", "bob", "--add-reviewer", "carol",
+        )
+        self.assertTrue(edited["ok"])
+        edit_call = self.glab_calls()[-1]
+        self.assertIn("title=New title", edit_call["argv"])
+        self.assertIn("description=New body", edit_call["argv"])
+        self.assertIn("add_labels=bug", edit_call["argv"])
+        self.assertIn("remove_labels=old", edit_call["argv"])
+        self.assertTrue(any("assignee_ids[]=2" == a for a in edit_call["argv"]))
+        self.assertTrue(any("reviewer_ids[]=3" == a for a in edit_call["argv"]))
+        ready = self.run_helper(
+            "ready", "--platform", "gitlab", "--repo", "group/project", "--number", "5"
+        )
+        self.assertTrue(ready["ok"])
+        ready_call = [c for c in self.glab_calls() if c["argv"][1].endswith("/merge_requests/5") and c["argv"][2:4] == ["--method", "PUT"]][-1]
+        self.assertIn("title=Feature", ready_call["argv"])
+        draft = self.run_helper(
+            "ready", "--platform", "gitlab", "--repo", "group/project", "--number", "5", "--undo"
+        )
+        self.assertTrue(draft["ok"])
+        draft_call = [c for c in self.glab_calls() if c["argv"][1].endswith("/merge_requests/5") and c["argv"][2:4] == ["--method", "PUT"]][-1]
+        self.assertIn("title=Draft: Feature", draft_call["argv"])
+        unapproved = self.run_helper(
+            "unapprove", "--platform", "gitlab", "--repo", "group/project", "--number", "5"
+        )
+        self.assertTrue(unapproved["ok"])
+        self.assertTrue(any(c["argv"][1].endswith("/unapprove") for c in self.glab_calls()))
+
+        resolved = self.run_helper(
+            "resolve-thread", "--platform", "gitlab", "--repo", "group/project", "--number", "5",
+            "--thread-id", "abc123def456",
+        )
+        self.assertTrue(resolved["ok"])
+        resolve_call = [c for c in self.glab_calls() if "/discussions/abc123def456" in c["argv"][1]][-1]
+        self.assertEqual(resolve_call["argv"][resolve_call["argv"].index("--method") + 1], "PUT")
+        self.assertIn("resolved=true", resolve_call["argv"])
+        replied = self.run_helper(
+            "reply-thread", "--platform", "gitlab", "--repo", "group/project", "--number", "5",
+            "--thread-id", "abc123def456", "--body", "Reply body",
+        )
+        self.assertTrue(replied["ok"])
+        reply_call = [c for c in self.glab_calls() if c["argv"][1].endswith("/discussions/abc123def456/notes")][-1]
+        self.assertEqual(reply_call["argv"][reply_call["argv"].index("--method") + 1], "POST")
+        self.assertIn("body=Reply body", reply_call["argv"])
+        missing_context = self.run_helper(
+            "resolve-thread", "--platform", "gitlab", "--thread-id", "abc123def456"
+        )
+        self.assertEqual(missing_context["error"], "bad_request")
+
+    def test_gitlab_inbox_recent_queries_events_and_multi_account(self):
+        self.install_fake_glab()
+        config_root = self.base / "config"
+        glab_dir = config_root / "glab-cli"
+        glab_dir.mkdir(parents=True)
+        (glab_dir / "config.yml").write_text(
+            "hosts:\n"
+            "    gitlab.com:\n"
+            "        token: fake\n"
+            "        user: gluser\n"
+            "    gitlab.example.com:\n"
+            "        token: fake2\n"
+            "        user: other\n",
+            encoding="utf-8",
+        )
+        env = dict(self.env)
+        env["XDG_CONFIG_HOME"] = str(config_root)
+        self.env["XDG_CONFIG_HOME"] = str(config_root)
+        authored = glab_mr(5, "Mine", "group/project", author="gluser")
+        review = glab_mr(7, "Review me", "group/project", author="bob", reviewers=["gluser"])
+        recent_mr = glab_mr(9, "Merged MR", "group/project", author="gluser", state="merged")
+        recent_mr["merged_at"] = "2026-12-29T10:00:00Z"
+        todo = {
+            "id": 55, "state": "pending", "action_name": "mentioned",
+            "target_type": "MergeRequest",
+            "project": {"path_with_namespace": "group/project"},
+            "target": {"iid": 7, "title": "Review me", "web_url": "https://gitlab.com/group/project/-/merge_requests/7"},
+            "author": {"username": "bob"}, "updated_at": "2026-12-29T10:00:00Z",
+        }
+        self.set_scenario({
+            "glab_user": "gluser",
+            "glab_authored": [authored],
+            "glab_reviews": [review],
+            "glab_recent_merged": [recent_mr],
+            "glab_recent_closed": [],
+            "glab_todos": [todo],
+        })
+        listed = self.run_helper(
+            "list", "--platform", "gitlab", "--limit", "10", "--cache-seconds", "0",
+            "--authored-query", "labels=bug",
+        )
+        self.assertTrue(listed["ok"])
+        self.assertEqual(len(listed["inbox"]["notifications"]), 1)
+        self.assertEqual(listed["inbox"]["notifications"][0]["id"], "55")
+        self.assertEqual(listed["inbox"]["notifications"][0]["reason"], "mentioned")
+        self.assertEqual(len(listed["recent"]), 1)
+        self.assertTrue(listed["recent"][0]["merged"])
+        accounts = {(item["host"], item["login"]) for item in listed["accounts"]}
+        self.assertIn(("gitlab.com", "gluser"), accounts)
+        self.assertIn(("gitlab.example.com", "other"), accounts)
+        authored_call = [c for c in self.glab_calls() if c["argv"][1].startswith("merge_requests?") and "scope=created_by_me" in c["argv"][1] and "state=opened" in c["argv"][1]][-1]
+        self.assertIn("labels=bug", authored_call["argv"][1])
+        self.assertTrue(any("state=merged" in c["argv"][1] for c in self.glab_calls()))
+        self.assertTrue(any("state=closed" in c["argv"][1] for c in self.glab_calls()))
+
+        bad_query = self.run_helper(
+            "list", "--platform", "gitlab", "--limit", "10", "--cache-seconds", "0", "--force",
+            "--authored-query", "bad query; drop",
+        )
+        self.assertEqual(bad_query["queryWarning"], "invalid_query")
+
+        marked = self.run_helper(
+            "mark-read", "--platform", "gitlab", "--thread-id", "55", "--confirm"
+        )
+        self.assertTrue(marked["ok"])
+        self.assertTrue(any(c["argv"][1] == "todos/55/mark_as_done" for c in self.glab_calls()))
+        undo = self.run_helper("undo-read", "--platform", "gitlab", "--thread-id", "55")
+        self.assertTrue(undo["ok"])
+        self.assertEqual(undo["restored"], 1)
+
+        # Custom host/account selection uses isolated cache/state.
+        other = self.run_helper(
+            "list", "--platform", "gitlab", "--host", "gitlab.example.com",
+            "--account", "other", "--limit", "10", "--cache-seconds", "0",
+        )
+        self.assertTrue(other["ok"])
+        self.assertEqual(other["host"], "gitlab.example.com")
+        self.assertEqual(other["account"], "other")
+        self.assertTrue((self.state_dir / "cache-gitlab_gitlab.example.com_other.json").exists())
+
+        # Review request event on a later fresh fetch.
+        self.set_scenario({
+            "glab_user": "gluser",
+            "glab_authored": [authored],
+            "glab_reviews": [review],
+            "glab_recent_merged": [],
+            "glab_recent_closed": [],
+            "glab_todos": [],
+        })
+        first = self.run_helper("list", "--platform", "gitlab", "--limit", "10", "--cache-seconds", "0", "--force")
+        self.assertTrue(first["ok"])
+        self.set_scenario({
+            "glab_user": "gluser",
+            "glab_authored": [authored],
+            "glab_reviews": [review, glab_mr(10, "New review", "group/project", author="bob", reviewers=["gluser"])],
+            "glab_recent_merged": [],
+            "glab_recent_closed": [],
+            "glab_todos": [],
+        })
+        second = self.run_helper("list", "--platform", "gitlab", "--limit", "10", "--cache-seconds", "0", "--force")
+        self.assertTrue(second["ok"])
+        self.assertTrue(any(event["kind"] == "review_request" for event in second["events"]))
 
 
 if __name__ == "__main__":

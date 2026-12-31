@@ -402,6 +402,264 @@ function parseList(raw) {
   }
 }
 
+function normalizeExtrasAction(raw, host, platform) {
+  if (!raw || typeof raw !== "object") return null
+  var repo = validRepo(raw.repo)
+  var runId = toInt(raw.runId || raw.number, 0)
+  if (!repo || runId <= 0) return null
+  var state = String(raw.actionState || "")
+  if (["failing", "running", "passing", "none"].indexOf(state) < 0) state = "none"
+  var url = validCheckUrl(raw.url, host)
+  return {
+    id: "action:" + repo + "#" + runId,
+    repo: repo,
+    number: runId,
+    runId: runId,
+    title: clip(raw.title, 300) || clip(raw.workflow, 200) || ("run #" + runId),
+    workflow: clip(raw.workflow, 200),
+    branch: clip(raw.branch, 200),
+    status: clip(raw.status, 32),
+    conclusion: clip(raw.conclusion, 32),
+    actionState: state,
+    status: state,
+    url: url,
+    kind: "action",
+    type: "action",
+    isPrivate: raw.isPrivate === true,
+    updatedAt: clip(raw.updatedAt || raw.createdAt, 40),
+    createdAt: clip(raw.createdAt, 40),
+    action: true
+  }
+}
+
+function normalizeExtrasAlert(raw, host, platform) {
+  if (!raw || typeof raw !== "object") return null
+  var repo = validRepo(raw.repo)
+  var number = toInt(raw.number, 0)
+  if (!repo || number <= 0) return null
+  var kind = clip(raw.alertKind || raw.type, 40)
+  if (["dependabot", "code_scanning", "secret_scanning"].indexOf(kind) < 0) kind = "dependabot"
+  var severity = String(raw.severity || "").toLowerCase()
+  if (["critical", "high", "medium", "low"].indexOf(severity) < 0) severity = "medium"
+  var url = validCheckUrl(raw.url, host)
+  return {
+    id: "alert:" + repo + "#" + kind + "#" + number,
+    repo: repo,
+    number: number,
+    title: clip(raw.title, 300) || repo,
+    severity: severity,
+    alertKind: kind,
+    status: severity === "critical" || severity === "high" ? "failing" : "running",
+    url: url,
+    kind: "alert",
+    type: kind,
+    isPrivate: raw.isPrivate === true,
+    updatedAt: clip(raw.updatedAt || raw.createdAt, 40),
+    createdAt: clip(raw.createdAt, 40),
+    alert: true
+  }
+}
+
+function normalizeExtrasRepo(raw, host, platform) {
+  if (!raw || typeof raw !== "object") return null
+  var repo = validRepo(raw.repo)
+  if (!repo) return null
+  var releaseRaw = raw.release && typeof raw.release === "object" ? raw.release : {}
+  var commitRaw = raw.commit && typeof raw.commit === "object" ? raw.commit : {}
+  var sha = String(commitRaw.sha || "").toLowerCase()
+  return {
+    repo: repo,
+    isPrivate: raw.isPrivate === true,
+    pushedAt: clip(raw.pushedAt, 40),
+    release: {
+      name: clip(releaseRaw.name, 200),
+      tag: clip(releaseRaw.tag, 120),
+      publishedAt: clip(releaseRaw.publishedAt, 40),
+      url: validCheckUrl(releaseRaw.url, host)
+    },
+    commit: {
+      branch: clip(commitRaw.branch, 120),
+      sha: SHA_RE.test(sha) ? sha : "",
+      message: clip(commitRaw.message, 240),
+      date: clip(commitRaw.date, 40),
+      url: validCheckUrl(commitRaw.url, host)
+    }
+  }
+}
+
+function normalizeContributions(raw) {
+  var src = raw && typeof raw === "object" ? raw : {}
+  var weeks = []
+  var rawWeeks = toArray(src.weeks)
+  for (var i = 0; i < rawWeeks.length && weeks.length < 8; i++) {
+    var days = []
+    var rawDays = toArray(rawWeeks[i] && rawWeeks[i].days)
+    for (var j = 0; j < rawDays.length && days.length < 7; j++) {
+      var day = rawDays[j]
+      if (!day || typeof day !== "object") continue
+      days.push({
+        date: clip(day.date, 20),
+        count: toIntClamped(day.count, 0, 10000, 0)
+      })
+    }
+    if (days.length > 0) weeks.push({ days: days })
+  }
+  return {
+    total: toInt(src.total, 0),
+    weeks: weeks,
+    from: clip(src.from, 40),
+    to: clip(src.to, 40)
+  }
+}
+
+function parseExtras(raw, host, platform) {
+  var doc
+  try {
+    doc = JSON.parse(String(raw || ""))
+  } catch (e) {
+    return { ok: false, error: "api_error", message: "" }
+  }
+  if (!doc || typeof doc !== "object") return { ok: false, error: "api_error", message: "" }
+  if (doc.ok !== true) {
+    return {
+      ok: false,
+      error: normalizedError(doc.error),
+      message: clip(doc.message, 240)
+    }
+  }
+  var cleanPlatform = String(doc.platform || platform || "") === "gitlab" ? "gitlab" : "github"
+  var cleanHost = validHost(doc.host) || validHost(host) || defaultHostFor(cleanPlatform)
+  var actions = []
+  var rawActions = doc.actions && typeof doc.actions === "object" ? toArray(doc.actions.items) : []
+  for (var a = 0; a < rawActions.length && actions.length < 12; a++) {
+    var action = normalizeExtrasAction(rawActions[a], cleanHost, cleanPlatform)
+    if (action) actions.push(action)
+  }
+  var alerts = []
+  var rawAlerts = doc.alerts && typeof doc.alerts === "object" ? toArray(doc.alerts.items) : []
+  for (var b = 0; b < rawAlerts.length && alerts.length < 20; b++) {
+    var alert = normalizeExtrasAlert(rawAlerts[b], cleanHost, cleanPlatform)
+    if (alert) alerts.push(alert)
+  }
+  var alertSummaryRaw = doc.alerts && typeof doc.alerts === "object" && doc.alerts.summary && typeof doc.alerts.summary === "object"
+    ? doc.alerts.summary : {}
+  var alertSummary = {
+    critical: toInt(alertSummaryRaw.critical, 0),
+    high: toInt(alertSummaryRaw.high, 0),
+    medium: toInt(alertSummaryRaw.medium, 0),
+    low: toInt(alertSummaryRaw.low, 0),
+    total: toInt(alertSummaryRaw.total, alerts.length)
+  }
+  var repos = []
+  var rawRepos = toArray(doc.repos)
+  for (var c = 0; c < rawRepos.length && repos.length < 6; c++) {
+    var repo = normalizeExtrasRepo(rawRepos[c], cleanHost, cleanPlatform)
+    if (repo) repos.push(repo)
+  }
+  return {
+    ok: true,
+    data: {
+      platform: cleanPlatform,
+      host: cleanHost,
+      account: clip(doc.account, 100),
+      generatedAt: clip(doc.generatedAt, 40),
+      cacheHit: doc.cacheHit === true,
+      stale: doc.stale === true,
+      warning: doc.warning ? normalizedError(doc.warning) : "",
+      rateLimit: normalizeRateLimit(doc.rateLimit),
+      actions: {
+        items: actions,
+        total: Math.max(toInt(doc.actions && doc.actions.total, actions.length), actions.length),
+        truncated: !!(doc.actions && doc.actions.truncated === true),
+        warning: doc.actions && doc.actions.warning ? normalizedError(doc.actions.warning) : ""
+      },
+      alerts: {
+        items: alerts,
+        total: Math.max(alertSummary.total, alerts.length),
+        summary: alertSummary,
+        truncated: !!(doc.alerts && doc.alerts.truncated === true),
+        warning: doc.alerts && doc.alerts.warning ? normalizedError(doc.alerts.warning) : ""
+      },
+      repos: repos,
+      contributions: normalizeContributions(doc.contributions)
+    }
+  }
+}
+
+function normalizeIssue(raw, host, platform) {
+  if (!raw || typeof raw !== "object") return null
+  var cleanPlatform = (platform || raw.platform) === "gitlab" ? "gitlab" : "github"
+  var cleanHost = validHost(host) || validHost(raw.host) || defaultHostFor(cleanPlatform)
+  var repo = validRepo(raw.repo)
+  var number = toInt(raw.number, 0)
+  var url = validItemUrl(raw.url, cleanHost, cleanPlatform)
+  if (!repo || number <= 0 || !url) return null
+  var labels = []
+  var rawLabels = toArray(raw.labels)
+  for (var i = 0; i < rawLabels.length && labels.length < 20; i++) {
+    var label = clip(rawLabels[i], 60)
+    if (label) labels.push(label)
+  }
+  var assignees = []
+  var rawAssignees = toArray(raw.assignees)
+  for (var j = 0; j < rawAssignees.length && assignees.length < 10; j++) {
+    var assignee = clip(rawAssignees[j], 100)
+    if (assignee) assignees.push(assignee)
+  }
+  var comments = []
+  var rawComments = toArray(raw.comments)
+  for (var k = 0; k < rawComments.length && comments.length < 5; k++) {
+    var comment = rawComments[k]
+    if (!comment || typeof comment !== "object") continue
+    var author = clip(comment.author, 100)
+    var body = clip(comment.body, 500)
+    if (!author && !body) continue
+    comments.push({
+      author: author,
+      body: body,
+      createdAt: clip(comment.createdAt, 40)
+    })
+  }
+  return {
+    platform: cleanPlatform,
+    host: cleanHost,
+    repo: repo,
+    number: number,
+    title: clip(raw.title, 300) || repo,
+    url: url,
+    body: clip(raw.body, 800),
+    state: clip(raw.state, 32),
+    isPrivate: raw.isPrivate === true,
+    author: clip(raw.author, 100),
+    createdAt: clip(raw.createdAt, 40),
+    updatedAt: clip(raw.updatedAt, 40),
+    labels: labels,
+    assignees: assignees,
+    comments: comments,
+    commentsTotal: Math.max(toInt(raw.commentsTotal, comments.length), comments.length)
+  }
+}
+
+function parseIssue(raw) {
+  var doc
+  try {
+    doc = JSON.parse(String(raw || ""))
+  } catch (e) {
+    return { ok: false, error: "api_error", message: "" }
+  }
+  if (!doc || typeof doc !== "object") return { ok: false, error: "api_error", message: "" }
+  if (doc.ok !== true) {
+    return {
+      ok: false,
+      error: normalizedError(doc.error),
+      message: clip(doc.message, 240)
+    }
+  }
+  var issue = normalizeIssue(doc.issue)
+  if (!issue) return { ok: false, error: "api_error", message: "" }
+  return { ok: true, issue: issue }
+}
+
 function normalizeDetail(raw, host, platform) {
   if (!raw || typeof raw !== "object") return null
   var cleanPlatform = (platform || raw.platform) === "gitlab" ? "gitlab" : "github"
@@ -437,6 +695,24 @@ function normalizeDetail(raw, host, platform) {
     var rstate = clip(rev.state, 32)
     if (!login || !rstate) continue
     reviewers.push({ login: login, state: rstate })
+  }
+  var reviewDetails = []
+  var rawReviewDetails = toArray(raw.reviewDetails)
+  for (var rd = 0; rd < rawReviewDetails.length; rd++) {
+    var review = rawReviewDetails[rd]
+    if (!review || typeof review !== "object") continue
+    var reviewId = clip(review.id, 200)
+    if (!/^[A-Za-z0-9_=+\/-]{3,200}$/.test(reviewId)) continue
+    var reviewState = clip(review.state, 32).toUpperCase()
+    if (reviewState === "") reviewState = "COMMENTED"
+    reviewDetails.push({
+      id: reviewId,
+      author: clip(review.author, 100),
+      state: reviewState,
+      submittedAt: clip(review.submittedAt, 40),
+      body: clip(review.body, 500)
+    })
+    if (reviewDetails.length >= 20) break
   }
   var requested = []
   var rawRequested = toArray(raw.reviewRequests)
@@ -578,6 +854,7 @@ function normalizeDetail(raw, host, platform) {
     checks: normalizedChecks,
     checkItems: items,
     reviewers: reviewers,
+    reviewDetails: reviewDetails,
     reviewRequests: requested,
     reviewRequestRefs: requestedRefs,
     comments: toInt(raw.comments, 0),
@@ -749,9 +1026,37 @@ function prMatchesQuery(pr, query) {
   ].join(" ").toLowerCase()
   var tokens = wanted.split(/\s+/)
   for (var i = 0; i < tokens.length; i++) {
-    if (tokens[i] !== "" && haystack.indexOf(tokens[i]) < 0) return false
+    var token = tokens[i]
+    if (token === "") continue
+    if (token.indexOf("reason:") === 0) {
+      var reasonWanted = token.slice(7)
+      if (String(pr.reason || "").toLowerCase().indexOf(reasonWanted) < 0) return false
+      continue
+    }
+    if (token.indexOf("type:") === 0) {
+      var typeWanted = token.slice(5)
+      if (String(pr.type || "").toLowerCase().indexOf(typeWanted) < 0) return false
+      continue
+    }
+    if (haystack.indexOf(token) < 0) return false
   }
   return true
+}
+
+function filterInbox(list, options) {
+  var opts = options && typeof options === "object" ? options : {}
+  var reason = String(opts.reason || "").toLowerCase()
+  var type = String(opts.type || "").toLowerCase()
+  var out = []
+  var items = toArray(list)
+  for (var i = 0; i < items.length; i++) {
+    var item = items[i]
+    if (!item || typeof item !== "object") continue
+    if (reason !== "" && String(item.reason || "").toLowerCase() !== reason) continue
+    if (type !== "" && String(item.type || "").toLowerCase() !== type) continue
+    out.push(item)
+  }
+  return out
 }
 
 function filterByQuery(list, query) {
@@ -1179,6 +1484,9 @@ function buildRows(authored, reviews, options) {
   appendSectionRows(rows, "notifications", "section.notifications", inbox.notifications, groupBy)
   appendSectionRows(rows, "mentions", "section.mentions", inbox.mentions, groupBy)
   appendSectionRows(rows, "assigned", "section.assigned", inbox.assigned, groupBy)
+  var extras = opts.extras && typeof opts.extras === "object" ? opts.extras : {}
+  appendSectionRows(rows, "actions", "section.actions", extras.actions, groupBy)
+  appendSectionRows(rows, "alerts", "section.alerts", extras.alerts, groupBy)
   return rows
 }
 
@@ -1306,6 +1614,9 @@ function detailReviewGroups(detail) {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     parseList: parseList,
+    parseExtras: parseExtras,
+    parseIssue: parseIssue,
+    normalizeIssue: normalizeIssue,
     parseDetail: parseDetail,
     parseAction: parseAction,
     normalizeDetail: normalizeDetail,
@@ -1316,6 +1627,7 @@ if (typeof module !== "undefined" && module.exports) {
     filterByOwner: filterByOwner,
     prMatchesQuery: prMatchesQuery,
     filterByQuery: filterByQuery,
+    filterInbox: filterInbox,
     parseRuleList: parseRuleList,
     ruleMatchesPr: ruleMatchesPr,
     isHiddenPr: isHiddenPr,
