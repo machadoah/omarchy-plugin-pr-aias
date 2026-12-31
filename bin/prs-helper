@@ -2994,6 +2994,314 @@ def parse_check_items(rollup, host="github.com"):
     return items[:MAX_CHECKS]
 
 
+LOCAL_PATH_RE = re.compile(r"^[A-Za-z0-9_./~+@ -]{1,500}$")
+LOCAL_BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
+LOCAL_EDITOR_RE = re.compile(r"^[A-Za-z0-9_./~+-]{1,300}$")
+
+
+def valid_local_root(value):
+    raw = str(value or "").strip()
+    if not raw or len(raw) > 500:
+        return ""
+    if re.search(r"[\x00-\x1f\x7f]", raw):
+        return ""
+    if ".." in raw.split("/") or ".." in raw.split(os.sep):
+        return ""
+    expanded = os.path.expanduser(raw)
+    if not os.path.isabs(expanded):
+        return ""
+    return os.path.normpath(expanded)
+
+
+def valid_local_branch(value):
+    text = str(value or "").strip()
+    if not text or len(text) > 200:
+        return ""
+    if text.startswith("-") or ".." in text or "@{" in text or text.endswith(".lock"):
+        return ""
+    if not LOCAL_BRANCH_RE.match(text):
+        return ""
+    return text
+
+
+def valid_editor_command(value):
+    text = str(value or "").strip()
+    if not text or len(text) > 300:
+        return ""
+    if ".." in text.split("/") or not LOCAL_EDITOR_RE.match(text):
+        return ""
+    if text.startswith("-"):
+        return ""
+    if "/" in text:
+        expanded = os.path.expanduser(text)
+        if not os.path.isabs(expanded):
+            return ""
+        return os.path.normpath(expanded)
+    return text
+
+
+def local_path_within(path, root):
+    try:
+        real_root = os.path.realpath(root)
+        real_path = os.path.realpath(path)
+    except OSError:
+        return False
+    return real_path == real_root or real_path.startswith(real_root + os.sep)
+
+
+def run_git(args, cwd=None, timeout=ACTION_TIMEOUT):
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["NO_COLOR"] = "1"
+    try:
+        proc = subprocess.run(
+            ["git"] + list(args),
+            cwd=cwd,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+            env=env,
+        )
+    except FileNotFoundError:
+        raise HelperError("local_error", "git was not found on PATH")
+    except subprocess.TimeoutExpired:
+        raise HelperError("timeout", "git timed out")
+    if proc.returncode != 0:
+        combined = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()
+        last = combined.splitlines()[-1] if combined else ""
+        raise HelperError("local_error", last or "git command failed")
+    return proc.stdout or ""
+
+
+def git_remote_matches(url, host, repo):
+    raw = str(url or "").strip()
+    if not raw:
+        return False
+    clean_host = valid_host(host) or "github.com"
+    remote_host = ""
+    path = ""
+    if raw.startswith("git@"):
+        rest = raw[4:]
+        if ":" not in rest:
+            return False
+        remote_host, path = rest.split(":", 1)
+    elif raw.startswith("ssh://") or raw.startswith("https://") or raw.startswith("http://"):
+        rest = raw.split("://", 1)[1]
+        if "@" in rest.split("/", 1)[0]:
+            rest = rest.split("@", 1)[1]
+        if "/" not in rest:
+            return False
+        remote_host, path = rest.split("/", 1)
+        if ":" in remote_host:
+            remote_host = remote_host.split(":", 1)[0]
+    else:
+        return False
+    if remote_host.lower() != clean_host.lower():
+        return False
+    path = path.strip("/")
+    if path.endswith(".git"):
+        path = path[:-4]
+    return path.lower() == repo.lower()
+
+
+def read_git_origin_urls(checkout):
+    config_path = os.path.join(checkout, ".git", "config")
+    try:
+        if os.path.islink(config_path) or os.path.getsize(config_path) > 256 * 1024:
+            return []
+        with open(config_path, "r", encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return []
+    urls = []
+    in_origin = False
+    for line in lines:
+        text = line.strip()
+        if text.startswith("[") and text.endswith("]"):
+            in_origin = text.lower() == '[remote "origin"]'
+            continue
+        if not in_origin or "=" not in text:
+            continue
+        key, value = text.split("=", 1)
+        if key.strip().lower() == "url":
+            urls.append(value.strip())
+    return urls
+
+
+def local_repo_info(repo, host, platform, root_value, number=0):
+    root = valid_local_root(root_value) if root_value else ""
+    empty = {
+        "configured": bool(str(root_value or "").strip()),
+        "root": root,
+        "checkout": "",
+        "dirty": False,
+        "worktree": "",
+        "worktreeExists": False,
+    }
+    if not root:
+        return empty
+    if not os.path.isdir(root):
+        return empty
+    checkout = ""
+    try:
+        entries = sorted(os.listdir(root))[:200]
+    except OSError:
+        entries = []
+    for name in entries:
+        if name.startswith("."):
+            continue
+        candidate = os.path.join(root, name)
+        if os.path.islink(candidate) or not os.path.isdir(candidate):
+            continue
+        if not os.path.isdir(os.path.join(candidate, ".git")):
+            continue
+        urls = read_git_origin_urls(candidate)
+        if any(git_remote_matches(url, host, repo) for url in urls):
+            checkout = os.path.realpath(candidate)
+            break
+    dirty = False
+    if checkout:
+        try:
+            dirty = run_git(["status", "--porcelain"], cwd=checkout).strip() != ""
+        except HelperError:
+            dirty = False
+    slug = re.sub(r"[^A-Za-z0-9._-]", "-", repo.rsplit("/", 1)[-1])[:60] or "repo"
+    worktree = ""
+    if number:
+        worktree = os.path.join(os.path.realpath(root), "%s-pr-%d" % (slug, number))
+    return {
+        "configured": True,
+        "root": os.path.realpath(root),
+        "checkout": checkout,
+        "dirty": dirty,
+        "worktree": worktree,
+        "worktreeExists": bool(worktree and os.path.exists(worktree)),
+    }
+
+
+def open_local_editor(editor_value, path):
+    editor = valid_editor_command(editor_value)
+    if not editor:
+        raise HelperError("bad_request", "invalid editor")
+    try:
+        subprocess.Popen(
+            [editor, path],
+            cwd=path if os.path.isdir(path) else None,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except FileNotFoundError:
+        raise HelperError("local_error", "editor was not found: %s" % editor)
+    except OSError as error:
+        raise HelperError("local_error", str(error))
+
+
+def cmd_local_open(args):
+    if not getattr(args, "confirm", False):
+        raise HelperError("bad_request", "confirmation required")
+    demo_block(args)
+    root = valid_local_root(getattr(args, "local_root", ""))
+    if not root or not os.path.isdir(root):
+        raise HelperError("bad_request", "invalid local root")
+    path = str(getattr(args, "path", "") or "").strip()
+    if not path or not os.path.isdir(path) or not local_path_within(path, root):
+        raise HelperError("bad_request", "invalid local path")
+    editor = valid_editor_command(getattr(args, "editor", ""))
+    if not editor:
+        raise HelperError("bad_request", "invalid editor")
+    open_local_editor(editor, os.path.realpath(path))
+    return {"ok": True, "message": "Opened local checkout", "path": os.path.realpath(path)}
+
+
+def cmd_local_checkout(args):
+    if not getattr(args, "confirm", False):
+        raise HelperError("bad_request", "confirmation required")
+    demo_block(args)
+    repo = valid_repo(getattr(args, "repo", ""))
+    number = valid_number(getattr(args, "number", ""))
+    branch = valid_local_branch(getattr(args, "branch", ""))
+    mode = str(getattr(args, "mode", "checkout") or "checkout").strip().lower()
+    if not repo or not number or not branch or mode not in ("checkout", "worktree"):
+        raise HelperError("bad_request", "invalid local checkout request")
+    root = valid_local_root(getattr(args, "local_root", ""))
+    if not root or not os.path.isdir(root):
+        raise HelperError("bad_request", "invalid local root")
+    editor_value = str(getattr(args, "editor", "") or "").strip()
+    if editor_value and not valid_editor_command(editor_value):
+        raise HelperError("bad_request", "invalid editor")
+    platform = valid_platform(getattr(args, "platform", "") or "github") or "github"
+    host_arg = str(getattr(args, "host", "") or "").strip()
+    if host_arg == "github.com" and platform == "gitlab":
+        host = "gitlab.com"
+    elif host_arg:
+        host = valid_host(host_arg)
+        if not host:
+            raise HelperError("bad_request", "invalid host")
+    else:
+        host = default_host_for(platform)
+    info = local_repo_info(repo, host, platform, root, number)
+    checkout = info["checkout"]
+    if not checkout or not os.path.isdir(checkout):
+        raise HelperError("local_error", "no local checkout found for %s under %s" % (repo, root))
+    if mode == "checkout":
+        if info["dirty"]:
+            raise HelperError("local_error", "checkout has uncommitted changes; refusing to touch it")
+        run_git(["fetch", "origin", branch], cwd=checkout)
+        run_git(["checkout", branch], cwd=checkout)
+        target = checkout
+        message = "Checked out %s in %s" % (branch, checkout)
+    else:
+        target = info["worktree"]
+        if not target or not local_path_within(target, root):
+            raise HelperError("local_error", "invalid worktree path")
+        if os.path.exists(target):
+            raise HelperError("local_error", "worktree path already exists: %s" % target)
+        run_git(["fetch", "origin", branch], cwd=checkout)
+        worktree_branch = "pr-%d" % number
+        run_git(
+            ["worktree", "add", "-b", worktree_branch, target, "FETCH_HEAD"],
+            cwd=checkout,
+        )
+        message = "Worktree ready at %s" % target
+    opened = False
+    if editor_value:
+        open_local_editor(editor_value, target)
+        opened = True
+    return {
+        "ok": True,
+        "message": message,
+        "path": target,
+        "mode": mode,
+        "opened": opened,
+    }
+
+
+def cmd_copy_ref(args):
+    demo_block(args)
+    repo = valid_repo(getattr(args, "repo", ""))
+    number = valid_number(getattr(args, "number", ""))
+    if not repo or not number:
+        raise HelperError("bad_request", "invalid repository or number")
+    text = "%s#%d" % (repo, number)
+    try:
+        proc = subprocess.run(
+            ["wl-copy"],
+            input=text,
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+    except FileNotFoundError:
+        raise HelperError("action_failed", "wl-copy was not found on PATH")
+    except subprocess.TimeoutExpired:
+        raise HelperError("timeout", "wl-copy timed out")
+    if proc.returncode != 0:
+        raise HelperError("action_failed", "wl-copy failed")
+    return {"ok": True, "message": text}
+
+
 def cmd_detail(args):
     repo = valid_repo(args.repo)
     number = valid_number(args.number)
@@ -3002,6 +3310,7 @@ def cmd_detail(args):
     if getattr(args, "demo", False):
         demo_pr = demo_detail(repo, number)
         demo_pr["host"] = "github.com"
+        demo_pr["local"] = local_repo_info(repo, "github.com", "github", "", 0)
         return {"ok": True, "pr": demo_pr}
     platform = valid_platform(getattr(args, "platform", "") or "github")
     if not platform:
@@ -3010,7 +3319,11 @@ def cmd_detail(args):
         host, _login, _accounts = resolve_gitlab_identity(
             getattr(args, "host", ""), getattr(args, "account", "")
         )
-        return {"ok": True, "pr": cmd_detail_gitlab(repo, number, host)}
+        result = cmd_detail_gitlab(repo, number, host)
+        result["local"] = local_repo_info(
+            repo, host, "gitlab", getattr(args, "local_root", ""), number
+        )
+        return {"ok": True, "pr": result}
     host, _login, _accounts = resolve_identity(
         getattr(args, "host", ""), getattr(args, "account", "")
     )
@@ -3292,6 +3605,9 @@ def cmd_detail(args):
         "labels": labels,
         "assignees": assignees,
         "mergeMethods": methods,
+        "local": local_repo_info(
+            full_repo, host, "github", getattr(args, "local_root", ""), pr_number
+        ),
     }
     return {"ok": True, "pr": result}
 
@@ -3905,6 +4221,7 @@ def build_parser():
     detail_cmd = with_identity(sub.add_parser("detail"))
     detail_cmd.add_argument("--repo", required=True)
     detail_cmd.add_argument("--number", required=True)
+    detail_cmd.add_argument("--local-root", default="")
     detail_cmd.set_defaults(handler=cmd_detail)
 
     merge_cmd = with_identity(sub.add_parser("merge"))
@@ -4001,6 +4318,28 @@ def build_parser():
     edit_cmd.add_argument("--add-reviewer", action="append", default=[])
     edit_cmd.add_argument("--remove-reviewer", action="append", default=[])
     edit_cmd.set_defaults(handler=cmd_edit)
+
+    local_open_cmd = with_identity(sub.add_parser("local-open"))
+    local_open_cmd.add_argument("--path", required=True)
+    local_open_cmd.add_argument("--local-root", required=True)
+    local_open_cmd.add_argument("--editor", required=True)
+    local_open_cmd.add_argument("--confirm", action="store_true")
+    local_open_cmd.set_defaults(handler=cmd_local_open)
+
+    local_checkout_cmd = with_identity(sub.add_parser("local-checkout"))
+    local_checkout_cmd.add_argument("--repo", required=True)
+    local_checkout_cmd.add_argument("--number", required=True)
+    local_checkout_cmd.add_argument("--branch", required=True)
+    local_checkout_cmd.add_argument("--mode", default="checkout")
+    local_checkout_cmd.add_argument("--local-root", required=True)
+    local_checkout_cmd.add_argument("--editor", default="")
+    local_checkout_cmd.add_argument("--confirm", action="store_true")
+    local_checkout_cmd.set_defaults(handler=cmd_local_checkout)
+
+    copy_ref_cmd = with_identity(sub.add_parser("copy-ref"))
+    copy_ref_cmd.add_argument("--repo", required=True)
+    copy_ref_cmd.add_argument("--number", required=True)
+    copy_ref_cmd.set_defaults(handler=cmd_copy_ref)
 
     open_cmd = with_identity(sub.add_parser("open"))
     open_cmd.add_argument("--url", required=True)

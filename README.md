@@ -47,6 +47,17 @@ configured, read, stored or passed as an argument.
   draft conversion, desktop events, and multiple GitLab accounts per host
   (the selector uses the active `glab` account; `--account` must match it).
   Demo mode always uses GitHub.
+- **Local workflow (optional)**: configure `localRoot` (default `~/Projects`)
+  and `localEditor` (default `omarchy-launch-editor`, a command name on PATH
+  or absolute executable without arguments). The detail view scans
+  `localRoot` for an existing git checkout whose `origin` remote matches the
+  PR's host/repo and shows its path plus clean/dirty state. Detail actions
+  (all confirmed first): copy `owner/repo#number` (`g`), open the local
+  checkout in the editor (`l`), fetch + checkout the PR branch (`L`, refused
+  when the checkout is dirty — never reset/forced), or create a worktree at
+  `<root>/<repo>-pr-<number>` on branch `pr-<number>` (`w`). Git and the editor
+  run by argv without a shell; paths must stay inside `localRoot` and branches
+  are validated. No auto-clone: clone the repository under `localRoot` once.
 - **Docket prioritization**: separate "Waiting for your review" (waiting on
   you) from "Your pull requests (waiting on others)", show `waiting <age>` and
   an `overdue` marker on review requests past `docketDueHours` (configurable,
@@ -146,7 +157,8 @@ configured, read, stored or passed as an argument.
 - Optional [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`) signed in
   (`glab auth login`, or `glab auth login --hostname <host>`) for GitLab;
   `glab api` must support the `reviewer_username` merge request filter.
-- `python3` (standard library only) for the helper.
+- `python3` (standard library only) for the helper; `git` for the optional
+  local workflow.
 - `wl-copy` (copy link) and `xdg-open` or `omarchy-launch-webapp` (open PRs),
   included with Omarchy.
 
@@ -190,7 +202,9 @@ Keyboard in the panel:
 | `r` | Refresh now |
 | `Esc` | Clear search, close filter, go back from detail or close the panel |
 
-In the detail view: `j/k` selects a review thread, `o`, `c`, `a` (approve),
+In the detail view: `j/k` selects a review thread, `o` (open link), `c` (copy
+link), `g` (copy `owner/repo#number`), `l` (open local checkout), `L`
+(checkout branch locally), `w` (create worktree), `a` (approve),
 `C` (comment), `R` (request changes), `T` (edit title), `B` (edit description),
 `E` (labels & people), `s` (resolve/reopen selected thread), `y` (reply to
 selected thread), `m` (merge), `x` (close PR), `d` (toggle delete-branch in the
@@ -236,6 +250,8 @@ Settings > Plugins:
 | `focusMode` | `false` | Restrict panel/bar/notifications to `focusOwners`. Empty list is a no-op. |
 | `focusOwners` | `[]` | Focus rules: `["acme", "beta/repo", "!acme/secret"]`. |
 | `hidden` | `[]` | Hidden everywhere: `["acme", "!acme/keep"]` keeps `acme/keep` visible under a hidden org; `acme/secret` hides one repo. |
+| `localRoot` | `~/Projects` | Absolute (or `~/...`) directory scanned for matching local git checkouts and where PR worktrees are created; symlinks and `..` are rejected. |
+| `localEditor` | `omarchy-launch-editor` | Editor/agent command launched with the checkout path as its only argument (no shell, no arguments). Use a command on PATH or an absolute executable. |
 | `demoMode` | `false` | Built-in fictional data and actions disabled (no GitHub calls). |
 | `authoredQuery` | `""` | Custom GitHub search for authored PRs. Must contain `is:pr`; invalid falls back to default with a warning. |
 | `reviewQuery` | `""` | Idem for review requests (`review-requested:@me` default). |
@@ -304,6 +320,14 @@ by argv without a shell:
 - `open` / `copy`: launch/copy only URLs validated against the selected host
   and platform (`https://<host>/.../pull/...`, `.../-/merge_requests/...`,
   `.../-/issues/...`).
+- `copy-ref`: copy `owner/repo#number` (validated repo/number).
+- `local-open --path --local-root --editor --confirm` /
+  `local-checkout --repo --number --branch --mode checkout|worktree
+  --local-root --editor --confirm`: validate confirmation, local root, branch,
+  path containment and editor command; detect matching checkout via
+  `.git/config`; run `git fetch`/`git checkout` or `git worktree add -b pr-N`
+  without a shell or force/reset; refuse dirty checkout for branch checkout;
+  launch the editor with the directory as its only argument.
 - `--platform github|gitlab` (default `github`) and `--host HOST` /
   `--account LOGIN`: every command accepts these identity flags (defaults:
   `github.com` or `gitlab.com`, active account). GitHub GraphQL/REST calls
@@ -333,7 +357,9 @@ paths and ports are rejected). `gh` stores one active account per host, so
 switching between accounts on the same host changes the active `gh` account
 globally (`gh auth switch`); different hosts stay independent. Notifications
 support issue/PR subjects; unsupported subjects are dropped from the inbox
-payload. GitLab first-version scope: one active `glab` account per host
+payload. Local workflow requires the repository to be cloned under
+`localRoot` first (no auto-clone; symlinked checkouts are skipped) and the
+editor setting cannot include arguments. GitLab first-version scope: one active `glab` account per host
 (`--account` must match it; switch with `glab auth login`), MRs authored by you
 and reviewer requests via `reviewer_username`, head pipeline/job checks, and
 merge/close/reopen/approve/comment actions; request changes, label/assignee/
@@ -356,7 +382,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 68 tests: helper contract tests against a fake `gh` on `PATH`,
+The suite has 69 tests: helper contract tests against a fake `gh` on `PATH`,
 pure model tests in Node, and static source/i18n/manifest checks. CI runs the
 same script on GitHub Actions.
 

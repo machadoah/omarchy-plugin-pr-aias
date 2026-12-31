@@ -22,8 +22,8 @@ estão à frente hoje.
 | --- | --- | --- | --- |
 | P0 | Paridade mínima com os líderes | 12 | 12 |
 | P1 | Review e ciclo completo do PR | 9 | 9 |
-| P2 | Paridade estrutural e expansão | 7 | 3 |
-| **Total** | | **28** | **24** |
+| P2 | Paridade estrutural e expansão | 7 | 4 |
+| **Total** | | **28** | **25** |
 
 ---
 
@@ -369,13 +369,26 @@ estão à frente hoje.
     modelo (clock, overdue, dueHours, barra sem poluição).
   - Aceite atendido.
 
-- [ ] **P2.4 — Fluxo local: worktree/checkout/abrir no editor-agente** (`M`)
-  - Fazer: detectar checkout local do repo do PR selecionado, oferecer copiar
-    `owner/repo#numero`, checkout/create worktree em diretório configurável
-    (com validação de path/branch), abrir no editor/agente configurado.
-  - Aceite: nenhum comando shell interpolado; caminhos/repos validados; ações
-    só sob confirmação; testes com fake git/editor; nunca força reset em
-    checkout sujo.
+- [x] **P2.4 — Fluxo local: worktree/checkout/abrir no editor-agente** (`M`)
+  - Feito: settings `localRoot` (padrão `~/Projects`, path absoluto ou `~/...`
+    validado, sem `..`/controle) e `localEditor` (comando sem argumentos,
+    nome no PATH ou executável absoluto, sem shell); `detail` recebe
+    `--local-root` e detecta checkout local pelo `.git/config` (remote origin
+    compatível com host/repo, GitHub/GitLab, até 200 entradas, sem seguir
+    symlinks), informando `local.checkout/root/dirty/worktree/worktreeExists`;
+    painel mostra `Local: path (clean/dirty)`, botões e atalhos `g` copiar
+    `owner/repo#numero` (`copy-ref`), `l` abrir checkout local (`local-open`),
+    `L` checkout da branch (`local-checkout --mode checkout`) e `w` criar
+    worktree (`--mode worktree`, branch `pr-N`, path
+    `<root>/<repo>-pr-N`), todos com faixa de confirmação e helper exigindo
+    `--confirm`/bloqueado em demo; checkout recusa checkout sujo sem
+    fetch/checkout/reset, worktree nunca usa reset/--force; git roda por argv
+    (`GIT_TERMINAL_PROMPT=0`), editor via Popen `[editor, path]` sem shell;
+    validação de repo/número/branch/path/editor; Model normaliza `local` e
+    `parseAction` preserva `path`/`mode`; i18n en/pt-BR; testes fake git/editor
+    (detecção, sujo, confirmação, checkout, worktree, editor, path fora do
+    root, GitLab) e modelo.
+  - Aceite atendido.
 
 - [ ] **P2.5 — Relatório para agente / MCP opcional** (`M`)
   - Depende: P1.3/P2.3-ish (dados necessários).

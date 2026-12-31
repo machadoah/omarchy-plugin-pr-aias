@@ -107,8 +107,20 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   commands `docket-drain`/`docket-undrain` persist per-account state in
   `docket-<key>.json` (including GitLab), filter cached and fresh lists, prune
   the drain when the PR changes and compute events on the filtered list.
-- 68 tests (new helper Docket state/return-on-change/account-isolation test and
-  model clock/overdue/bar-inert test).
+- Local workflow: new `localRoot` (default `~/Projects`) and `localEditor`
+  (default `omarchy-launch-editor`) settings; detail detects a matching local
+  git checkout by parsing `.git/config` remote URLs for the selected host/repo
+  (GitHub/GitLab) and shows clean/dirty state. Detail adds **Copy ref**
+  (`g`, copies `owner/repo#number`), **Open local** (`l`), **Checkout branch**
+  (`L`) and **Create worktree** (`w`, branch `pr-<number>` under
+  `<root>/<repo>-pr-<number>`), each behind confirmation; helper commands
+  `copy-ref`, `local-open`, `local-checkout` validate paths/branches/editor,
+  require `--confirm`, never use a shell, refuse to touch dirty checkouts for
+  branch checkout and never run reset/`--force`; editor launches via argv with
+  the directory only.
+- 69 tests (new fake git/editor helper test covering detection, dirty guard,
+  confirmation, checkout/worktree argv, editor launch, path escape rejection
+  and GitLab remotes).
 
 ## [0.2.0] - 2026-12-30
 

@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -283,6 +284,62 @@ sys.exit(1)
 '''
 
 
+FAKE_GIT = r'''#!/usr/bin/env python3
+import json, os, sys
+
+scenario_path = os.environ.get("FAKE_GIT_SCENARIO") or os.environ.get("FAKE_GH_SCENARIO")
+scenario = {}
+if scenario_path and os.path.exists(scenario_path):
+    with open(scenario_path, "r", encoding="utf-8") as fh:
+        scenario = json.load(fh)
+args = sys.argv[1:]
+log_path = os.environ.get("FAKE_GIT_LOG")
+if log_path:
+    with open(log_path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"argv": args, "cwd": os.getcwd()}) + "\n")
+if args[:2] == ["status", "--porcelain"]:
+    if scenario.get("git_dirty"):
+        print(" M dirty.txt")
+    sys.exit(0)
+if args[:1] == ["fetch"]:
+    if scenario.get("git_fetch_error"):
+        sys.stderr.write(scenario["git_fetch_error"] + "\n")
+        sys.exit(1)
+    sys.exit(0)
+if args[:1] == ["checkout"]:
+    if scenario.get("git_checkout_error"):
+        sys.stderr.write(scenario["git_checkout_error"] + "\n")
+        sys.exit(1)
+    sys.exit(0)
+if args[:2] == ["worktree", "add"]:
+    if scenario.get("git_worktree_error"):
+        sys.stderr.write(scenario["git_worktree_error"] + "\n")
+        sys.exit(1)
+    target = ""
+    if "-b" in args:
+        index = args.index("-b")
+        target = args[index + 2] if index + 2 < len(args) else ""
+    elif len(args) > 2:
+        target = args[2]
+    if target:
+        os.makedirs(target, exist_ok=True)
+    sys.exit(0)
+sys.stderr.write("unexpected git invocation: %s\n" % " ".join(args))
+sys.exit(1)
+'''
+
+
+FAKE_EDITOR = r'''#!/usr/bin/env python3
+import json, os, sys
+
+log_path = os.environ.get("FAKE_EDITOR_LOG")
+if log_path:
+    with open(log_path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"argv": sys.argv[1:]}) + "\n")
+sys.exit(0)
+'''
+
+
 def pr_node(number, title="A pull request", repo="acme/app", *, draft=False,
             private=False, review="REVIEW_REQUIRED", mergeable="MERGEABLE",
             merge_state="CLEAN", checks=None, head="a" * 40, updated="2026-12-29T10:00:00Z",
@@ -399,6 +456,8 @@ class HelperTest(unittest.TestCase):
         self.scenario_path = self.base / "scenario.json"
         self.log_path = self.base / "gh.log"
         self.glab_log_path = self.base / "glab.log"
+        self.git_log_path = self.base / "git.log"
+        self.editor_log_path = self.base / "editor.log"
         self.env = dict(os.environ)
         self.env["PATH"] = str(self.fake_bin) + os.pathsep + "/usr/bin:/bin"
         self.env["OMARCHY_PRS_STATE_DIR"] = str(self.state_dir)
@@ -406,6 +465,9 @@ class HelperTest(unittest.TestCase):
         self.env["FAKE_GH_LOG"] = str(self.log_path)
         self.env["FAKE_GLAB_LOG"] = str(self.glab_log_path)
         self.env["FAKE_GLAB_SCENARIO"] = str(self.scenario_path)
+        self.env["FAKE_GIT_LOG"] = str(self.git_log_path)
+        self.env["FAKE_GIT_SCENARIO"] = str(self.scenario_path)
+        self.env["FAKE_EDITOR_LOG"] = str(self.editor_log_path)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -425,6 +487,42 @@ class HelperTest(unittest.TestCase):
         glab = self.fake_bin / "glab"
         glab.write_text(FAKE_GLAB, encoding="utf-8")
         glab.chmod(glab.stat().st_mode | stat.S_IXUSR)
+
+    def install_fake_git_editor(self):
+        git = self.fake_bin / "git"
+        git.write_text(FAKE_GIT, encoding="utf-8")
+        git.chmod(git.stat().st_mode | stat.S_IXUSR)
+        editor = self.fake_bin / "fake-editor"
+        editor.write_text(FAKE_EDITOR, encoding="utf-8")
+        editor.chmod(editor.stat().st_mode | stat.S_IXUSR)
+        return editor
+
+    def git_calls(self):
+        if not self.git_log_path.exists():
+            return []
+        return [
+            json.loads(line)
+            for line in self.git_log_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+    def editor_calls(self):
+        if not self.editor_log_path.exists():
+            return []
+        return [
+            json.loads(line)
+            for line in self.editor_log_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+    def wait_for_editor_call(self, timeout=2.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            calls = self.editor_calls()
+            if calls:
+                return calls
+            time.sleep(0.05)
+        return self.editor_calls()
 
     def glab_calls(self):
         if not self.glab_log_path.exists():
@@ -2227,6 +2325,191 @@ class HelperTest(unittest.TestCase):
         )
         missing = self.run_helper("docket-undrain", "--repo", "acme/app", "--number", "20")
         self.assertEqual(missing["error"], "not_found")
+
+    def test_local_checkout_worktree_editor_and_dirty_guard(self):
+        editor = self.install_fake_git_editor()
+        root = self.base / "local-projects"
+        repo_dir = root / "acme-app"
+        (repo_dir / ".git").mkdir(parents=True)
+        (repo_dir / ".git" / "config").write_text(
+            '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:acme/app.git\n',
+            encoding="utf-8",
+        )
+        detail = {
+            "repository": {
+                "squashMergeAllowed": True,
+                "pullRequest": {
+                    "number": 12,
+                    "title": "Local detail",
+                    "url": "https://evil.invalid/x",
+                    "body": "body",
+                    "state": "OPEN",
+                    "headRefName": "feature/x",
+                    "baseRefName": "main",
+                    "headRefOid": "b" * 40,
+                    "author": {"login": "alice"},
+                    "repository": {"nameWithOwner": "acme/app", "isPrivate": False},
+                },
+            }
+        }
+        scenario = {"detail": detail}
+        self.set_scenario(scenario)
+        info = self.run_helper(
+            "detail", "--repo", "acme/app", "--number", "12",
+            "--local-root", str(root),
+        )
+        self.assertTrue(info["ok"])
+        local = info["pr"]["local"]
+        self.assertTrue(local["configured"])
+        self.assertEqual(local["root"], str(root.resolve()))
+        self.assertEqual(local["checkout"], str(repo_dir.resolve()))
+        self.assertFalse(local["dirty"])
+        expected_worktree = str(root.resolve() / "app-pr-12")
+        self.assertEqual(local["worktree"], expected_worktree)
+        self.assertFalse(local["worktreeExists"])
+        self.assertTrue(any(call["argv"][:2] == ["status", "--porcelain"] for call in self.git_calls()))
+
+        # Dirty checkout is detected and refused; no fetch/checkout/editor call.
+        self.set_scenario({"detail": detail, "git_dirty": True})
+        dirty_info = self.run_helper(
+            "detail", "--repo", "acme/app", "--number", "12",
+            "--local-root", str(root),
+        )
+        self.assertTrue(dirty_info["pr"]["local"]["dirty"])
+        self.git_log_path.unlink(missing_ok=True)
+        self.editor_log_path.unlink(missing_ok=True)
+        refused = self.run_helper(
+            "local-checkout", "--confirm", "--repo", "acme/app", "--number", "12",
+            "--branch", "feature/x", "--mode", "checkout",
+            "--local-root", str(root), "--editor", str(editor),
+        )
+        self.assertEqual(refused["error"], "local_error")
+        self.assertIn("uncommitted", refused["message"].lower())
+        self.assertFalse(any(call["argv"][:1] in (["fetch"], ["checkout"], ["worktree"]) for call in self.git_calls()))
+        self.assertEqual(self.editor_calls(), [])
+
+        # Confirmation and validation guards: no git/editor work done.
+        self.set_scenario(scenario)
+        self.git_log_path.unlink(missing_ok=True)
+        self.editor_log_path.unlink(missing_ok=True)
+        for args in (
+            ("local-checkout", "--repo", "acme/app", "--number", "12", "--branch", "feature/x",
+             "--local-root", str(root), "--editor", str(editor)),
+            ("local-open", "--path", str(repo_dir), "--local-root", str(root), "--editor", str(editor)),
+            ("local-checkout", "--confirm", "--repo", "acme/app", "--number", "12",
+             "--branch", "bad branch", "--local-root", str(root)),
+            ("local-checkout", "--confirm", "--repo", "acme/app", "--number", "12",
+             "--branch", "a..b", "--local-root", str(root)),
+            ("local-checkout", "--confirm", "--repo", "acme/app", "--number", "12",
+             "--branch", "feature/x", "--local-root", "relative/dir"),
+            ("local-checkout", "--confirm", "--repo", "acme/app", "--number", "12",
+             "--branch", "feature/x", "--local-root", str(root), "--editor", "sh -c"),
+        ):
+            res = self.run_helper(*args)
+            self.assertEqual(res["error"], "bad_request", args)
+        demo = self.run_helper(
+            "--demo", "local-checkout", "--confirm", "--repo", "acme/app", "--number", "12",
+            "--branch", "feature/x", "--local-root", str(root),
+        )
+        self.assertEqual(demo["error"], "action_failed")
+        self.assertEqual(self.git_calls(), [])
+        self.assertEqual(self.editor_calls(), [])
+
+        # Clean checkout: fetch + checkout without force/reset, then editor.
+        checked_out = self.run_helper(
+            "local-checkout", "--confirm", "--repo", "acme/app", "--number", "12",
+            "--branch", "feature/x", "--mode", "checkout",
+            "--local-root", str(root), "--editor", str(editor),
+        )
+        self.assertTrue(checked_out["ok"])
+        self.assertEqual(checked_out["path"], str(repo_dir.resolve()))
+        self.assertEqual(checked_out["mode"], "checkout")
+        self.assertTrue(checked_out["opened"])
+        calls = self.git_calls()
+        self.assertTrue(any(c["argv"] == ["fetch", "origin", "feature/x"] and c["cwd"] == str(repo_dir.resolve()) for c in calls))
+        self.assertTrue(any(c["argv"] == ["checkout", "feature/x"] and c["cwd"] == str(repo_dir.resolve()) for c in calls))
+        flattened = " ".join(" ".join(c["argv"]) for c in calls)
+        self.assertNotIn("reset", flattened)
+        self.assertNotIn("--force", flattened)
+        self.assertNotIn("clean", flattened)
+        editor_calls = self.wait_for_editor_call()
+        self.assertEqual(editor_calls[-1]["argv"], [str(repo_dir.resolve())])
+
+        # Worktree: fetch + worktree add -b pr-N target FETCH_HEAD, editor gets target.
+        self.git_log_path.unlink(missing_ok=True)
+        self.editor_log_path.unlink(missing_ok=True)
+        worktree = self.run_helper(
+            "local-checkout", "--confirm", "--repo", "acme/app", "--number", "12",
+            "--branch", "feature/x", "--mode", "worktree",
+            "--local-root", str(root), "--editor", str(editor),
+        )
+        self.assertTrue(worktree["ok"])
+        self.assertEqual(worktree["path"], expected_worktree)
+        self.assertEqual(worktree["mode"], "worktree")
+        self.assertTrue(worktree["opened"])
+        calls = self.git_calls()
+        worktree_call = [c for c in calls if c["argv"][:2] == ["worktree", "add"]][-1]
+        self.assertEqual(
+            worktree_call["argv"],
+            ["worktree", "add", "-b", "pr-12", expected_worktree, "FETCH_HEAD"],
+        )
+        flattened = " ".join(" ".join(c["argv"]) for c in calls)
+        self.assertNotIn("reset", flattened)
+        self.assertNotIn("--force", flattened)
+        editor_calls = self.wait_for_editor_call()
+        self.assertEqual(editor_calls[-1]["argv"], [expected_worktree])
+        again = self.run_helper(
+            "local-checkout", "--confirm", "--repo", "acme/app", "--number", "12",
+            "--branch", "feature/x", "--mode", "worktree", "--local-root", str(root),
+        )
+        self.assertEqual(again["error"], "local_error")
+        self.assertIn("already exists", again["message"].lower())
+
+        # Open local path with confirmation; paths outside local root are rejected.
+        self.editor_log_path.unlink(missing_ok=True)
+        opened = self.run_helper(
+            "local-open", "--confirm", "--path", str(repo_dir),
+            "--local-root", str(root), "--editor", str(editor),
+        )
+        self.assertTrue(opened["ok"])
+        editor_calls = self.wait_for_editor_call()
+        self.assertEqual(editor_calls[-1]["argv"], [str(repo_dir.resolve())])
+        outside = self.run_helper(
+            "local-open", "--confirm", "--path", str(self.base),
+            "--local-root", str(root), "--editor", str(editor),
+        )
+        self.assertEqual(outside["error"], "bad_request")
+
+        # Empty local root and GitLab remote matching.
+        empty_root = self.base / "empty-local"
+        empty_root.mkdir()
+        empty_detail = self.run_helper(
+            "detail", "--repo", "acme/app", "--number", "12",
+            "--local-root", str(empty_root),
+        )
+        self.assertTrue(empty_detail["pr"]["local"]["configured"])
+        self.assertEqual(empty_detail["pr"]["local"]["checkout"], "")
+        missing = self.run_helper(
+            "local-checkout", "--confirm", "--repo", "acme/app", "--number", "12",
+            "--branch", "feature/x", "--local-root", str(empty_root),
+        )
+        self.assertEqual(missing["error"], "local_error")
+
+        gl_root = self.base / "gitlab-local"
+        gl_repo = gl_root / "project"
+        (gl_repo / ".git").mkdir(parents=True)
+        (gl_repo / ".git" / "config").write_text(
+            '[remote "origin"]\n\turl = https://gitlab.com/group/project.git\n',
+            encoding="utf-8",
+        )
+        self.set_scenario({"git_dirty": False, "glab_user": "gluser"})
+        gl_ok = self.run_helper(
+            "local-checkout", "--platform", "gitlab", "--confirm",
+            "--repo", "group/project", "--number", "5", "--branch", "main",
+            "--mode", "checkout", "--local-root", str(gl_root),
+        )
+        self.assertTrue(gl_ok["ok"])
+        self.assertEqual(gl_ok["path"], str(gl_repo.resolve()))
 
     def test_demo_mode_serves_fixture_and_blocks_actions_without_gh(self):
         self.set_scenario({})

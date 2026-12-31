@@ -11,6 +11,7 @@ var EVENT_KINDS = { review_request: true, ci_failed: true, ready: true }
 var ERROR_CODES = {
   gh_missing: true,
   glab_missing: true,
+  local_error: true,
   not_authenticated: true,
   rate_limited: true,
   timeout: true,
@@ -540,6 +541,15 @@ function normalizeDetail(raw, host, platform) {
 
   var normalizedChecks = normalChecks(checksRaw)
   normalizedChecks.total = items.length
+  var rawLocal = raw.local && typeof raw.local === "object" ? raw.local : {}
+  var local = {
+    configured: rawLocal.configured === true,
+    root: clip(rawLocal.root, 500),
+    checkout: clip(rawLocal.checkout, 500),
+    dirty: rawLocal.dirty === true,
+    worktree: clip(rawLocal.worktree, 500),
+    worktreeExists: rawLocal.worktreeExists === true
+  }
 
   return {
     platform: cleanPlatform,
@@ -586,6 +596,7 @@ function normalizeDetail(raw, host, platform) {
     labels: labels,
     assignees: assignees,
     mergeMethods: methods,
+    local: local,
     state: clip(raw.state, 32)
   }
 }
@@ -625,6 +636,8 @@ function parseAction(raw) {
   if (doc.ok === true) {
     var action = { ok: true, message: clip(doc.message, 240) }
     if (doc.queued === true) action.queued = true
+    if (typeof doc.path === "string" && doc.path !== "") action.path = clip(doc.path, 500)
+    if (typeof doc.mode === "string" && doc.mode !== "") action.mode = clip(doc.mode, 20)
     return action
   }
   return {

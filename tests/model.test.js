@@ -237,6 +237,10 @@ test("parseDetail validates, clips and normalizes the detail payload", () => {
       openThreads: 1,
       threadsTruncated: true,
       reviewDecision: "REVIEW_REQUIRED",
+      local: {
+        configured: true, root: "/home/u/Projects", checkout: "/home/u/Projects/app",
+        dirty: true, worktree: "/home/u/Projects/app-pr-7", worktreeExists: true
+      },
       queued: true,
       queueState: "AWAITING_CHECKS",
       queuePosition: 2,
@@ -284,6 +288,14 @@ test("parseDetail validates, clips and normalizes the detail payload", () => {
   assert.equal(parsed.pr.threads[1].isOutdated, true)
   assert.deepEqual(parsed.pr.assignees, ["alice", "bob"])
   assert.deepEqual(parsed.pr.reviewRequestRefs, ["carol", "acme/core"])
+  assert.deepEqual(parsed.pr.local, {
+    configured: true,
+    root: "/home/u/Projects",
+    checkout: "/home/u/Projects/app",
+    dirty: true,
+    worktree: "/home/u/Projects/app-pr-7",
+    worktreeExists: true
+  })
   assert.deepEqual(parsed.pr.labels, ["bug"])
 
   const manyFiles = {
@@ -329,6 +341,9 @@ test("normalizeDetail caps labels, assignees and reviewer refs", () => {
   const empty = M.normalizeDetail({ repo: "acme/app", number: 9, url: "https://github.com/acme/app/pull/9" })
   assert.deepEqual(empty.assignees, [])
   assert.deepEqual(empty.reviewRequestRefs, [])
+  assert.deepEqual(empty.local, {
+    configured: false, root: "", checkout: "", dirty: false, worktree: "", worktreeExists: false
+  })
 })
 
 test("parseList normalizes inbox notifications, mentions and assigned issues", () => {
@@ -809,6 +824,10 @@ test("normalizeDetail caps and orders review threads", () => {
 test("parseAction normalizes success and failures", () => {
   assert.deepEqual(M.parseAction('{"ok":true,"message":"done"}'), { ok: true, message: "done" })
   assert.deepEqual(M.parseAction('{"ok":true,"message":"queued","queued":true}'), { ok: true, message: "queued", queued: true })
+  assert.deepEqual(
+    M.parseAction('{"ok":true,"message":"ready","path":"/home/u/Projects/app-pr-1","mode":"worktree"}'),
+    { ok: true, message: "ready", path: "/home/u/Projects/app-pr-1", mode: "worktree" }
+  )
   assert.equal(M.parseAction('{"ok":false,"error":"action_failed","message":"blocked"}').error, "action_failed")
   assert.equal(M.parseAction("").error, "action_failed")
   assert.equal(M.parseAction('{"ok":false,"error":"weird"}').error, "api_error")

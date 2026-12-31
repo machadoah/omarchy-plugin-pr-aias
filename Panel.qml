@@ -69,6 +69,8 @@ Panel {
     return host !== "" ? host : fallback
   }
   readonly property string accountSetting: String(setting("account", "") || "").trim()
+  readonly property string localRootSetting: String(setting("localRoot", "~/Projects") || "~/Projects").trim()
+  readonly property string localEditorSetting: String(setting("localEditor", "omarchy-launch-editor") || "omarchy-launch-editor").trim()
   readonly property var availableAccounts: data && Array.isArray(data.accounts) ? data.accounts : []
   readonly property var hiddenRules: Model.parseRuleList(setting("hidden", []))
   readonly property var focusRules: Model.parseRuleList(setting("focusOwners", []))
@@ -697,6 +699,9 @@ Panel {
     if (root.actionKind === "docket-drain" || root.actionKind === "docket-undrain") {
       return strings.t("action.saving")
     }
+    if (root.actionKind === "local-open" || root.actionKind === "local-checkout") {
+      return strings.t("action.saving")
+    }
     return ""
   }
 
@@ -723,6 +728,19 @@ Panel {
     }
     if (root.confirmMode === "approve") {
       return strings.t("confirm.approve").arg(d.repo).arg(Commons.I18n.formatNumber(d.number))
+    }
+    if (root.confirmMode === "local-open") {
+      return strings.t("confirm.local_open").arg(root.confirmValue)
+    }
+    if (root.confirmMode === "local-checkout") {
+      return strings.t("confirm.local_checkout")
+        .arg(String(d.headRef || ""))
+        .arg(root.confirmValue)
+    }
+    if (root.confirmMode === "local-worktree") {
+      return strings.t("confirm.local_worktree")
+        .arg(String(d.headRef || ""))
+        .arg(root.confirmValue)
     }
     if (root.confirmMode.indexOf("remove-") === 0) {
       var removeKind = root.confirmMode.slice(7)
@@ -1319,6 +1337,48 @@ Panel {
     root.data = nextData
   }
 
+  function localSummary() {
+    if (!root.detail || !root.detail.local || !root.detail.local.configured) return ""
+    var local = root.detail.local
+    if (!local.checkout) return strings.t("local.not_found").arg(local.root || "—")
+    return strings.t("local.checkout_info")
+      .arg(local.checkout)
+      .arg(local.dirty ? strings.t("local.dirty") : strings.t("local.clean"))
+  }
+
+  function actionCopyRef() {
+    var pr = root.actionPr()
+    if (pr) root.runAction("copy-ref", ["copy-ref", "--repo", pr.repo, "--number", String(pr.number)])
+  }
+
+  function startLocalConfirm(mode) {
+    if (!root.detail || !root.detail.local || root.actionRunning) return
+    var local = root.detail.local
+    if (mode !== "local-open" && mode !== "local-checkout" && mode !== "local-worktree") return
+    if (!local.checkout) {
+      root.showToast(strings.t("local.not_found").arg(local.root || "—"), true)
+      return
+    }
+    if (mode === "local-checkout" || mode === "local-worktree") {
+      if (String(root.detail.headRef || "") === "") {
+        root.showToast(strings.t("local.no_branch"), true)
+        return
+      }
+    }
+    if (mode === "local-checkout" && local.dirty) {
+      root.showToast(strings.t("local.dirty_block"), true)
+      return
+    }
+    if (mode === "local-worktree" && local.worktreeExists) {
+      root.showToast(strings.t("local.worktree_exists").arg(local.worktree), true)
+      return
+    }
+    root.confirmMode = mode
+    root.confirmValue = mode === "local-worktree" ? local.worktree : local.checkout
+    root.toast = ""
+    Qt.callLater(function() { root.scrollToBottom() })
+  }
+
   function identityPlatform() {
     if (root.data && root.data.platform) return root.data.platform
     return root.platformSetting
@@ -1453,7 +1513,8 @@ Panel {
     detailCmd = detailCmd.concat([
       "detail", "--repo", parts[0], "--number", parts[1],
       "--platform", root.platformSetting,
-      "--host", root.hostSetting, "--account", root.accountSetting
+      "--host", root.hostSetting, "--account", root.accountSetting,
+      "--local-root", root.localRootSetting
     ])
     detailProc.command = detailCmd
     detailProc.running = true
@@ -1519,6 +1580,24 @@ Panel {
     }
     if (!root.detail) return
     var d = root.detail
+    if (root.confirmMode === "local-open") {
+      root.runAction("local-open", [
+        "local-open", "--path", root.confirmValue,
+        "--local-root", root.localRootSetting,
+        "--editor", root.localEditorSetting, "--confirm"
+      ])
+      return
+    }
+    if (root.confirmMode === "local-checkout" || root.confirmMode === "local-worktree") {
+      var localMode = root.confirmMode === "local-worktree" ? "worktree" : "checkout"
+      root.runAction("local-checkout", [
+        "local-checkout", "--repo", d.repo, "--number", String(d.number),
+        "--branch", String(d.headRef || ""), "--mode", localMode,
+        "--local-root", root.localRootSetting,
+        "--editor", root.localEditorSetting, "--confirm"
+      ])
+      return
+    }
     if (root.confirmMode === "merge") {
       if (root.mergeReason !== "") {
         root.showToast(strings.t("merge_blocked." + root.mergeReason), true)
@@ -1593,7 +1672,8 @@ Panel {
         root.detailLoading = false
         root.fetchDetail()
       }
-      if (kind === "mark-read" || kind === "mark-all-read" || kind === "undo-read") {
+      if (kind === "mark-read" || kind === "mark-all-read" || kind === "undo-read"
+          || kind === "local-open" || kind === "local-checkout") {
         root.cancelConfirm()
       }
       return
@@ -1601,6 +1681,25 @@ Panel {
     if (kind === "open") return
     if (kind === "copy") {
       root.showToast(strings.t("pr.copied"), false)
+      return
+    }
+    if (kind === "copy-ref") {
+      root.showToast(strings.t("pr.copied_ref"), false)
+      return
+    }
+    if (kind === "local-open") {
+      root.cancelConfirm()
+      root.showToast(strings.t("toast.local_opened"), false)
+      return
+    }
+    if (kind === "local-checkout") {
+      root.cancelConfirm()
+      var localPath = result.path || ""
+      if (result.mode === "worktree") {
+        root.showToast(strings.t("toast.local_worktree_created").arg(localPath), false)
+      } else {
+        root.showToast(strings.t("toast.local_checked_out").arg(localPath), false)
+      }
       return
     }
     if (kind === "docket-drain") {
@@ -1913,6 +2012,10 @@ Panel {
           }
           if (t === "o" || t === "O") root.actionOpen()
           else if (t === "c") root.actionCopy()
+          else if (t === "g") root.actionCopyRef()
+          else if (t === "l") root.startLocalConfirm("local-open")
+          else if (t === "L") root.startLocalConfirm("local-checkout")
+          else if (t === "w" || t === "W") root.startLocalConfirm("local-worktree")
           else if (t === "a" || t === "A") root.startConfirm("approve")
           else if (t === "C") root.startCompose("comment")
           else if (t === "R") root.startCompose("request-changes")
@@ -2925,6 +3028,19 @@ Panel {
                 font.family: root.contentFontFamily
                 font.pixelSize: Style.font.bodySmall
               }
+              Text {
+                visible: root.detail !== null && root.detail.local !== null
+                  && root.detail.local.configured === true
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.localSummary()
+                color: root.detail && root.detail.local && root.detail.local.dirty
+                  ? root.urgentColor
+                  : root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
             }
 
             // ---- Description ----------------------------------------------
@@ -3640,6 +3756,50 @@ Panel {
                   foreground: root.contentForeground
                   fontFamily: root.contentFontFamily
                   onClicked: root.actionCopy()
+                }
+                Button {
+                  text: strings.t("pr.copy_ref")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  onClicked: root.actionCopyRef()
+                }
+                Button {
+                  visible: root.detail !== null && root.detail.local !== null
+                    && root.detail.local.checkout !== ""
+                  text: strings.t("pr.open_local")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startLocalConfirm("local-open")
+                }
+                Button {
+                  visible: root.detail !== null && root.detail.local !== null
+                    && root.detail.local.checkout !== ""
+                  text: strings.t("pr.checkout")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startLocalConfirm("local-checkout")
+                }
+                Button {
+                  visible: root.detail !== null && root.detail.local !== null
+                    && root.detail.local.checkout !== ""
+                  text: strings.t("pr.worktree")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.startLocalConfirm("local-worktree")
                 }
                 Button {
                   visible: root.canApprove && root.detail !== null && root.detail.state !== "CLOSED"

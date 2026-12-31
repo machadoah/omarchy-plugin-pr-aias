@@ -47,6 +47,17 @@ configurado, lido, guardado ou passado em argumentos.
   customizadas, draft/ready, eventos desktop e múltiplas contas GitLab por host
   (o seletor usa a conta ativa do `glab`; `--account` precisa bater com ela).
   Modo demo sempre usa GitHub.
+- **Fluxo local (opcional)**: configure `localRoot` (padrão `~/Projects`) e
+  `localEditor` (padrão `omarchy-launch-editor`, comando no PATH ou executável
+  absoluto sem argumentos). O detalhe escaneia `localRoot` por um checkout git
+  existente cujo remote `origin` bata com host/repo do PR e mostra caminho e
+  estado limpo/sujo. Ações no detalhe (todas confirmadas antes): copiar
+  `owner/repo#numero` (`g`), abrir o checkout local no editor (`l`), fazer
+  fetch + checkout da branch do PR (`L`, recusado se o checkout estiver sujo —
+  nunca reset/force), ou criar worktree em `<root>/<repo>-pr-<numero>` na branch
+  `pr-<numero>` (`w`). Git e editor rodam por argv sem shell; caminhos precisam
+  ficar dentro de `localRoot` e branches são validadas. Sem auto-clone: clone o
+  repositório em `localRoot` uma vez.
 - **Priorização tipo Docket**: separa "Aguardando sua revisão" (esperando por
   você) de "Seus pull requests (aguardando outros)", mostra `aguardando <idade>`
   e marcador `atrasado` em review requests acima de `docketDueHours` (prazo
@@ -144,7 +155,8 @@ configurado, lido, guardado ou passado em argumentos.
 - Opcional [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`) autenticado
   (`glab auth login`, ou `glab auth login --hostname <host>`) para GitLab;
   `glab api` precisa suportar o filtro `reviewer_username` de merge requests.
-- `python3` (somente biblioteca padrão) para o helper.
+- `python3` (somente biblioteca padrão) para o helper; `git` para o fluxo
+  local opcional.
 - `wl-copy` (copiar link) e `xdg-open` ou `omarchy-launch-webapp` (abrir PRs),
   já incluídos no Omarchy.
 
@@ -188,7 +200,9 @@ Teclado no painel:
 | `r` | atualizar agora |
 | `Esc` | limpar busca, fechar filtro, voltar do detalhe ou fechar o painel |
 
-No detalhe: `j/k` seleciona uma thread de review, `o`, `c`, `a` (aprovar), `C`
+No detalhe: `j/k` seleciona uma thread de review, `o` (abrir link), `c` (copiar
+link), `g` (copiar `owner/repo#numero`), `l` (abrir checkout local), `L` (fazer
+checkout da branch local), `w` (criar worktree), `a` (aprovar), `C`
 (comentar), `R` (pedir mudanças), `T` (editar título), `B` (editar descrição),
 `E` (etiquetas e pessoas), `s` (resolver/reabrir thread selecionada), `y`
 (responder thread selecionada), `m` (merge), `x` (fechar PR), `d` (alternar
@@ -235,6 +249,8 @@ Settings > Plugins:
 | `focusMode` | `false` | Restringe painel/barra/notificações a `focusOwners`. Lista vazia não altera nada. |
 | `focusOwners` | `[]` | Regras de foco: `["acme", "beta/repo", "!acme/secret"]`. |
 | `hidden` | `[]` | Ocultos em tudo: `["acme", "!acme/keep"]` mantém `acme/keep` visível com a org oculta; `acme/secret` oculta um repo. |
+| `localRoot` | `~/Projects` | Diretório absoluto (ou `~/...`) escaneado por checkouts git correspondentes e onde worktrees de PR são criados; symlinks e `..` são rejeitados. |
+| `localEditor` | `omarchy-launch-editor` | Comando de editor/agente executado com o caminho do checkout como único argumento (sem shell, sem argumentos). Use comando no PATH ou executável absoluto. |
 | `demoMode` | `false` | Dados fictícios embutidos e ações bloqueadas (zero chamadas ao GitHub). |
 | `authoredQuery` | `""` | Busca customizada do GitHub para PRs autorais. Precisa de `is:pr`; inválida cai no padrão com aviso. |
 | `reviewQuery` | `""` | Idem para pedidos de revisão (`review-requested:@me` por padrão). |
@@ -304,6 +320,14 @@ shell:
 - `open` / `copy`: abrem/copiam apenas URLs validadas contra o host e
   plataforma selecionados (`https://<host>/.../pull/...`,
   `.../-/merge_requests/...`, `.../-/issues/...`).
+- `copy-ref`: copia `owner/repo#numero` (repo/número validados).
+- `local-open --path --local-root --editor --confirm` /
+  `local-checkout --repo --number --branch --mode checkout|worktree
+  --local-root --editor --confirm`: validam confirmação, root local, branch,
+  contenção de path e comando editor; detectam checkout por `.git/config`; rodam
+  `git fetch`/`git checkout` ou `git worktree add -b pr-N` sem shell e sem
+  force/reset; recusam checkout sujo no checkout de branch; abrem o editor com
+  o diretório como único argumento.
 - `--platform github|gitlab` (padrão `github`) e `--host HOST` /
   `--account LOGIN`: todo comando aceita essas flags de identidade (padrão
   `github.com` ou `gitlab.com`, conta ativa). GraphQL/REST do GitHub recebem
@@ -331,8 +355,9 @@ requisição que avança o estado, então notificações não repetem.
 path e porta são rejeitados). O `gh` guarda uma conta ativa por host, então
 trocar entre contas do mesmo host altera a conta ativa global do `gh`
 (`gh auth switch`); hosts diferentes ficam independentes. Notificações aceitam
-assuntos issue/PR; assuntos não suportados são descartados do payload. Escopo
-da primeira versão GitLab: uma conta `glab` ativa por host (`--account` precisa
+assuntos issue/PR; assuntos não suportados são descartados do payload. O fluxo local exige o repositório já clonado em `localRoot` (sem
+auto-clone; checkouts symlink são ignorados) e o editor não aceita argumentos.
+Escopo da primeira versão GitLab: uma conta `glab` ativa por host (`--account` precisa
 bater; troque com `glab auth login`), MRs autorais e review requests via
 `reviewer_username`, checks do pipeline/jobs, e ações merge/close/reopen/
 approve/comment; pedir mudanças, edições de label/responsável/revisor/título/
@@ -355,7 +380,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 68 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
+A suíte tem 69 testes: contrato do helper com `gh` fake no `PATH`, modelo puro
 em Node e checagens estáticas de fontes/i18n/manifest. O CI roda o mesmo script
 no GitHub Actions.
 

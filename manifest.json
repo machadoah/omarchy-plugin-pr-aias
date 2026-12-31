@@ -59,6 +59,8 @@
       "focusOwners": [],
       "hidden": [],
       "demoMode": false,
+      "localRoot": "~/Projects",
+      "localEditor": "omarchy-launch-editor",
       "authoredQuery": "",
       "reviewQuery": ""
     },
@@ -244,6 +246,20 @@
         "label": "Demo mode",
         "description": "Serve built-in fictional PRs and disable all actions (no GitHub calls), useful for previews, screenshots and trying the panel offline.",
         "defaultValue": false
+      },
+      {
+        "key": "localRoot",
+        "type": "string",
+        "label": "Local projects directory",
+        "description": "Directory scanned for existing git checkouts (matching the selected host/repo remote) and where PR worktrees are created. Must be an absolute path or start with ~/.",
+        "defaultValue": "~/Projects"
+      },
+      {
+        "key": "localEditor",
+        "type": "string",
+        "label": "Editor or agent command",
+        "description": "Command launched with the checkout/worktree path as its only argument (no shell). Use a command name on PATH or an absolute executable path, without arguments.",
+        "defaultValue": "omarchy-launch-editor"
       },
       {
         "key": "authoredQuery",
