@@ -15,8 +15,7 @@ for module in Commons Ui; do
   fi
 done
 
-mkdir -p /tmp/opencode
-scratch=$(mktemp -d /tmp/opencode/prs-qml-test.XXXXXX)
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/prs-qml-test.XXXXXX")
 cleanup() { rm -rf -- "$scratch"; }
 trap cleanup EXIT
 

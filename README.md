@@ -2,6 +2,11 @@
 
 [![Tests](https://github.com/machadoah/omarchy-plugin-pr-aias/actions/workflows/test.yml/badge.svg)](https://github.com/machadoah/omarchy-plugin-pr-aias/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Status: beta](https://img.shields.io/badge/status-beta-orange.svg)](https://github.com/machadoah/omarchy-plugin-pr-aias/issues)
+
+> **Beta:** PRaias is under active development (0.4.x). Core flows are covered by
+> automated tests, but expect occasional bugs and breaking changes before 1.0.
+> Please report issues at <https://github.com/machadoah/omarchy-plugin-pr-aias/issues>.
 
 Your GitHub pull requests and GitLab merge requests in the Omarchy bar: authored
 PRs/MRs and review requests with CI/review status, persistent owner filter,
@@ -11,11 +16,13 @@ close and approve actions.
 Authentication uses the GitHub CLI (`gh`) login you already have. No token is
 configured, read, stored or passed as an argument.
 
-![PRs panel](assets/panel.png)
+![PRaias panel](assets/panel.png)
 
-| Detail | Filter and focus |
+| Detail and review threads | Filter and focus |
 | --- | --- |
-| ![PR detail](assets/detail.png) | ![Filter menu](assets/filter.png) |
+| ![PRaias detail](assets/detail.png) | ![Filter menu](assets/filter.png) |
+
+![PRaias full review thread](assets/thread.png)
 
 ## What it does
 
@@ -369,10 +376,10 @@ and private review requests. Every action (`merge`, `close`, `approve`, `open`,
 
 ```bash
 omarchy bar set io.github.machadoah.omarchy-plugin-pr-aias demoMode true --json
-bin/prs-helper --demo list --limit 50
-bin/prs-helper --demo --demo-scenario stress list --limit 50
-bin/prs-helper --demo --demo-scenario large-pr detail --repo acme/web --number 107
-bin/prs-helper --demo --demo-scenario enterprise list --limit 10
+bin/prs-helper list --demo --limit 50
+bin/prs-helper list --demo --demo-scenario stress --limit 50
+bin/prs-helper detail --demo --demo-scenario large-pr --repo acme/web --number 107
+bin/prs-helper list --demo --demo-scenario enterprise --limit 10
 ```
 
 In the panel, demo mode adds a **Demo scenario** row to the in-panel settings
@@ -492,14 +499,15 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 90 unit/integration tests: helper contract tests against fake
+The suite has 92 unit/integration tests: helper contract tests against fake
 `gh`/`glab` binaries on `PATH`, pure model tests in Node, and static
 source/i18n/manifest checks. It also runs an offscreen Quickshell QML flow test
-(`tests/qml`, 162 checks) that drives the real `PanelKeyCatcher` with demo data
+(`tests/qml`, 176 checks) that drives the real `PanelKeyCatcher` with demo data
 — no real API calls — covering list/filter/settings/pin, detail/review/cycle,
-file diff/inline/dismiss/approve composers, issue detail/actions, inbox
-filters/undo, actions/alerts/insights, docket and layout/accessibility
-invariants. CI runs the same `./tests/run.sh` on GitHub Actions.
+file diff/inline/dismiss/approve composers, full review thread overlay, issue
+detail/actions, inbox filters/undo, actions/alerts/insights, docket and
+layout/accessibility invariants. CI runs the same `./tests/run.sh` on GitHub
+Actions.
 
 ```text
 manifest.json          id io.github.machadoah.omarchy-plugin-pr-aias, schema and defaults
@@ -508,11 +516,10 @@ Panel.qml              panel state, search/filter/focus, detail, confirmations, 
 Model.js               pure logic (parsing, sorting, grouping, filters/rules, merge rules)
 bin/prs-helper         Python helper (gh, pagination, backoff, cache, events, demo)
 i18n/                  en.json, pt-BR.json and es.json
-assets/                panel/detail/filter screenshots
+assets/                panel/detail/filter/thread screenshots
 tests/                 test_helper.py, test_sources.py, model.test.js, run.sh
 tests/qml/             offscreen Panel.qml keyboard flow (shell.qml, KeyboardPanel stub)
 CHANGELOG.md           release notes
-TASKS.md / CHALLENGE.md  roadmap and competitive analysis
 README.pt-BR.md        Portuguese README
 ```
 

@@ -2,6 +2,12 @@
 
 [![Tests](https://github.com/machadoah/omarchy-plugin-pr-aias/actions/workflows/test.yml/badge.svg)](https://github.com/machadoah/omarchy-plugin-pr-aias/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Status: beta](https://img.shields.io/badge/status-beta-orange.svg)](https://github.com/machadoah/omarchy-plugin-pr-aias/issues)
+
+> **Beta:** O PRaias está em desenvolvimento ativo (0.4.x). Os fluxos principais
+> são cobertos por testes automatizados, mas espere bugs pontuais e mudanças
+> breaking antes do 1.0. Reporte problemas em
+> <https://github.com/machadoah/omarchy-plugin-pr-aias/issues>.
 
 Seus pull requests do GitHub e merge requests do GitLab na barra do Omarchy:
 PRs/MRs autorais e pedidos de revisão com status de CI/revisão, filtro
@@ -11,11 +17,13 @@ sob demanda e ações de merge, fechar e aprovar com confirmação em dois passo
 A autenticação usa o login que você já tem no GitHub CLI (`gh`). Nenhum token é
 configurado, lido, guardado ou passado em argumentos.
 
-![Painel do PRs](assets/panel.png)
+![Painel do PRaias](assets/panel.png)
 
-| Detalhe | Filtro e foco |
+| Detalhe e threads de review | Filtro e foco |
 | --- | --- |
-| ![Detalhe do PR](assets/detail.png) | ![Menu de filtro](assets/filter.png) |
+| ![Detalhe do PRaias](assets/detail.png) | ![Menu de filtro](assets/filter.png) |
+
+![Thread completa do PRaias](assets/thread.png)
 
 ## O que faz
 
@@ -365,10 +373,10 @@ recusada no modo demo e nenhum cache, estado ou chamada ao `gh` é feito.
 
 ```bash
 omarchy bar set io.github.machadoah.omarchy-plugin-pr-aias demoMode true --json
-bin/prs-helper --demo list --limit 50
-bin/prs-helper --demo --demo-scenario stress list --limit 50
-bin/prs-helper --demo --demo-scenario large-pr detail --repo acme/web --number 107
-bin/prs-helper --demo --demo-scenario enterprise list --limit 10
+bin/prs-helper list --demo --limit 50
+bin/prs-helper list --demo --demo-scenario stress --limit 50
+bin/prs-helper detail --demo --demo-scenario large-pr --repo acme/web --number 107
+bin/prs-helper list --demo --demo-scenario enterprise --limit 10
 ```
 
 No painel, o modo demo adiciona a linha **Cenário demo** nas configurações
@@ -487,14 +495,15 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 90 testes unitários/de integração: contrato do helper com
+A suíte tem 92 testes unitários/de integração: contrato do helper com
 `gh`/`glab` falsos no `PATH`, modelo puro em Node e checagens estáticas de
 fontes/i18n/manifest. Também roda um teste QML offscreen do Quickshell
-(`tests/qml`, 162 checks) que exercita a `PanelKeyCatcher` real com dados demo —
+(`tests/qml`, 176 checks) que exercita a `PanelKeyCatcher` real com dados demo —
 sem chamadas reais de API — cobrindo lista/filtro/configurações/pin, detalhe/
-review/ciclo, janela de diff/compositores inline/dismiss/approve, detalhe/ações
-de issue, filtros/undo da inbox, actions/alerts/insights, docket e invariantes
-de layout/acessibilidade. O CI roda o mesmo `./tests/run.sh` no GitHub Actions.
+review/ciclo, janela de diff/compositores inline/dismiss/approve, overlay de
+thread completa, detalhe/ações de issue, filtros/undo da inbox,
+actions/alerts/insights, docket e invariantes de layout/acessibilidade. O CI
+roda o mesmo `./tests/run.sh` no GitHub Actions.
 
 ```text
 manifest.json          id io.github.machadoah.omarchy-plugin-pr-aias, schema e defaults
@@ -503,11 +512,10 @@ Panel.qml              estado do painel, busca/filtro/foco, detalhe, confirmaç�
 Model.js               lógica pura (parsing, sort, grupos, filtros/regras, merge rules)
 bin/prs-helper         helper Python (gh, paginação, backoff, cache, eventos, demo)
 i18n/                  en.json, pt-BR.json e es.json
-assets/                screenshots de painel/detalhe/filtro
+assets/                screenshots de painel/detalhe/filtro/thread
 tests/                 test_helper.py, test_sources.py, model.test.js, run.sh
 tests/qml/             fluxo de teclado offscreen do Panel.qml (shell.qml, stub KeyboardPanel)
 CHANGELOG.md           notas de release
-TASKS.md / CHALLENGE.md  roadmap e análise competitiva
 README.md              README em inglês
 ```
 

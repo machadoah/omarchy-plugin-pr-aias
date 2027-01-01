@@ -3,6 +3,19 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.4.9] - 2026-01-01
+
+### Changed
+
+- Marketplace readiness: added a beta status notice and badge to both READMEs
+  and the manifest description, refreshed the demo screenshots
+  (`assets/panel.png`, `detail.png`, `filter.png` and new `thread.png`) at
+  881x908, removed references to gitignored local planning docs, updated test
+  counts to 92 tests + 176 QML checks, and fixed the documented demo CLI
+  example argument order.
+- `tests/run_qml.sh` now uses `${TMPDIR:-/tmp}` instead of a hard-coded temp
+  directory, so the suite runs cleanly outside this machine.
+
 ## [0.4.8] - 2026-01-01
 
 ### Changed

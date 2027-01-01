@@ -2,12 +2,12 @@
   "schemaVersion": 1,
   "id": "io.github.machadoah.omarchy-plugin-pr-aias",
   "name": "PRaias",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "author": "machadoah",
   "license": "MIT",
   "homepage": "https://github.com/machadoah/omarchy-plugin-pr-aias",
   "repository": "https://github.com/machadoah/omarchy-plugin-pr-aias",
-  "description": "Your GitHub pull requests and GitLab merge requests in the Omarchy bar: authored PRs/MRs and review requests with CI, review and merge status, detail views, notifications, and confirm-first merge, close and approve actions. Uses your existing gh or glab CLI login.",
+  "description": "Beta - PRaias: GitHub pull requests and GitLab merge requests in the Omarchy bar with reviews, full thread view, CI checks, issues, inbox, Actions, alerts, insights, local checkout, agent report and confirm-first actions. Uses your existing gh or glab CLI login.",
   "keywords": [
     "github",
     "pull-requests",
@@ -25,7 +25,7 @@
   },
   "barWidget": {
     "displayName": "PRaias",
-    "description": "Open pull requests, review requests, checks and confirm-first actions",
+    "description": "Open pull requests, review requests, checks, full review threads and confirm-first actions (beta)",
     "category": "Development",
     "aliases": [
       "prs",
