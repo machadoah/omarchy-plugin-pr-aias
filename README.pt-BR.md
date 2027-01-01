@@ -46,17 +46,24 @@ configurado, lido, guardado ou passado em argumentos.
   desfazer), MRs recentes mergeados/fechados, parâmetros extras de query
   (`--authored-query` / `--review-query`, ex. `labels=bug&milestone=v1`), eventos
   desktop e múltiplos hosts/contas GitLab descobertos da config do `glab`.
-  Caminhos de projeto aninhados são suportados. O `glab` guarda um token por
-  host; pedir mudanças, comentário inline e dismiss-review continuam só no
-  GitHub e ficam ocultos no painel para GitLab. Modo demo sempre usa GitHub.
+  Caminhos de projeto aninhados são suportados. O GitLab também lista arquivos/
+  diffs do MR, suporta comentário inline de uma linha e multi-linha, pedir
+  mudanças/dismiss/aprovar com comentário, detalhe e ações de issues, todos
+  classificados na inbox (notificações/menções/atribuídas), Actions de
+  pipelines com retry/cancel e insights/alertas de vulnerabilidade quando o
+  token permite. O `glab` guarda um token por host; múltiplos hosts/contas da
+  config funcionam com caches isolados, mas trocar de conta no mesmo host
+  retorna uma limitação explícita. Modo demo sempre usa GitHub.
 - **Actions, alertas de segurança e insights de repos**: `v` abre um cartão de
-  insights sob demanda (repositórios recentes, última release/commit e heatmap
-  de contribuições de 14 dias) carregado por um comando `extras` separado e
-  cacheado, sem inflar o refresh normal da lista. A lista ganha também uma seção
-  **Actions** com workflow runs recentes (abrir URL, `A` reexecutar ou `x`
-  cancelar após confirmação) e **Alertas de segurança** resumindo alertas
-  abertos de Dependabot, code scanning e secret scanning por severidade,
-  respeitando filtro/foco/ocultos e privacidade de repo privado.
+  insights sob demanda (repositórios recentes, última release/commit, filtro de
+  repositórios e heatmap de contribuições de 14 dias clicável) carregado por um
+  comando `extras` separado e cacheado, sem inflar o refresh normal da lista. A
+  lista ganha também uma seção **Actions** com workflow runs/pipelines recentes
+  (abrir URL, `A` reexecutar ou `x` cancelar após confirmação; Enter abre jobs
+  com logs e rerun de falhos) e **Alertas de segurança** resumindo alertas
+  abertos de Dependabot, code scanning, secret scanning e vulnerabilidades
+  GitLab por severidade, com detalhe e dismiss/reopen confirmados no GitHub.
+  Filtro/foco/ocultos e privacidade de repo privado são respeitados.
 - **Review inline**: clique em um arquivo no detalhe (ou pressione `I` /
   **Ver alterações**) para abrir uma janela de diff com o patch e números de
   linha. Selecione uma linha (`j/k` ou clique) e pressione `Enter`/`I` (ou
@@ -66,11 +73,14 @@ configurado, lido, guardado ou passado em argumentos.
   comentário** têm fluxos de confirmação/compositor. A seção de revisões lista
   autor/estado/corpo de cada review.
 - **Issues e ações na inbox**: issues atribuídas/mencionadas abrem um detalhe
-  (corpo, etiquetas, responsáveis, comentários recentes) com ações confirmadas
-  de comentar, fechar/reabrir e adicionar/remover etiqueta/responsável.
-  Notificações expõem reason/tipo/idade e podem ser filtradas com `y` (motivo),
-  `t` (tipo) ou tokens `reason:`/`type:`; `U` silencia/descadastra uma thread de
-  notificação com confirmação e o mesmo undo local do mark-read.
+  (corpo, etiquetas, responsáveis, state reason, comentários recentes e linha
+  do tempo) com ações confirmadas de comentar, fechar/reabrir e adicionar/remover
+  etiqueta/responsável usando as opções disponíveis no repo; funciona no GitHub
+  e GitLab. Notificações expõem reason/tipo/idade, incluem subjects Release/
+  Discussion/CheckSuite com fallback seguro, paginam até 100 itens e podem ser
+  filtradas com `y` (motivo), `t` (tipo), o menu de filtro ou tokens `reason:`/
+  `type:`; `U` silencia uma thread, `b` silencia todas com confirmação e o
+  mesmo undo local do mark-read.
 - **Relatório Ask agent**: no detalhe pressione `i` (ou **Perguntar ao
   agente**) para gerar e copiar um prompt limitado em Markdown ou JSON
   (`agentReportFormat`) com schema `omarchy-prs-agent-report/v1` e aviso
@@ -82,7 +92,7 @@ configurado, lido, guardado ou passado em argumentos.
   mcp-server` fica desligado por padrão (setting `mcpEnabled` é `false`; exige
   também `--enable` ou `OMARCHY_PRS_MCP_ENABLED=1`) e token próprio
   (`--token`/`OMARCHY_PRS_MCP_TOKEN`, 16–200 chars, nunca o token gh/glab).
-  Fala JSON-RPC por linha em stdio e expõe só `list_prs` e `get_pr_report`,
+  Fala JSON-RPC por linha em stdio e expõe só `list_prs`, `get_pr_report`, `list_issues`, `get_actions`, `get_alerts` e `get_insights`,
   retornando payloads limitados/sanitizados como dados não confiáveis; nenhuma
   tool de escrita (merge/close/approve/comment/edit) é exposta. Exemplo:
   `OMARCHY_PRS_MCP_ENABLED=1 OMARCHY_PRS_MCP_TOKEN='seu-token-local-1234' bin/prs-helper mcp-server`.
@@ -260,6 +270,7 @@ Teclado no painel:
 | `y` / `t` | alternar filtro de motivo / tipo da inbox |
 | `U` | silenciar/descadastrar a notificação selecionada (confirmar) |
 | `v` | abrir/fechar cartão de repositórios/contribuições |
+| `b` | silenciar/descadastrar todas as threads de notificação (confirmar) |
 | `F` | ligar/desligar modo foco (`focusOwners`) |
 | `z` | drenar/snoozar o PR selecionado até ele mudar (`updatedAt`/head) |
 | `Z` | restaurar todos os PRs drenados da conta ativa |
@@ -467,10 +478,10 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 84 testes unitários/de integração: contrato do helper com
+A suíte tem 90 testes unitários/de integração: contrato do helper com
 `gh`/`glab` falsos no `PATH`, modelo puro em Node e checagens estáticas de
 fontes/i18n/manifest. Também roda um teste QML offscreen do Quickshell
-(`tests/qml`, 145 checks) que exercita a `PanelKeyCatcher` real com dados demo —
+(`tests/qml`, 162 checks) que exercita a `PanelKeyCatcher` real com dados demo —
 sem chamadas reais de API — cobrindo lista/filtro/configurações/pin, detalhe/
 review/ciclo, janela de diff/compositores inline/dismiss/approve, detalhe/ações
 de issue, filtros/undo da inbox, actions/alerts/insights, docket e invariantes

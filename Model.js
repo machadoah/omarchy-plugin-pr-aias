@@ -111,7 +111,7 @@ function validItemUrl(value, host, platform) {
   if (rest.indexOf("..") >= 0) return ""
   var pattern = platform === "gitlab"
     ? /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\/-\/(?:merge_requests|issues)\/[0-9]+$/
-    : /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\/(?:pull|issues)\/[0-9]+$/
+    : /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\/(?:pull|issues|releases|discussions|check-suites)\/[0-9]+$/
   return pattern.test(rest) ? url : ""
 }
 
@@ -219,6 +219,10 @@ function normalizeInboxItem(raw, defaultKind, host, platform) {
     if (!/^[0-9]{1,100}$/.test(rawId)) return null
     if (raw.unread === false) return null
   }
+  var rawThreadId = clip(raw.threadId, 100)
+  if (!/^[0-9]{1,100}$/.test(rawThreadId)) {
+    rawThreadId = /^[0-9]{1,100}$/.test(rawId) ? rawId : ""
+  }
   var id = kind === "notification"
     ? "inbox:notification:" + rawId
     : "inbox:" + kind + ":" + repo + "#" + number
@@ -231,7 +235,7 @@ function normalizeInboxItem(raw, defaultKind, host, platform) {
     kind: kind,
     type: type,
     reason: clip(raw.reason, 40),
-    threadId: kind === "notification" ? rawId : "",
+    threadId: rawThreadId,
     isPrivate: raw.isPrivate === true,
     unread: raw.unread === true,
     author: clip(raw.author, 100),
@@ -251,7 +255,7 @@ function normalizeInboxList(raw, kind, host, platform) {
     if (!item || seen[item.id]) continue
     seen[item.id] = true
     out.push(item)
-    if (out.length >= 30) break
+    if (out.length >= 100) break
   }
   return out
 }
@@ -438,7 +442,7 @@ function normalizeExtrasAlert(raw, host, platform) {
   var number = toInt(raw.number, 0)
   if (!repo || number <= 0) return null
   var kind = clip(raw.alertKind || raw.type, 40)
-  if (["dependabot", "code_scanning", "secret_scanning"].indexOf(kind) < 0) kind = "dependabot"
+  if (["dependabot", "code_scanning", "secret_scanning", "vulnerability"].indexOf(kind) < 0) kind = "dependabot"
   var severity = String(raw.severity || "").toLowerCase()
   if (["critical", "high", "medium", "low"].indexOf(severity) < 0) severity = "medium"
   var url = validCheckUrl(raw.url, host)
@@ -655,7 +659,7 @@ function normalizeIssue(raw, host, platform) {
   }
   var comments = []
   var rawComments = toArray(raw.comments)
-  for (var k = 0; k < rawComments.length && comments.length < 5; k++) {
+  for (var k = 0; k < rawComments.length && comments.length < 20; k++) {
     var comment = rawComments[k]
     if (!comment || typeof comment !== "object") continue
     var author = clip(comment.author, 100)
@@ -667,6 +671,32 @@ function normalizeIssue(raw, host, platform) {
       createdAt: clip(comment.createdAt, 40)
     })
   }
+  var availableLabels = []
+  var rawAvailableLabels = toArray(raw.availableLabels)
+  for (var al = 0; al < rawAvailableLabels.length && availableLabels.length < 50; al++) {
+    var availableLabel = clip(rawAvailableLabels[al], 60)
+    if (availableLabel) availableLabels.push(availableLabel)
+  }
+  var availableAssignees = []
+  var rawAvailableAssignees = toArray(raw.availableAssignees)
+  for (var aa = 0; aa < rawAvailableAssignees.length && availableAssignees.length < 30; aa++) {
+    var availableAssignee = clip(rawAvailableAssignees[aa], 100)
+    if (availableAssignee) availableAssignees.push(availableAssignee)
+  }
+  var timeline = []
+  var rawTimeline = toArray(raw.timeline)
+  for (var tl = 0; tl < rawTimeline.length && timeline.length < 20; tl++) {
+    var event = rawTimeline[tl]
+    if (!event || typeof event !== "object") continue
+    var eventKind = String(event.kind || "comment")
+    if (["comment", "closed", "reopened", "labeled"].indexOf(eventKind) < 0) eventKind = "comment"
+    timeline.push({
+      kind: eventKind,
+      author: clip(event.author, 100),
+      body: clip(event.body, 300),
+      createdAt: clip(event.createdAt, 40)
+    })
+  }
   return {
     platform: cleanPlatform,
     host: cleanHost,
@@ -676,6 +706,7 @@ function normalizeIssue(raw, host, platform) {
     url: url,
     body: clip(raw.body, 800),
     state: clip(raw.state, 32),
+    stateReason: clip(raw.stateReason, 32),
     isPrivate: raw.isPrivate === true,
     author: clip(raw.author, 100),
     createdAt: clip(raw.createdAt, 40),
@@ -683,7 +714,10 @@ function normalizeIssue(raw, host, platform) {
     labels: labels,
     assignees: assignees,
     comments: comments,
-    commentsTotal: Math.max(toInt(raw.commentsTotal, comments.length), comments.length)
+    commentsTotal: Math.max(toInt(raw.commentsTotal, comments.length), comments.length),
+    availableLabels: availableLabels,
+    availableAssignees: availableAssignees,
+    timeline: timeline
   }
 }
 
@@ -949,6 +983,52 @@ function parseDetail(raw) {
   var pr = normalizeDetail(doc.pr, detailHost, detailPlatform)
   if (!pr) return { ok: false, error: "api_error", message: "" }
   return { ok: true, pr: pr }
+}
+
+function parseActionDetail(raw) {
+  var doc
+  try {
+    doc = JSON.parse(String(raw || ""))
+  } catch (e) {
+    return { ok: false, error: "api_error", message: "" }
+  }
+  if (!doc || typeof doc !== "object") return { ok: false, error: "api_error", message: "" }
+  if (doc.ok !== true) {
+    return { ok: false, error: normalizedError(doc.error), message: clip(doc.message, 240) }
+  }
+  var src = doc.detail && typeof doc.detail === "object" ? doc.detail : {}
+  var jobs = []
+  var rawJobs = toArray(src.jobs)
+  for (var i = 0; i < rawJobs.length && jobs.length < 60; i++) {
+    var job = rawJobs[i]
+    if (!job || typeof job !== "object") continue
+    var id = toInt(job.id, 0)
+    var name = clip(job.name, 200)
+    if (!id || !name) continue
+    var state = String(job.state || "")
+    if (["passed", "failed", "pending", "none"].indexOf(state) < 0) state = "none"
+    jobs.push({
+      id: id,
+      name: name,
+      status: clip(job.status, 32),
+      conclusion: clip(job.conclusion, 32),
+      state: state,
+      startedAt: clip(job.startedAt, 40),
+      completedAt: clip(job.completedAt, 40),
+      url: validCheckUrl(job.url, validHost(src.host) || "github.com")
+    })
+  }
+  return {
+    ok: true,
+    detail: {
+      platform: src.platform === "gitlab" ? "gitlab" : "github",
+      host: validHost(src.host) || "github.com",
+      repo: validRepo(src.repo),
+      runId: toInt(src.runId, 0),
+      jobs: jobs,
+      total: Math.max(toInt(src.total, jobs.length), jobs.length)
+    }
+  }
 }
 
 function parseAction(raw) {
@@ -1667,6 +1747,7 @@ if (typeof module !== "undefined" && module.exports) {
     normalizeIssue: normalizeIssue,
     parseDetail: parseDetail,
     parseAction: parseAction,
+    parseActionDetail: parseActionDetail,
     normalizeDetail: normalizeDetail,
     decoratePr: decoratePr,
     decorateList: decorateList,

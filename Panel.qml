@@ -179,6 +179,8 @@ Panel {
   property var extras: null
   property bool extrasLoading: false
   property bool insightsOpen: false
+  property string insightsRepoQuery: ""
+  property string insightsSelectedDay: ""
   readonly property var contributionDays: {
     if (!extras || !extras.contributions || !extras.contributions.weeks) return []
     var out = []
@@ -188,6 +190,23 @@ Panel {
       for (var j = 0; j < days.length; j++) out.push(days[j])
     }
     return out.slice(-14)
+  }
+  readonly property var filteredExtraRepos: {
+    if (!extras || !extras.repos) return []
+    var query = root.insightsRepoQuery.trim().toLowerCase()
+    if (query === "") return extras.repos
+    return extras.repos.filter(function(repo) {
+      return String(repo.repo || "").toLowerCase().indexOf(query) >= 0
+    })
+  }
+  readonly property var selectedContributionDay: {
+    if (root.contributionDays.length === 0) return null
+    var wanted = root.insightsSelectedDay
+    if (wanted === "") return root.contributionDays[root.contributionDays.length - 1]
+    for (var i = 0; i < root.contributionDays.length; i++) {
+      if (root.contributionDays[i].date === wanted) return root.contributionDays[i]
+    }
+    return root.contributionDays[root.contributionDays.length - 1]
   }
   property string sortMode: "status"
   property string groupBy: "owner"
@@ -202,6 +221,12 @@ Panel {
   property int settingsCursor: 0
   property string selectedId: ""
   property bool detailOpen: false
+  property bool resourceOpen: false
+  property string resourceKind: ""
+  property var resourcePr: null
+  property var actionDetail: null
+  property bool actionDetailLoading: false
+  property string actionDetailError: ""
   property bool fileDiffOpen: false
   property string fileDiffPath: ""
   property var fileDiff: null
@@ -253,6 +278,7 @@ Panel {
   property string pendingInboxThreadId: ""
   property string pendingActionRepo: ""
   property int pendingActionRunId: 0
+  property bool pendingActionFailed: false
   property string replyThreadId: ""
   property string replyThreadPath: ""
   property int replyThreadLine: 0
@@ -532,6 +558,10 @@ Panel {
 
   function close() {
     root.cancelConfirm()
+    root.resourceOpen = false
+    root.resourceKind = ""
+    root.resourcePr = null
+    root.actionDetail = null
     root.fileDiffOpen = false
     root.fileDiffPath = ""
     root.fileDiff = null
@@ -582,6 +612,10 @@ Panel {
 
   onOpenedChanged: if (!root.opened) {
     root.cancelConfirm()
+    root.resourceOpen = false
+    root.resourceKind = ""
+    root.resourcePr = null
+    root.actionDetail = null
     root.fileDiffOpen = false
     root.fileDiffPath = ""
     root.fileDiff = null
@@ -665,7 +699,11 @@ Panel {
   function handleExtras(raw) {
     root.extrasLoading = false
     var result = Model.parseExtras(raw, root.hostSetting, root.platformSetting)
-    if (result.ok) root.extras = result.data
+    if (result.ok) {
+      root.extras = result.data
+      root.insightsSelectedDay = ""
+      root.insightsRepoQuery = ""
+    }
   }
 
   function handleList(raw) {
@@ -970,6 +1008,7 @@ Panel {
     root.cancelConfirm()
     root.pendingActionRepo = target.repo
     root.pendingActionRunId = target.runId
+    root.pendingActionFailed = false
     root.confirmValue = target.repo + "#" + String(target.runId)
     root.confirmMode = mode
     Qt.callLater(function() { root.scrollToBottom() })
@@ -987,7 +1026,15 @@ Panel {
         .arg(root.issueDetail ? root.issueDetail.repo : "")
         .arg(root.issueDetail ? Commons.I18n.formatNumber(root.issueDetail.number) : "")
     }
+    if (root.confirmMode === "alert-dismiss" || root.confirmMode === "alert-reopen") {
+      return strings.t(root.confirmMode === "alert-dismiss" ? "confirm.alert_dismiss" : "confirm.alert_reopen")
+        .arg(root.resourcePr ? root.resourcePr.repo : "")
+        .arg(root.resourcePr ? Commons.I18n.formatNumber(root.resourcePr.number) : "")
+    }
     if (root.confirmMode === "action-rerun") {
+      if (root.pendingActionFailed) {
+        return strings.t("confirm.action_rerun_failed").arg(root.pendingActionRepo).arg(Commons.I18n.formatNumber(root.pendingActionRunId))
+      }
       return strings.t("confirm.action_rerun").arg(root.pendingActionRepo).arg(Commons.I18n.formatNumber(root.pendingActionRunId))
     }
     if (root.confirmMode === "action-cancel") {
@@ -998,13 +1045,16 @@ Panel {
       var mutedLabel = muted ? muted.repo + "#" + Commons.I18n.formatNumber(muted.number) : ""
       return strings.t("confirm.unsubscribe").arg(mutedLabel)
     }
+    if (root.confirmMode === "unsubscribe-all") {
+      return strings.t("confirm.unsubscribe_all").arg(Commons.I18n.formatNumber(root.inboxThreadItems().length))
+    }
     if (root.confirmMode === "mark-read") {
       var notif = root.notificationByThreadId(root.confirmValue)
       var notifLabel = notif ? notif.repo + "#" + Commons.I18n.formatNumber(notif.number) : ""
       return strings.t("confirm.mark_read").arg(notifLabel)
     }
     if (root.confirmMode === "mark-all-read") {
-      var unread = root.rawInbox && root.rawInbox.notifications ? root.rawInbox.notifications.length : 0
+      var unread = root.inboxThreadItems().length
       return strings.t("confirm.mark_all_read").arg(Commons.I18n.formatNumber(unread))
     }
     if (!root.detail) return ""
@@ -1061,7 +1111,8 @@ Panel {
   function confirmHint() {
     if (root.confirmMode === "") return ""
     var key = root.confirmMode
-    if (key === "action-rerun" || key === "action-cancel" || key === "unsubscribe-thread" || key.indexOf("issue-") === 0) key = "mark-read"
+    if (key === "action-rerun" || key === "action-cancel" || key === "unsubscribe-thread"
+        || key === "unsubscribe-all" || key.indexOf("alert-") === 0 || key.indexOf("issue-") === 0) key = "mark-read"
     return root.mirrorArrows(strings.t("confirm.hint." + key))
   }
 
@@ -1244,6 +1295,78 @@ Panel {
   function composeMultiline() {
     return root.composeMode === "edit-body" || root.composeMode === "reply-thread"
       || root.composeMode === "inline-comment"
+  }
+
+  function openResource(pr, kind) {
+    if (!pr) return
+    root.cancelConfirm()
+    root.resourceOpen = true
+    root.resourceKind = kind
+    root.resourcePr = pr
+    root.actionDetail = null
+    root.actionDetailError = ""
+    root.pendingActionFailed = false
+    if (kind === "action") root.fetchActionDetail()
+  }
+
+  function closeResource() {
+    root.resourceOpen = false
+    root.resourceKind = ""
+    root.resourcePr = null
+    root.actionDetail = null
+    root.actionDetailError = ""
+    root.actionDetailLoading = false
+    root.pendingActionFailed = false
+  }
+
+  function fetchActionDetail() {
+    if (!root.resourcePr || root.resourcePr.action !== true || actionDetailProc.running) return
+    root.actionDetailLoading = true
+    root.actionDetailError = ""
+    var cmd = ["python3", root.helperPath]
+    cmd = root.appendDemoArgs(cmd)
+    cmd = cmd.concat([
+      "action-detail", "--repo", root.resourcePr.repo,
+      "--run-id", String(root.resourcePr.runId),
+      "--platform", root.platformSetting,
+      "--host", root.hostSetting, "--account", root.accountSetting
+    ])
+    actionDetailProc.command = cmd
+    actionDetailProc.running = true
+  }
+
+  function handleActionDetail(raw) {
+    root.actionDetailLoading = false
+    var result = Model.parseActionDetail(raw)
+    if (result.ok) {
+      root.actionDetail = result.detail
+      root.actionDetailError = ""
+    } else {
+      root.actionDetailError = result.error
+    }
+  }
+
+  function openUrl(url) {
+    if (!url) return
+    root.runAction("open", ["open", "--url", url, "--mode", root.openMode])
+  }
+
+  function startResourceRerunFailed() {
+    if (!root.resourcePr || root.resourcePr.action !== true || root.actionRunning) return
+    root.pendingActionRepo = root.resourcePr.repo
+    root.pendingActionRunId = root.resourcePr.runId
+    root.pendingActionFailed = true
+    root.confirmValue = root.resourcePr.repo + "#" + String(root.resourcePr.runId)
+    root.confirmMode = "action-rerun"
+  }
+
+  function startAlertConfirm(state) {
+    if (!root.resourcePr || root.resourcePr.alert !== true || root.actionRunning) return
+    if (state !== "dismissed" && state !== "open") return
+    root.pendingActionRepo = root.resourcePr.repo
+    root.pendingActionRunId = root.resourcePr.number
+    root.pendingActionFailed = false
+    root.confirmMode = state === "dismissed" ? "alert-dismiss" : "alert-reopen"
   }
 
   function openFileDiff(index) {
@@ -1626,6 +1749,7 @@ Panel {
       if (root.composeTargetReviewId === "") return
       args = [
         "dismiss-review", "--review-id", root.composeTargetReviewId,
+        "--repo", root.detail.repo, "--number", String(root.detail.number),
         "--message", root.composeText, "--confirm"
       ]
       root.runAction("dismiss-review", args)
@@ -1909,18 +2033,20 @@ Panel {
   }
 
   function notificationByThreadId(threadId) {
-    if (!root.data || !root.data.inbox || !root.data.inbox.notifications) return null
-    var list = root.data.inbox.notifications
-    for (var i = 0; i < list.length; i++) {
-      if (String(list[i].threadId || "") === String(threadId)) return list[i]
+    if (!root.data || !root.data.inbox) return null
+    var sections = ["notifications", "mentions", "assigned"]
+    for (var s = 0; s < sections.length; s++) {
+      var list = root.data.inbox[sections[s]] || []
+      for (var i = 0; i < list.length; i++) {
+        if (String(list[i].threadId || "") === String(threadId)) return list[i]
+      }
     }
     return null
   }
 
   function startMarkReadConfirm() {
     var pr = root.selectedPr
-    if (!pr || pr.inbox !== true || pr.kind !== "notification"
-        || !pr.threadId || root.actionRunning) {
+    if (!pr || pr.inbox !== true || !pr.threadId || root.actionRunning) {
       root.showToast(strings.t("inbox.select_notification"), true)
       return
     }
@@ -1930,9 +2056,22 @@ Panel {
     Qt.callLater(function() { root.scrollToTop() })
   }
 
+  function inboxThreadItems() {
+    if (!root.data || !root.data.inbox) return []
+    var out = []
+    var sections = ["notifications", "mentions", "assigned"]
+    for (var s = 0; s < sections.length; s++) {
+      var list = root.data.inbox[sections[s]] || []
+      for (var i = 0; i < list.length; i++) {
+        if (String(list[i].threadId || "") !== "") out.push(list[i])
+      }
+    }
+    return out
+  }
+
   function startMarkAllReadConfirm() {
     if (root.actionRunning) return
-    var unread = root.rawInbox && root.rawInbox.notifications ? root.rawInbox.notifications.length : 0
+    var unread = root.inboxThreadItems().length
     if (unread <= 0) return
     root.confirmMode = "mark-all-read"
     root.confirmValue = ""
@@ -1957,27 +2096,46 @@ Panel {
     Qt.callLater(function() { root.scrollToTop() })
   }
 
+  function startUnsubscribeAllConfirm() {
+    if (root.platformSetting === "gitlab") {
+      root.showToast(strings.t("error.not_supported"), true)
+      return
+    }
+    if (root.inboxThreadItems().length <= 0 || root.actionRunning) return
+    root.confirmMode = "unsubscribe-all"
+    root.confirmValue = ""
+    root.toast = ""
+    Qt.callLater(function() { root.scrollToTop() })
+  }
+
   function removeNotificationsLocal(targetId) {
     if (!root.data || !root.data.inbox) return []
     var inbox = root.data.inbox
-    var notifications = inbox.notifications || []
+    var sections = ["notifications", "mentions", "assigned"]
+    var totals = {
+      notifications: "totalNotifications",
+      mentions: "totalMentions",
+      assigned: "totalAssigned"
+    }
     var removed = []
-    var kept = []
-    for (var i = 0; i < notifications.length; i++) {
-      var item = notifications[i]
-      if (targetId === "all" || String(item.threadId || "") === String(targetId)) removed.push(item)
-      else kept.push(item)
+    var nextInbox = {}
+    for (var inboxKey in inbox) nextInbox[inboxKey] = inbox[inboxKey]
+    for (var s = 0; s < sections.length; s++) {
+      var section = sections[s]
+      var items = inbox[section] || []
+      var kept = []
+      for (var i = 0; i < items.length; i++) {
+        var item = items[i]
+        if (targetId === "all" || String(item.threadId || "") === String(targetId)) removed.push(item)
+        else kept.push(item)
+      }
+      nextInbox[section] = kept
+      nextInbox[totals[section]] = Math.max(kept.length,
+        Number(inbox[totals[section]] || 0) - (items.length - kept.length))
     }
     if (removed.length === 0) return []
     var nextData = {}
     for (var key in root.data) nextData[key] = root.data[key]
-    var nextInbox = {}
-    for (var inboxKey in inbox) nextInbox[inboxKey] = inbox[inboxKey]
-    nextInbox.notifications = kept
-    nextInbox.totalNotifications = Math.max(
-      kept.length,
-      Number(inbox.totalNotifications || 0) - removed.length
-    )
     nextData.inbox = nextInbox
     root.data = nextData
     return removed
@@ -1986,30 +2144,47 @@ Panel {
   function restoreNotificationsLocal(items) {
     if (!root.data || !root.data.inbox || !items || items.length === 0) return
     var inbox = root.data.inbox
-    var current = inbox.notifications || []
-    var seen = {}
-    var merged = []
-    for (var i = 0; i < items.length; i++) {
-      var item = items[i]
-      if (!item || seen[item.id]) continue
-      seen[item.id] = true
-      merged.push(item)
+    var sections = ["notifications", "mentions", "assigned"]
+    var totals = {
+      notifications: "totalNotifications",
+      mentions: "totalMentions",
+      assigned: "totalAssigned"
     }
-    for (var j = 0; j < current.length; j++) {
-      if (!current[j] || seen[current[j].id]) continue
-      seen[current[j].id] = true
-      merged.push(current[j])
-    }
-    merged = merged.slice(0, 30)
-    var nextData = {}
-    for (var key in root.data) nextData[key] = root.data[key]
     var nextInbox = {}
     for (var inboxKey in inbox) nextInbox[inboxKey] = inbox[inboxKey]
-    nextInbox.notifications = merged
-    nextInbox.totalNotifications = Math.max(
-      merged.length,
-      Number(inbox.totalNotifications || 0) + items.length
-    )
+    for (var s = 0; s < sections.length; s++) {
+      var section = sections[s]
+      nextInbox[section] = (inbox[section] || []).slice()
+    }
+    var seen = {}
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i]
+      if (!item) continue
+      var sectionName = item.kind === "mention" ? "mentions"
+        : (item.kind === "assigned" ? "assigned" : "notifications")
+      var keyId = sectionName + ":" + String(item.id || item.threadId || "")
+      if (seen[keyId]) continue
+      seen[keyId] = true
+      nextInbox[sectionName].push(item)
+    }
+    for (var t = 0; t < sections.length; t++) {
+      var name = sections[t]
+      var list = nextInbox[name].slice().sort(function(a, b) {
+        return String(b.updatedAt || "") < String(a.updatedAt || "") ? -1 : 1
+      })
+      nextInbox[name] = list.slice(0, 100)
+      nextInbox[totals[name]] = Math.max(nextInbox[name].length, Number(inbox[totals[name]] || 0))
+    }
+    for (var r = 0; r < items.length; r++) {
+      var restored = items[r]
+      if (!restored) continue
+      var totalKey = restored.kind === "mention" ? totals.mentions
+        : (restored.kind === "assigned" ? totals.assigned : totals.notifications)
+      nextInbox[totalKey] = Math.max(nextInbox[totalKey], nextInbox[restored.kind === "mention"
+        ? "mentions" : (restored.kind === "assigned" ? "assigned" : "notifications")].length)
+    }
+    var nextData = {}
+    for (var key in root.data) nextData[key] = root.data[key]
     nextData.inbox = nextInbox
     root.data = nextData
   }
@@ -2217,11 +2392,15 @@ Panel {
 
   function openDetailFor(pr) {
     if (!pr) return
-    if (pr.inbox === true && pr.type === "issue" && root.platformSetting !== "gitlab") {
+    if (pr.inbox === true && pr.type === "issue") {
       root.openIssueFor(pr)
       return
     }
-    if (pr.inbox === true || pr.recent === true || pr.action === true || pr.alert === true) {
+    if (pr.action === true || pr.alert === true) {
+      root.openResource(pr, pr.action === true ? "action" : "alert")
+      return
+    }
+    if (pr.inbox === true || pr.recent === true) {
       root.actionOpenFor(pr)
       return
     }
@@ -2240,7 +2419,7 @@ Panel {
   }
 
   function openIssueFor(pr) {
-    if (!pr || root.platformSetting === "gitlab") return
+    if (!pr) return
     root.searchEditing = false
     root.selectedId = pr.id
     root.issueOpen = true
@@ -2432,20 +2611,34 @@ Panel {
   function cancelConfirm() {
     root.confirmMode = ""
     root.confirmValue = ""
+    root.pendingActionFailed = false
     root.deleteBranch = false
     root.autoMerge = false
   }
 
   function executeConfirm() {
     if (root.actionRunning || root.confirmMode === "") return
+    if (root.confirmMode === "alert-dismiss" || root.confirmMode === "alert-reopen") {
+      if (!root.resourcePr || root.resourcePr.alert !== true) return
+      root.runAction("alert-state", [
+        "alert-state", "--repo", root.resourcePr.repo,
+        "--number", String(root.resourcePr.number),
+        "--kind", root.resourcePr.alertKind || "dependabot",
+        "--state", root.confirmMode === "alert-dismiss" ? "dismissed" : "open",
+        "--confirm"
+      ])
+      return
+    }
     if (root.confirmMode === "action-rerun" || root.confirmMode === "action-cancel") {
       if (root.pendingActionRepo === "" || root.pendingActionRunId <= 0) return
-      root.runAction(root.confirmMode, [
+      var rerunArgs = [
         root.confirmMode,
         "--repo", root.pendingActionRepo,
         "--run-id", String(root.pendingActionRunId),
         "--confirm"
-      ])
+      ]
+      if (root.confirmMode === "action-rerun" && root.pendingActionFailed) rerunArgs.push("--failed")
+      root.runAction(root.confirmMode, rerunArgs)
       return
     }
     if (root.confirmMode === "issue-close" || root.confirmMode === "issue-reopen") {
@@ -2475,6 +2668,11 @@ Panel {
       if (root.confirmValue === "") return
       root.pendingInboxThreadId = root.confirmValue
       root.runAction("unsubscribe-thread", ["unsubscribe-thread", "--thread-id", root.confirmValue, "--confirm"])
+      return
+    }
+    if (root.confirmMode === "unsubscribe-all") {
+      root.pendingInboxThreadId = "all"
+      root.runAction("unsubscribe-all", ["unsubscribe-all", "--confirm"])
       return
     }
     if (root.confirmMode === "mark-all-read") {
@@ -2583,7 +2781,7 @@ Panel {
       }
       if (kind === "mark-read" || kind === "mark-all-read" || kind === "unsubscribe-thread"
           || kind === "undo-read" || kind === "local-open" || kind === "local-checkout"
-          || kind === "action-rerun" || kind === "action-cancel"
+          || kind === "action-rerun" || kind === "action-cancel" || kind === "alert-state"
           || kind.indexOf("issue-") === 0) {
         root.cancelConfirm()
       }
@@ -2655,8 +2853,18 @@ Panel {
       return
     }
     if (kind === "action-rerun" || kind === "action-cancel") {
+      var rerunFailed = root.pendingActionFailed
       root.cancelConfirm()
-      root.showToast(strings.t(kind === "action-rerun" ? "toast.action_rerun" : "toast.action_cancel"), false)
+      root.showToast(strings.t(kind === "action-rerun"
+        ? (rerunFailed ? "toast.action_rerun_failed" : "toast.action_rerun") : "toast.action_cancel"), false)
+      root.fetchExtras(true)
+      if (root.resourceOpen && root.resourceKind === "action") root.fetchActionDetail()
+      return
+    }
+    if (kind === "alert-state") {
+      root.cancelConfirm()
+      root.showToast(strings.t("toast.alert_updated"), false)
+      root.closeResource()
       root.fetchExtras(true)
       return
     }
@@ -2686,8 +2894,8 @@ Panel {
       root.refresh(true)
       return
     }
-    if (kind === "unsubscribe-thread") {
-      var mutedId = root.pendingInboxThreadId
+    if (kind === "unsubscribe-thread" || kind === "unsubscribe-all") {
+      var mutedId = root.pendingInboxThreadId || (kind === "unsubscribe-all" ? "all" : "")
       var mutedRemoved = root.removeNotificationsLocal(mutedId)
       root.pendingInboxThreadId = ""
       root.cancelConfirm()
@@ -2697,7 +2905,7 @@ Panel {
         root.undoAvailable = true
         undoTimer.restart()
       }
-      root.showToast(strings.t("toast.notification_muted")
+      root.showToast((kind === "unsubscribe-all" ? strings.t("toast.notifications_muted") : strings.t("toast.notification_muted"))
         + (mutedRemoved.length > 0 ? " · " + strings.t("toast.undo_hint") : ""), false)
       return
     }
@@ -2869,6 +3077,15 @@ Panel {
   }
 
   Process {
+    id: actionDetailProc
+    running: false
+    stdout: StdioCollector { id: actionDetailOut }
+    onExited: function(exitCode) {
+      root.handleActionDetail(exitCode === 0 ? actionDetailOut.text : "")
+    }
+  }
+
+  Process {
     id: fileDiffProc
     running: false
     stdout: StdioCollector { id: fileDiffOut }
@@ -2936,6 +3153,11 @@ Panel {
         issueComposeField.forceActiveFocus()
       }
 
+      function setIssueComposeText(value) {
+        issueComposeField.text = value
+        root.issueComposeText = value
+      }
+
       function focusFileComposeField() {
         fileComposeArea.forceActiveFocus()
       }
@@ -2968,6 +3190,7 @@ Panel {
       }
 
       onMoveRequested: function(dx, dy) {
+        if (root.resourceOpen) return
         if (root.fileDiffOpen) {
           if (!root.fileComposeOpen && dy !== 0) root.moveFileDiffCursor(dy)
           return
@@ -2993,6 +3216,7 @@ Panel {
         if (dy !== 0) root.moveSelection(dy)
       }
       onActivateRequested: function(modifiers) {
+        if (root.resourceOpen) return
         if (root.fileDiffOpen) {
           if (!root.fileComposeOpen) root.startFileCompose()
           return
@@ -3013,7 +3237,7 @@ Panel {
         root.openDetailFor(root.selectedPr)
       }
       onDeleteRequested: function() {
-        if (root.fileDiffOpen) return
+        if (root.resourceOpen || root.fileDiffOpen) return
         if (root.filterOpen || root.settingsOpen || root.issueOpen) {
           if (root.issueOpen && root.confirmMode === "" && root.issueDetail) {
             root.startIssueConfirm(root.issueDetail.state === "CLOSED" ? "issue-reopen" : "issue-close")
@@ -3028,6 +3252,21 @@ Panel {
         else root.startConfirm("close")
       }
       onTextKey: function(t, modifiers) {
+        if (root.resourceOpen) {
+          if (root.confirmMode !== "") return
+          if (t === "o" || t === "O") {
+            if (root.resourcePr) root.openUrl(root.resourcePr.url)
+          } else if (root.resourceKind === "alert" && (t === "d" || t === "D")) {
+            root.startAlertConfirm("dismissed")
+          } else if (root.resourceKind === "alert" && (t === "u" || t === "U")) {
+            root.startAlertConfirm("open")
+          } else if (root.resourceKind === "action" && (t === "f" || t === "F")) {
+            root.startResourceRerunFailed()
+          } else if (root.resourceKind === "action" && (t === "r" || t === "R")) {
+            root.fetchActionDetail()
+          }
+          return
+        }
         if (root.fileDiffOpen) {
           if (root.fileComposeOpen) return
           if (t === "c" || t === "C" || t === "i" || t === "I") root.startFileCompose()
@@ -3125,12 +3364,18 @@ Panel {
           else if (t === "M") root.startMarkAllReadConfirm()
           else if (t === "u") root.undoLastRead()
           else if (t === "U") root.startUnsubscribeConfirm()
+          else if (t === "b" || t === "B") root.startUnsubscribeAllConfirm()
           else if (t === "z") root.drainSelected()
           else if (t === "Z") root.restoreDrained()
           else if (t === "r" || t === "R") root.refresh(true)
         }
       }
       onCloseRequested: function() {
+        if (root.resourceOpen) {
+          if (root.confirmMode !== "") root.cancelConfirm()
+          else root.closeResource()
+          return
+        }
         if (root.fileDiffOpen) {
           if (root.fileComposeOpen) {
             root.fileComposeOpen = false
@@ -3480,6 +3725,7 @@ Panel {
               visible: !root.detailOpen && !root.issueOpen && (root.confirmMode === "mark-read"
                 || root.confirmMode === "mark-all-read"
                 || root.confirmMode === "unsubscribe-thread"
+                || root.confirmMode === "unsubscribe-all"
                 || root.confirmMode === "action-rerun"
                 || root.confirmMode === "action-cancel")
               width: parent.width
@@ -4943,7 +5189,7 @@ Panel {
                 Button {
                   Accessible.role: Accessible.Button
                   Accessible.name: text !== "" ? text : tooltipText
-                  visible: root.canApprove && !root.isGitLab && root.detail !== null && root.detail.state !== "CLOSED"
+                  visible: root.canApprove && root.detail !== null && root.detail.state !== "CLOSED"
                   text: strings.t("pr.request_changes")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -5089,7 +5335,7 @@ Panel {
                 Button {
                   Accessible.role: Accessible.Button
                   Accessible.name: text !== "" ? text : tooltipText
-                  visible: !root.isGitLab && root.dismissibleReview() !== null
+                  visible: root.dismissibleReview() !== null
                   text: strings.t("pr.dismiss_review")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -5102,7 +5348,7 @@ Panel {
                 Button {
                   Accessible.role: Accessible.Button
                   Accessible.name: text !== "" ? text : tooltipText
-                  visible: root.canApprove && !root.isGitLab && root.detail !== null && root.detail.state !== "CLOSED"
+                  visible: root.canApprove && root.detail !== null && root.detail.state !== "CLOSED"
                   text: strings.t("pr.approve_comment")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -5224,7 +5470,9 @@ Panel {
                 width: parent.width
                 wrapMode: Text.WordWrap
                 text: root.issueDetail
-                  ? root.issueDetail.state + " · " + strings.t("pr.by").arg(root.issueDetail.author)
+                  ? root.issueDetail.state
+                    + (root.issueDetail.stateReason !== "" ? " (" + root.issueDetail.stateReason + ")" : "")
+                    + " · " + strings.t("pr.by").arg(root.issueDetail.author)
                     + " · " + strings.t("pr.updated").arg(root.ageText(root.issueDetail.updatedAt))
                   : ""
                 color: root.dimForeground
@@ -5360,6 +5608,33 @@ Panel {
                 }
               }
 
+              Text {
+                visible: root.issueDetail !== null && root.issueDetail.timeline.length > 0
+                textFormat: Text.PlainText
+                text: strings.t("issue.timeline").toUpperCase()
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                font.letterSpacing: 1
+              }
+              Repeater {
+                model: root.issueDetail ? root.issueDetail.timeline : []
+                Text {
+                  required property var modelData
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  elide: Text.ElideRight
+                  text: (modelData.author !== "" ? modelData.author + " · " : "")
+                    + strings.t("issue.event." + modelData.kind)
+                    + (modelData.body !== "" ? " · " + modelData.body : "")
+                    + (modelData.createdAt !== "" ? " · " + root.ageText(modelData.createdAt) : "")
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.caption
+                }
+              }
+
               JustifiedButtonFlow {
                 objectName: "prIssueActions"
                 width: parent.width
@@ -5468,6 +5743,52 @@ Panel {
                       } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                         root.submitIssueCompose()
                         event.accepted = true
+                      }
+                    }
+                  }
+                  Flow {
+                    visible: root.issueComposeMode === "issue-add-label"
+                      && root.issueDetail !== null && root.issueDetail.availableLabels.length > 0
+                    width: parent.width
+                    spacing: Style.space(6)
+                    Repeater {
+                      model: root.issueDetail ? root.issueDetail.availableLabels : []
+                      Button {
+                        required property var modelData
+                        Accessible.role: Accessible.Button
+                        Accessible.name: modelData
+                        text: modelData
+                        fontSize: Style.font.bodySmall
+                        bordered: true
+                        foreground: root.contentForeground
+                        fontFamily: root.contentFontFamily
+                        onClicked: {
+                          var content = panel.loadedContent
+                          if (content && content.setIssueComposeText) content.setIssueComposeText(modelData)
+                        }
+                      }
+                    }
+                  }
+                  Flow {
+                    visible: root.issueComposeMode === "issue-add-assignee"
+                      && root.issueDetail !== null && root.issueDetail.availableAssignees.length > 0
+                    width: parent.width
+                    spacing: Style.space(6)
+                    Repeater {
+                      model: root.issueDetail ? root.issueDetail.availableAssignees : []
+                      Button {
+                        required property var modelData
+                        Accessible.role: Accessible.Button
+                        Accessible.name: modelData
+                        text: modelData
+                        fontSize: Style.font.bodySmall
+                        bordered: true
+                        foreground: root.contentForeground
+                        fontFamily: root.contentFontFamily
+                        onClicked: {
+                          var content = panel.loadedContent
+                          if (content && content.setIssueComposeText) content.setIssueComposeText(modelData)
+                        }
                       }
                     }
                   }
@@ -5774,6 +6095,68 @@ Panel {
                 }
               }
 
+              Rectangle {
+                width: filterColumn.width
+                height: Math.max(44, Style.space(44))
+                radius: Style.cornerRadius
+                color: reasonFilterMouse.containsMouse
+                  ? Style.hoverFillFor(root.contentForeground, root.accentColor)
+                  : "transparent"
+                Accessible.role: Accessible.Button
+                Accessible.name: strings.t("filter.reason").arg(root.inboxReasonFilter === "" ? strings.t("filter.all") : root.inboxReasonFilter)
+                MouseArea {
+                  id: reasonFilterMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.cycleInboxReason()
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.leftMargin: Style.space(8)
+                  anchors.rightMargin: Style.space(8)
+                  anchors.verticalCenter: parent.verticalCenter
+                  elide: Text.ElideRight
+                  text: strings.t("filter.reason").arg(root.inboxReasonFilter === "" ? strings.t("filter.all") : root.inboxReasonFilter)
+                  color: root.contentForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  font.bold: root.inboxReasonFilter !== ""
+                }
+              }
+              Rectangle {
+                width: filterColumn.width
+                height: Math.max(44, Style.space(44))
+                radius: Style.cornerRadius
+                color: typeFilterMouse.containsMouse
+                  ? Style.hoverFillFor(root.contentForeground, root.accentColor)
+                  : "transparent"
+                Accessible.role: Accessible.Button
+                Accessible.name: strings.t("filter.type").arg(root.inboxTypeFilter === "" ? strings.t("filter.all") : root.inboxTypeFilter)
+                MouseArea {
+                  id: typeFilterMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.cycleInboxType()
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.leftMargin: Style.space(8)
+                  anchors.rightMargin: Style.space(8)
+                  anchors.verticalCenter: parent.verticalCenter
+                  elide: Text.ElideRight
+                  text: strings.t("filter.type").arg(root.inboxTypeFilter === "" ? strings.t("filter.all") : root.inboxTypeFilter)
+                  color: root.contentForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  font.bold: root.inboxTypeFilter !== ""
+                }
+              }
               Text {
                 textFormat: Text.PlainText
                 width: parent.width
@@ -6030,13 +6413,55 @@ Panel {
                   model: root.contributionDays
                   Rectangle {
                     required property var modelData
-                    width: Style.space(10)
-                    height: Style.space(10)
+                    width: Style.space(12)
+                    height: width
                     radius: 2
+                    border.width: root.selectedContributionDay !== null && root.selectedContributionDay.date === modelData.date ? 1 : 0
+                    border.color: root.contentForeground
                     color: modelData.count > 0
                       ? Util.alpha(root.accentColor, Math.min(1, 0.25 + modelData.count * 0.15))
                       : Util.alpha(root.contentForeground, 0.08)
+                    MouseArea {
+                      anchors.fill: parent
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.insightsSelectedDay = modelData.date
+                    }
                   }
+                }
+              }
+              Text {
+                visible: root.selectedContributionDay !== null
+                textFormat: Text.PlainText
+                width: parent.width
+                elide: Text.ElideRight
+                text: root.selectedContributionDay
+                  ? strings.t("insights.day_count").arg(root.selectedContributionDay.date).arg(Commons.I18n.formatNumber(root.selectedContributionDay.count))
+                  : ""
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+              }
+              Text {
+                visible: root.extras !== null && root.extras.generatedAt
+                textFormat: Text.PlainText
+                width: parent.width
+                elide: Text.ElideRight
+                text: root.extras && root.extras.generatedAt
+                  ? strings.t("insights.updated").arg(root.ageText(root.extras.generatedAt))
+                    + (root.extras.cacheHit ? " · " + strings.t("insights.cached") : "")
+                  : ""
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.caption
+              }
+              TextField {
+                visible: root.extras !== null && root.extras.repos.length > 0
+                width: parent.width
+                placeholderText: strings.t("insights.filter_placeholder")
+                foreground: root.contentForeground
+                font.family: root.contentFontFamily
+                onTextChanged: {
+                  if (root.insightsRepoQuery !== text) root.insightsRepoQuery = text
                 }
               }
               Text {
@@ -6052,17 +6477,18 @@ Panel {
                 font.pixelSize: Style.font.caption
               }
               Text {
-                visible: root.extras !== null && root.extras.repos.length === 0
+                visible: root.extras !== null && root.filteredExtraRepos.length === 0
                 textFormat: Text.PlainText
                 width: parent.width
                 elide: Text.ElideRight
-                text: strings.t("insights.empty")
+                text: root.extras && root.extras.repos.length > 0 && root.insightsRepoQuery.trim() !== ""
+                  ? strings.t("insights.no_match") : strings.t("insights.empty")
                 color: root.dimForeground
                 font.family: root.contentFontFamily
                 font.pixelSize: Style.font.bodySmall
               }
               Repeater {
-                model: root.extras && root.extras.repos ? root.extras.repos : []
+                model: root.filteredExtraRepos
                 Rectangle {
                   required property var modelData
                   width: insightsColumn.width
@@ -6096,9 +6522,15 @@ Panel {
                       text: modelData.release && modelData.release.tag
                         ? strings.t("insights.release").arg(modelData.release.tag + (modelData.release.name ? " · " + modelData.release.name : ""))
                         : ""
-                      color: root.dimForeground
+                      color: modelData.release && modelData.release.url ? root.contentForeground : root.dimForeground
                       font.family: root.contentFontFamily
                       font.pixelSize: Style.font.caption
+                      MouseArea {
+                        anchors.fill: parent
+                        enabled: modelData.release && modelData.release.url !== ""
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: if (modelData.release) root.openUrl(modelData.release.url)
+                      }
                     }
                     Text {
                       textFormat: Text.PlainText
@@ -6107,9 +6539,15 @@ Panel {
                       text: modelData.commit && modelData.commit.sha
                         ? strings.t("insights.commit").arg(modelData.commit.sha.slice(0, 7) + (modelData.commit.message ? " · " + modelData.commit.message : ""))
                         : ""
-                      color: root.dimForeground
+                      color: modelData.commit && modelData.commit.url ? root.contentForeground : root.dimForeground
                       font.family: root.contentFontFamily
                       font.pixelSize: Style.font.caption
+                      MouseArea {
+                        anchors.fill: parent
+                        enabled: modelData.commit && modelData.commit.url !== ""
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: if (modelData.commit) root.openUrl(modelData.commit.url)
+                      }
                     }
                   }
                 }
@@ -6414,6 +6852,335 @@ Panel {
               color: root.dimForeground
               font.family: root.contentFontFamily
               font.pixelSize: Style.font.caption
+            }
+          }
+        }
+      }
+
+      // ---- Action / alert overlay ---------------------------------------
+      Item {
+        id: resourceOverlay
+        objectName: "prResourceOverlay"
+        anchors.fill: parent
+        z: 62
+        visible: root.resourceOpen
+
+        MouseArea {
+          anchors.fill: parent
+          acceptedButtons: Qt.AllButtons
+          onClicked: root.closeResource()
+        }
+
+        Rectangle {
+          id: resourceCard
+          objectName: "prResourceCard"
+          anchors.horizontalCenter: parent.horizontalCenter
+          anchors.verticalCenter: parent.verticalCenter
+          width: Math.min(parent.width - Style.space(16), Style.space(620))
+          height: Math.min(parent.height - Style.space(16), Style.space(560))
+          radius: Style.cornerRadius
+          color: Commons.Color.popups.background
+          border.width: 1
+          border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+          MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onPressed: function(mouse) { mouse.accepted = true }
+          }
+
+          Column {
+            id: resourceColumn
+            anchors.fill: parent
+            anchors.margins: Style.space(10)
+            spacing: Style.space(6)
+
+            Row {
+              id: resourceHeader
+              width: parent.width
+              spacing: Style.space(8)
+
+              Text {
+                textFormat: Text.PlainText
+                width: Math.max(0, parent.width - resourceCloseButton.width - Style.space(8))
+                elide: Text.ElideRight
+                text: root.resourcePr ? root.resourcePr.title : ""
+                color: root.contentForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.body
+                font.bold: true
+              }
+              Button {
+                id: resourceCloseButton
+                Accessible.role: Accessible.Button
+                Accessible.name: text !== "" ? text : tooltipText
+                text: strings.t("file.close")
+                fontSize: Style.font.bodySmall
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                onClicked: root.closeResource()
+              }
+            }
+
+            Text {
+              id: resourceSub
+              textFormat: Text.PlainText
+              width: parent.width
+              elide: Text.ElideRight
+              text: {
+                if (!root.resourcePr) return ""
+                if (root.resourceKind === "action") {
+                  return root.resourcePr.repo + " · "
+                    + (root.resourcePr.workflow || "run") + " · " + root.statusText(root.resourcePr)
+                }
+                return root.resourcePr.repo + "#" + Commons.I18n.formatNumber(root.resourcePr.number)
+                  + " · " + strings.t("alerts.kind." + (root.resourcePr.alertKind || "dependabot"))
+                  + " · " + root.statusText(root.resourcePr)
+              }
+              color: root.dimForeground
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+
+            Text {
+              id: resourceHint
+              textFormat: Text.PlainText
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: strings.t("resource.hint")
+              color: root.dimForeground
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.caption
+            }
+
+            Column {
+              visible: root.resourceKind === "action"
+              width: parent.width
+              spacing: Style.space(4)
+
+              Text {
+                visible: root.actionDetailLoading && root.actionDetail === null
+                textFormat: Text.PlainText
+                text: strings.t("action_detail.loading")
+                color: root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                visible: root.actionDetailError !== "" && root.actionDetail === null
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.actionDetailError !== "" ? strings.t("error." + root.actionDetailError) : ""
+                color: root.urgentColor
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Flickable {
+                id: jobsFlick
+                visible: root.actionDetail !== null
+                width: parent.width
+                height: Math.max(Style.space(80),
+                  resourceCard.height - resourceHeader.implicitHeight - resourceSub.implicitHeight
+                  - resourceHint.implicitHeight - resourceActions.height - resourceConfirmBox.height
+                  - Style.space(80))
+                contentWidth: width
+                contentHeight: jobsColumn.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                interactive: contentHeight > height
+
+                Column {
+                  id: jobsColumn
+                  width: jobsFlick.width
+                  spacing: Style.space(4)
+                  Repeater {
+                    model: root.actionDetail ? root.actionDetail.jobs : []
+                    Rectangle {
+                      required property var modelData
+                      width: jobsColumn.width
+                      height: jobRow.implicitHeight + Style.space(8)
+                      radius: Style.cornerRadius
+                      color: Util.alpha(root.contentForeground, 0.04)
+
+                      Row {
+                        id: jobRow
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: Style.space(8)
+                        anchors.rightMargin: Style.space(8)
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Style.space(8)
+                        Rectangle {
+                          width: Style.space(7)
+                          height: width
+                          radius: width / 2
+                          anchors.verticalCenter: parent.verticalCenter
+                          color: root.statusColor(modelData.state)
+                        }
+                        Text {
+                          textFormat: Text.PlainText
+                          width: Math.max(0, parent.width - jobStateText.width - Style.space(16))
+                          elide: Text.ElideRight
+                          text: modelData.name
+                          color: root.contentForeground
+                          font.family: root.contentFontFamily
+                          font.pixelSize: Style.font.bodySmall
+                        }
+                        Text {
+                          id: jobStateText
+                          textFormat: Text.PlainText
+                          text: root.statusText({ status: modelData.state })
+                          color: root.dimForeground
+                          font.family: root.contentFontFamily
+                          font.pixelSize: Style.font.caption
+                        }
+                      }
+                      MouseArea {
+                        anchors.fill: parent
+                        enabled: modelData.url !== ""
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: root.openUrl(modelData.url)
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            Column {
+              visible: root.resourceKind === "alert"
+              width: parent.width
+              spacing: Style.space(4)
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.resourcePr
+                  ? strings.t("alerts.severity." + (root.resourcePr.severity || "medium"))
+                    + " · " + strings.t("pr.updated").arg(root.ageText(root.resourcePr.updatedAt))
+                  : ""
+                color: root.resourcePr && (root.resourcePr.severity === "critical" || root.resourcePr.severity === "high")
+                  ? root.urgentColor : root.dimForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+            }
+
+            Row {
+              id: resourceActions
+              width: parent.width
+              spacing: Style.space(6)
+              Button {
+                Accessible.role: Accessible.Button
+                Accessible.name: text !== "" ? text : tooltipText
+                text: strings.t("resource.open")
+                fontSize: Style.font.bodySmall
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                enabled: root.resourcePr !== null
+                opacity: enabled ? 1 : 0.45
+                onClicked: if (root.resourcePr) root.openUrl(root.resourcePr.url)
+              }
+              Button {
+                Accessible.role: Accessible.Button
+                Accessible.name: text !== "" ? text : tooltipText
+                visible: root.resourceKind === "action"
+                text: strings.t("action_detail.rerun_failed")
+                fontSize: Style.font.bodySmall
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                enabled: !root.actionRunning && root.actionDetail !== null
+                  && root.actionDetail.jobs.some(function(job) { return job.state === "failed" })
+                opacity: enabled ? 1 : 0.45
+                onClicked: root.startResourceRerunFailed()
+              }
+              Button {
+                Accessible.role: Accessible.Button
+                Accessible.name: text !== "" ? text : tooltipText
+                visible: root.resourceKind === "alert" && root.resourcePr !== null && root.platformSetting !== "gitlab"
+                text: strings.t("alerts.dismiss")
+                fontSize: Style.font.bodySmall
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                enabled: !root.actionRunning
+                opacity: enabled ? 1 : 0.45
+                onClicked: root.startAlertConfirm("dismissed")
+              }
+              Button {
+                Accessible.role: Accessible.Button
+                Accessible.name: text !== "" ? text : tooltipText
+                visible: root.resourceKind === "alert" && root.resourcePr !== null
+                text: strings.t("alerts.reopen")
+                fontSize: Style.font.bodySmall
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                enabled: !root.actionRunning
+                opacity: enabled ? 1 : 0.45
+                onClicked: root.startAlertConfirm("open")
+              }
+            }
+
+            Rectangle {
+              id: resourceConfirmBox
+              visible: root.confirmMode !== ""
+              width: parent.width
+              height: visible ? resourceConfirmColumn.implicitHeight + Style.space(16) : 0
+              radius: Style.cornerRadius
+              color: Util.alpha(root.accentColor, 0.12)
+              border.width: 1
+              border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+              Column {
+                id: resourceConfirmColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: Style.space(10)
+                anchors.rightMargin: Style.space(10)
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Style.space(6)
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  wrapMode: Text.WordWrap
+                  text: root.confirmText()
+                  color: root.contentForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  font.bold: true
+                }
+                Row {
+                  spacing: Style.space(6)
+                  Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
+                    text: strings.t("confirm.button")
+                    selected: true
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    enabled: !root.actionRunning
+                    opacity: enabled ? 1 : 0.45
+                    onClicked: root.executeConfirm()
+                  }
+                  Button {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text !== "" ? text : tooltipText
+                    text: strings.t("confirm.cancel")
+                    fontSize: Style.font.bodySmall
+                    bordered: true
+                    foreground: root.contentForeground
+                    fontFamily: root.contentFontFamily
+                    onClicked: root.cancelConfirm()
+                  }
+                }
+              }
             }
           }
         }

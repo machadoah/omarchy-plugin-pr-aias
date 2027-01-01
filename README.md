@@ -47,17 +47,25 @@ configured, read, stored or passed as an argument.
   merged/closed MRs, custom extra query parameters (`--authored-query` /
   `--review-query`, e.g. `labels=bug&milestone=v1`), desktop events and multiple
   configured GitLab hosts/accounts discovered from `glab` config. Nested project
-  paths are supported. GitLab has one `glab` token per host; request changes,
-  inline comments and dismiss-review remain GitHub-only and are hidden in the
-  panel for GitLab. Demo mode always uses GitHub.
+  paths are supported. GitLab also lists MR files/diffs, supports single and
+  multi-line inline comments, request changes/dismiss/approve with comment,
+  issue detail/actions, classified inbox todos (notifications/mentions/
+  assigned), pipeline Actions with retry/cancel and insights/vulnerability
+  alerts when the token allows it. GitLab has one `glab` token per host;
+  multiple hosts/accounts from `glab` config work with isolated caches, while
+  switching accounts on the same host returns an explicit limitation. Demo mode
+  always uses GitHub.
 - **Actions, security alerts and repo insights**: `v` opens an on-demand
-  insights card (recent repositories, latest release/commit and a 14-day
-  contribution heatmap) loaded by a separate cached `extras` command, so the
-  normal list refresh is not inflated. The list also gets an **Actions**
-  section with recent workflow runs (open URL, `A` rerun or `x` cancel after
-  confirmation) and a **Security alerts** section summarizing open Dependabot,
-  code-scanning and secret-scanning alerts by severity, respecting filter/focus/
-  hidden rules and private-repo privacy.
+  insights card (recent repositories, latest release/commit, filterable list
+  and a clickable 14-day contribution heatmap) loaded by a separate cached
+  `extras` command, so the normal list refresh is not inflated. The list also
+  gets an **Actions** section with recent workflow runs/pipelines (open URL,
+  `A` rerun or `x` cancel after confirmation; Enter opens job details with
+  per-job log links and rerun-failed) and a **Security alerts** section
+  summarizing open Dependabot, code-scanning, secret-scanning and GitLab
+  vulnerability findings by severity, with alert detail and confirm-first
+  dismiss/reopen on GitHub. Filter/focus/hidden rules and private-repo privacy
+  are respected.
 - **Inline review**: click a file in the detail view (or press `I` / **View
   changes**) to open a diff overlay with the file patch and line numbers. Select
   a line (`j/k` or click) and press `Enter`/`I` (or double-click) to post a
@@ -66,11 +74,14 @@ configured, read, stored or passed as an argument.
   `Dismiss review` and `Approve with comment` are confirm-first/composer flows.
   Review details list each review author/state/body.
 - **Issues and inbox actions**: assigned/mentioned issues open a detail view
-  (body, labels, assignees, recent comments) with confirm-first comment,
-  close/reopen and label/assignee add/remove actions. Notifications expose
-  reason/type/age and can be filtered with `y` (reason), `t` (type) or search
-  tokens `reason:`/`type:`; `U` mutes/unsubscribes a notification thread with
-  confirmation and the same local undo as mark-read.
+  (body, labels, assignees, state reason, recent comments and timeline) with
+  confirm-first comment, close/reopen and label/assignee add/remove actions
+  using available repo options; works on GitHub and GitLab. Notifications
+  expose reason/type/age, include Release/Discussion/CheckSuite subjects with
+  safe fallback, paginate up to 100 items and can be filtered with `y`
+  (reason), `t` (type), the filter menu or search tokens `reason:`/`type:`;
+  `U` mutes/unsubscribes one thread, `b` mutes all with confirmation and the
+  same local undo as mark-read.
 - **Ask agent report**: in the detail view press `i` (or **Ask agent**) to
   generate and copy a bounded prompt report in Markdown or JSON
   (`agentReportFormat`) with schema `omarchy-prs-agent-report/v1` and an
@@ -83,7 +94,7 @@ configured, read, stored or passed as an argument.
   `OMARCHY_PRS_MCP_ENABLED=1`) and requires its own local token
   (`--token`/`OMARCHY_PRS_MCP_TOKEN`, 16–200 chars, never the `gh`/`glab`
   token). It speaks newline-delimited JSON-RPC over stdio and exposes only
-  read-only `list_prs` and `get_pr_report` tools returning bounded, sanitized
+  read-only `list_prs`, `get_pr_report`, `list_issues`, `get_actions`, `get_alerts` and `get_insights` tools returning bounded, sanitized
   untrusted-data payloads; no merge/close/approve/comment/edit/write tool is
   exposed. Example:
   `OMARCHY_PRS_MCP_ENABLED=1 OMARCHY_PRS_MCP_TOKEN='your-local-token-1234' bin/prs-helper mcp-server`.
@@ -264,6 +275,7 @@ Keyboard in the panel:
 | `y` / `t` | Cycle inbox reason / type filters |
 | `U` | Mute/unsubscribe the selected notification (confirm) |
 | `v` | Toggle repositories/contributions insights card |
+| `b` | Mute/unsubscribe all notification threads (confirm) |
 | `F` | Toggle focus mode (`focusOwners`) |
 | `z` | Snooze/drain the selected PR until it changes (`updatedAt`/head) |
 | `Z` | Restore all snoozed PRs for the active account |
@@ -406,8 +418,8 @@ by argv without a shell:
   sanitized untrusted-data report; `--copy` copies via `wl-copy`.
 - `mcp-server --enable --token TOKEN` (`--host`/`--account`/`--platform`):
   optional read-only stdio MCP server; disabled unless explicitly enabled and
-  given its own validated local token; exposes only `list_prs` and
-  `get_pr_report` with sanitized bounded payloads.
+  given its own validated local token; exposes only `list_prs`, `get_pr_report`, `list_issues`, `get_actions`, `get_alerts` and
+  `get_insights` with sanitized bounded payloads.
 - `local-open --path --local-root --editor --confirm` /
   `local-checkout --repo --number --branch --mode checkout|worktree
   --local-root --editor --confirm`: validate confirmation, local root, branch,
@@ -470,10 +482,10 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 84 unit/integration tests: helper contract tests against fake
+The suite has 90 unit/integration tests: helper contract tests against fake
 `gh`/`glab` binaries on `PATH`, pure model tests in Node, and static
 source/i18n/manifest checks. It also runs an offscreen Quickshell QML flow test
-(`tests/qml`, 145 checks) that drives the real `PanelKeyCatcher` with demo data
+(`tests/qml`, 162 checks) that drives the real `PanelKeyCatcher` with demo data
 — no real API calls — covering list/filter/settings/pin, detail/review/cycle,
 file diff/inline/dismiss/approve composers, issue detail/actions, inbox
 filters/undo, actions/alerts/insights, docket and layout/accessibility

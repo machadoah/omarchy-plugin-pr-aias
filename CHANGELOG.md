@@ -3,6 +3,34 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.4.0] - 2026-01-01
+
+### Added
+
+- **GitLab parity**: MR files/diff in detail (Unicode paths), single and
+  multi-line inline comments via discussions/line_range, request changes
+  (comment + unapprove), dismiss/approve with comment, issue detail and actions
+  (comment/close/reopen/labels/assignees), classified inbox todos
+  (notifications/mentions/assigned) with mark-read/all/undo and filters,
+  pipeline Actions with retry/cancel, recent projects/releases/commits and
+  vulnerability findings with honest `not_supported` fallback. Multiple GitLab
+  hosts/accounts from glab config have isolated caches; same-host account
+  mismatch returns an explicit one-token-per-host limitation.
+- **Deeper GitHub features**: action detail overlay with jobs/log links and
+  confirm-first rerun of failed jobs; alert overlay with dismiss/reopen
+  (Dependabot/code scanning/secret scanning); issue timeline/stateReason,
+  bounded comment capacity and repo label/assignee pickers; interactive
+  contribution heatmap, day selection, repository filter and release/commit
+  links in insights; notifications up to 100/page, Release/Discussion/
+  CheckSuite subjects with safe fallback, inbox reason/type filters in the
+  filter menu and bulk mute (`b`).
+- Agent report includes review details; read-only MCP adds `list_issues`,
+  `get_actions`, `get_alerts` and `get_insights` with sanitized bounded output.
+
+### Tests
+
+- 90 tests (48 helper, 34 model, 8 static) and 162 QML offscreen checks.
+
 ## [0.3.4] - 2026-12-31
 
 ### Added

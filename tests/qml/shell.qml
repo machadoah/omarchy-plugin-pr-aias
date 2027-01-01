@@ -373,8 +373,20 @@ ShellRoot {
       if (panel.issueDetail !== null && panel.issueKey !== "") {
         if (!expect(panel.issueDetail.labels.length > 0, "issue detail should expose labels")) return
         if (!expect(panel.issueDetail.comments.length > 0, "issue detail should expose comments")) return
+        if (!expect(panel.issueDetail.availableLabels.length > 0,
+          "issue detail should expose label picker options")) return
+        if (!expect(panel.issueDetail.availableAssignees.length > 0,
+          "issue detail should expose assignee picker options")) return
+        if (!expect(panel.issueDetail.timeline.length > 0,
+          "issue detail should expose timeline events")) return
         keyItem.textKey("c", 0)
         if (!expect(panel.issueComposeMode === "issue-comment", "c should open issue comment composer")) return
+        panel.issueComposeMode = ""
+        panel.issueComposeText = ""
+        panel.startIssueCompose("issue-add-label")
+        if (!expect(panel.issueComposeMode === "issue-add-label", "label picker composer should open")) return
+        keyItem.setIssueComposeText("bug")
+        if (!expect(panel.issueComposeText === "bug", "label picker should fill the input")) return
         panel.issueComposeMode = ""
         panel.issueComposeText = ""
         panel.startIssueConfirm("issue-close")
@@ -398,6 +410,9 @@ ShellRoot {
       keyItem.closeRequested()
       keyItem.textKey("U", 0)
       if (!expect(panel.confirmMode === "unsubscribe-thread", "U should confirm unsubscribe")) return
+      keyItem.closeRequested()
+      keyItem.textKey("b", 0)
+      if (!expect(panel.confirmMode === "unsubscribe-all", "b should confirm bulk unsubscribe")) return
       keyItem.closeRequested()
       var beforeCount = panel.data.inbox.notifications.length
       panel.selectedId = notifRow.key
@@ -438,10 +453,45 @@ ShellRoot {
       keyItem.deleteRequested()
       if (!expect(panel.confirmMode === "action-cancel", "x should confirm action cancel")) return
       keyItem.closeRequested()
+      panel.selectedId = actionRow.key
+      keyItem.activateRequested(0)
+      if (!expect(panel.resourceOpen && panel.resourceKind === "action",
+        "Enter on an action row should open the action detail overlay")) return
+      phase = "waitActionDetail"
+    } else if (phase === "waitActionDetail") {
+      if (panel.actionDetail === null) return
+      if (!expect(panel.actionDetail.jobs.length > 0, "action detail should list jobs")) return
+      keyItem.textKey("f", 0)
+      if (!expect(panel.confirmMode === "action-rerun" && panel.pendingActionFailed === true,
+        "f should confirm rerun of failed jobs")) return
+      keyItem.closeRequested()
+      if (!expect(panel.confirmMode === "" && panel.resourceOpen,
+        "Esc should cancel rerun confirm but keep the action overlay")) return
+      keyItem.closeRequested()
+      if (!expect(!panel.resourceOpen, "Esc should close the action overlay")) return
+      var alertRow = rowFor("alerts", function(pr) { return pr.alert === true })
+      panel.selectedId = alertRow.key
+      keyItem.activateRequested(0)
+      if (!expect(panel.resourceOpen && panel.resourceKind === "alert",
+        "Enter on an alert row should open the alert overlay")) return
+      keyItem.textKey("d", 0)
+      if (!expect(panel.confirmMode === "alert-dismiss", "d should confirm alert dismiss")) return
+      keyItem.closeRequested()
+      if (!expect(panel.confirmMode === "" && panel.resourceOpen,
+        "Esc should cancel alert confirm but keep the alert overlay")) return
+      keyItem.closeRequested()
+      if (!expect(!panel.resourceOpen, "Esc should close the alert overlay")) return
       keyItem.textKey("v", 0)
       if (!expect(panel.insightsOpen, "v should open insights")) return
       var insightsCard = findObject(panel.keyContent, "prInsightsCard")
       if (!expect(insightsCard !== null && insightsCard.visible, "insights card should be visible")) return
+      panel.insightsRepoQuery = "acme"
+      if (!expect(panel.filteredExtraRepos.length > 0 && panel.filteredExtraRepos.length <= panel.extras.repos.length,
+        "insights repository filter should filter repos")) return
+      panel.insightsRepoQuery = ""
+      panel.insightsSelectedDay = panel.contributionDays[0].date
+      if (!expect(panel.selectedContributionDay !== null && panel.selectedContributionDay.date === panel.contributionDays[0].date,
+        "clicking a heatmap day should select it")) return
       keyItem.textKey("v", 0)
       if (!expect(!panel.insightsOpen, "v should close insights")) return
       phase = "docketFlow"

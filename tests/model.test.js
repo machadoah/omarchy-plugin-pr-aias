@@ -1039,6 +1039,47 @@ test("parseExtras normalizes actions, alerts, repos and contributions", () => {
   assert.equal(M.parseExtras("nope").ok, false)
 })
 
+test("parseActionDetail normalizes jobs and URLs", () => {
+  const parsed = M.parseActionDetail(JSON.stringify({
+    ok: true,
+    detail: {
+      platform: "github", host: "github.com", repo: "acme/app", runId: 501,
+      total: 2,
+      jobs: [
+        { id: 1, name: "build", status: "completed", conclusion: "failure", state: "failed",
+          url: "https://github.com/acme/app/actions/runs/501/job/1" },
+        { id: 2, name: "test", status: "completed", conclusion: "success", state: "passed",
+          url: "https://evil.invalid/job" }
+      ]
+    }
+  }))
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.detail.jobs.length, 2)
+  assert.equal(parsed.detail.jobs[0].state, "failed")
+  assert.equal(parsed.detail.jobs[1].url, "")
+  assert.equal(M.parseActionDetail("nope").ok, false)
+})
+
+test("normalizeIssue keeps timeline and available picker fields", () => {
+  const issue = M.normalizeIssue({
+    platform: "github", host: "github.com", repo: "acme/app", number: 12,
+    title: "Issue", url: "https://github.com/acme/app/issues/12",
+    state: "CLOSED", stateReason: "COMPLETED",
+    comments: [{ author: "bob", body: "One", createdAt: "2026-12-29T10:00:00Z" }],
+    labels: ["bug"], assignees: ["bob"],
+    availableLabels: ["bug", "triage"],
+    availableAssignees: ["alice", "bob"],
+    timeline: [
+      { kind: "comment", author: "bob", body: "One", createdAt: "2026-12-29T10:00:00Z" },
+      { kind: "labeled", author: "alice", body: "bug", createdAt: "2026-12-29T11:00:00Z" }
+    ]
+  })
+  assert.equal(issue.stateReason, "COMPLETED")
+  assert.deepEqual(issue.availableLabels, ["bug", "triage"])
+  assert.deepEqual(issue.availableAssignees, ["alice", "bob"])
+  assert.deepEqual(issue.timeline.map(item => item.kind), ["comment", "labeled"])
+})
+
 test("parseFileDiff validates diff lines and clamps limits", () => {
   const parsed = M.parseFileDiff(JSON.stringify({
     ok: true,

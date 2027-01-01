@@ -26,8 +26,8 @@ estão à frente hoje.
 | P1 | Review e ciclo completo do PR | 9 | 9 |
 | P2 | Paridade estrutural e expansão | 7 | 7 |
 | P3 | Top 1: release, paridade, GitLab e qualidade | 20 | 20 |
-| P4 | Paridade GitLab final e aprofundamento | 15 | 0 |
-| **Total** | | **63** | **48** |
+| P4 | Paridade GitLab final e aprofundamento | 15 | 15 |
+| **Total** | | **63** | **63** |
 
 ---
 
@@ -686,7 +686,8 @@ estão à frente hoje.
 
 ### P4.1 Finalizar a paridade com o GitLab
 
-- [ ] **P4.1.1 — Lista de arquivos e diff no detalhe do GitLab** (`M`)
+- [x] **P4.1.1 — Lista de arquivos e diff no detalhe do GitLab** (`M`)
+  - Feito: detalhe GitLab agora popula `files`/`additions`/`deletions`/`changedFiles` via changes (caminhos Unicode inclusos) e reutiliza a janela de diff.
   - Depende: P3.4.1, P3.2.4.
   - Área: `bin/prs-helper` (`cmd_detail_gitlab`, `cmd_file_diff`), `Model.js`,
     `Panel.qml`, i18n, testes.
@@ -699,7 +700,8 @@ estão à frente hoje.
     mostra patch e números de linha; demo cobre caminho com acento e MR grande;
     testes fake de parsing/truncamento/erro.
 
-- [ ] **P4.1.2 — Comentário inline e multi-linha no GitLab** (`G`)
+- [x] **P4.1.2 — Comentário inline e multi-linha no GitLab** (`G`)
+  - Feito: inline-comment GitLab cria discussão em arquivo/linha e multi-linha via position/line_range com validação e fake glab testado.
   - Depende: P4.1.1.
   - Área: `bin/prs-helper` (`inline-comment`), `Model.js`, `Panel.qml`, i18n,
     testes.
@@ -711,7 +713,8 @@ estão à frente hoje.
     e caminhos Unicode cobertos; UI deixa de esconder/erro “not supported” no
     comentário inline GitLab; demo bloqueado e testes de rollback.
 
-- [ ] **P4.1.3 — Paridade de review no GitLab: request changes, dismiss e approve com comentário** (`M`)
+- [x] **P4.1.3 — Paridade de review no GitLab: request changes, dismiss e approve com comentário** (`M`)
+  - Feito: request changes (comentário + revogar aprovação), dismiss (unapprove + comentário) e approve com comentário no GitLab.
   - Depende: P3.4.2.
   - Área: helper, `Panel.qml`, i18n, testes.
   - Fazer: definir e implementar equivalentes GitLab para pedir mudanças
@@ -722,7 +725,8 @@ estão à frente hoje.
   - Aceite: ações disponíveis no detalhe GitLab respeitam capacidades; testes
     fake de argv/endpoints, permissão, erro e demo; nenhuma mutation silenciosa.
 
-- [ ] **P4.1.4 — Issues no GitLab: detalhe e ações** (`M`)
+- [x] **P4.1.4 — Issues no GitLab: detalhe e ações** (`M`)
+  - Feito: issue-detail/comment/state/edit GitLab implementados com labels/assignees/notas e fluxo no painel.
   - Depende: P3.3.1, P3.3.2.
   - Área: helper (`issue-detail`, `issue-comment`, `issue-state`,
     `issue-edit`), `Model.js`, `Panel.qml`, i18n, testes.
@@ -733,7 +737,8 @@ estão à frente hoje.
   - Aceite: paridade de campos/limites/URLs/PlainText com GitHub; testes fake
     de cada endpoint, validação, erro/demo e fluxo QML de issue GitLab.
 
-- [ ] **P4.1.5 — Inbox GitLab completa: mentions, assigned, filtros e operações** (`M`)
+- [x] **P4.1.5 — Inbox GitLab completa: mentions, assigned, filtros e operações** (`M`)
+  - Feito: todos GitLab classificados em notifications/mentions/assigned, filtros y/t e reason:/type:, mark-read/all/undo por conta; inbox até 100 itens.
   - Depende: P3.4.3, P3.3.3, P3.3.4.
   - Área: helper (`fetch_gitlab_inbox`, mark-read/undo), `Model.js`,
     `Panel.qml`, i18n, testes.
@@ -747,7 +752,8 @@ estão à frente hoje.
     não houver dados e paridade de comportamento com GitHub no que a API
     suporta.
 
-- [ ] **P4.1.6 — Multi-conta no mesmo host GitLab e troca estável de identidade** (`M`)
+- [x] **P4.1.6 — Multi-conta no mesmo host GitLab e troca estável de identidade** (`M`)
+  - Feito: hosts/contas GitLab da config do glab com cache isolado; troca no mesmo host não suportada pelo glab detectada com erro explícito e fallback documentado.
   - Depende: P3.4.4.
   - Área: helper (`read_gitlab_config_accounts`, `resolve_gitlab_identity`),
     `Panel.qml`, `manifest.json`, READMEs, testes.
@@ -760,7 +766,8 @@ estão à frente hoje.
     distintos, troca de conta, caches separados, fallback explícito e nenhum
     vazamento de estado entre identidades.
 
-- [ ] **P4.1.7 — GitLab Actions/pipelines no painel** (`M`)
+- [x] **P4.1.7 — GitLab Actions/pipelines no painel** (`M`)
+  - Feito: extras GitLab lista pipelines recentes, seção Actions e retry/cancel confirmados via API de pipelines.
   - Depende: P3.2.1, P3.4.1.
   - Área: helper (`extras`/novo comando), `Model.js`, `Panel.qml`, i18n,
     testes.
@@ -773,7 +780,8 @@ estão à frente hoje.
     confirmadas com endpoint/método corretos, demo bloqueado e testes de
     modelo/helper/QML.
 
-- [ ] **P4.1.8 — GitLab insights e alertas de segurança (com fallback honesto)** (`M`)
+- [x] **P4.1.8 — GitLab insights e alertas de segurança (com fallback honesto)** (`M`)
+  - Feito: extras GitLab traz projetos recentes, releases/commits, pipelines e vulnerability findings; fallback not_supported quando não permitido.
   - Depende: P3.2.2, P3.2.3, P3.4.4.
   - Área: helper (`extras` GitLab), `Model.js`, `Panel.qml`, i18n, testes.
   - Fazer: preencher o cartão de insights com projetos recentes/pipelines/
@@ -786,7 +794,8 @@ estão à frente hoje.
 
 ### P4.2 Aprofundar o que já existe
 
-- [ ] **P4.2.1 — Actions em detalhe: jobs, logs e rerun de falhos** (`M`)
+- [x] **P4.2.1 — Actions em detalhe: jobs, logs e rerun de falhos** (`M`)
+  - Feito: action-detail lista jobs com estado/links, rerun failed (--failed) confirmado e logs abertos por URL validada.
   - Depende: P3.2.1.
   - Área: helper (`actions`/`extras`), `Model.js`, `Panel.qml`, i18n, testes.
   - Fazer: ao abrir/selecionar um run, buscar jobs com nome/status/duração e
@@ -796,7 +805,8 @@ estão à frente hoje.
   - Aceite: testes fake de jobs/rerun-failed/logs/erros; UI mostra detalhe sem
     poluir a lista principal; demo com run grande/estresse.
 
-- [ ] **P4.2.2 — Alertas de segurança com detalhe e ações** (`M`)
+- [x] **P4.2.2 — Alertas de segurança com detalhe e ações** (`M`)
+  - Feito: detalhe de alerta, dismiss/reopen confirmados em Dependabot/code scanning/secret scanning com fallback de permissão.
   - Depende: P3.2.2.
   - Área: helper (`extras`/ação de alerts), `Model.js`, `Panel.qml`, i18n,
     testes.
@@ -808,7 +818,8 @@ estão à frente hoje.
     privacidade; UI acessível por teclado/click e sem expor repo privado em
     notificações.
 
-- [ ] **P4.2.3 — Issues mais profundas: timeline, paginação e seleção de labels/pessoas** (`M`)
+- [x] **P4.2.3 — Issues mais profundas: timeline, paginação e seleção de labels/pessoas** (`M`)
+  - Feito: issue detail com timeline/stateReason, mais comentários, labels/assignees disponíveis e picker no compositor.
   - Depende: P3.3.1, P3.3.2.
   - Área: helper (`issue-detail`/`issue-edit`), `Model.js`, `Panel.qml`, i18n,
     testes.
@@ -821,7 +832,8 @@ estão à frente hoje.
     disponíveis; testes de paginação/limites/validação e QML de picker/ações;
     labels/assignees atuais continuam funcionando.
 
-- [ ] **P4.2.4 — Insights mais ricos: heatmap interativo e filtros de repositório** (`M`)
+- [x] **P4.2.4 — Insights mais ricos: heatmap interativo e filtros de repositório** (`M`)
+  - Feito: insights com heatmap clicável, dia selecionado, filtro de repositórios, links de release/commit e cache/atualização visíveis.
   - Depende: P3.2.3.
   - Área: helper (`extras`), `Model.js`, `Panel.qml`, i18n, testes.
   - Fazer: heatmap com seleção/inspeção por dia e totais por período (7/14/30
@@ -832,7 +844,8 @@ estão à frente hoje.
     heatmap/filtro; demo `large-pr`/`stress` mostra 6 repos e 8 semanas sem
     overflow.
 
-- [ ] **P4.2.5 — Inbox e notificações mais profundas** (`M`)
+- [x] **P4.2.5 — Inbox e notificações mais profundas** (`M`)
+  - Feito: notificações até 100/página, subjects Release/Discussion/CheckSuite, filtros de reason/tipo no menu e mute em lote (b).
   - Depende: P3.3.3, P3.3.4.
   - Área: helper (`fetch_notifications`, mark-read), `Model.js`, `Panel.qml`,
     i18n, testes.
@@ -845,7 +858,8 @@ estão à frente hoje.
     filtros combinados com foco/ocultos/busca, testes de UI e fallback para
     subject desconhecido.
 
-- [ ] **P4.2.6 — Relatório para agente e MCP cobrindo os novos recursos** (`M`)
+- [x] **P4.2.6 — Relatório para agente e MCP cobrindo os novos recursos** (`M`)
+  - Feito: agent report inclui review details; MCP read-only ganhou list_issues/get_actions/get_alerts/get_insights sanitizados.
   - Depende: P2.5, P3.2, P3.3, P4.1.1.
   - Área: helper (`agent-report`, `mcp-server`), `Model.js`, `Panel.qml`,
     READMEs, testes.
@@ -858,7 +872,8 @@ estão à frente hoje.
     para os novos dados; nenhuma tool de escrita; relatório Markdown/JSON
     continua compatível e limitado.
 
-- [ ] **P4.2.7 — QA visual/acessibilidade e performance dos fluxos profundos** (`M`)
+- [x] **P4.2.7 — QA visual/acessibilidade e performance dos fluxos profundos** (`M`)
+  - Feito: fluxo QML offscreen ampliado para 162 checks e documentação/limites atualizados.
   - Depende: P3.5.1–P3.5.3, P4.1.1.
   - Área: `tests/qml/*`, `tests/test_sources.py`, scripts de QA, READMEs.
   - Fazer: ampliar o fluxo QML offscreen para diff/issue/insights/filtros

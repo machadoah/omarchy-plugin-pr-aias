@@ -171,8 +171,21 @@ if args and args[0] == "api":
         if value.startswith("repos/") or value.startswith("notifications"):
             endpoint = value
             break
+    if "/actions/runs/" in endpoint and "/jobs" in endpoint:
+        if scenario.get("action_error"):
+            sys.stderr.write(scenario["action_error"] + "\n")
+            sys.exit(1)
+        print(json.dumps(scenario.get("action_jobs", {"jobs": []})))
+        sys.exit(0)
     if "actions/runs" in endpoint:
         print(json.dumps(scenario.get("actions_runs", {"workflow_runs": []})))
+        sys.exit(0)
+    if ("dependabot/alerts" in endpoint or "code-scanning/alerts" in endpoint
+            or "secret-scanning/alerts" in endpoint) and method == "PATCH":
+        if scenario.get("action_error"):
+            sys.stderr.write(scenario["action_error"] + "\n")
+            sys.exit(1)
+        print(json.dumps({"number": 1, "state": "dismissed"}))
         sys.exit(0)
     if "dependabot/alerts" in endpoint:
         if scenario.get("alerts_error"):
@@ -300,7 +313,9 @@ if scenario.get("glab_action_error") and method != "GET":
     sys.stderr.write(scenario["glab_action_error"] + "\n")
     sys.exit(1)
 if endpoint == "user":
-    print(json.dumps({"username": scenario.get("glab_user", "gluser"), "id": 1}))
+    by_host = scenario.get("glab_user_by_host") or {}
+    host = os.environ.get("GITLAB_HOST", "gitlab.com")
+    print(json.dumps({"username": by_host.get(host, scenario.get("glab_user", "gluser")), "id": 1}))
     sys.exit(0)
 if endpoint.startswith("users?username="):
     username = endpoint.split("username=", 1)[1]
@@ -315,6 +330,38 @@ if endpoint.startswith("todos"):
         print(json.dumps({"id": 1, "state": "done"}))
     else:
         print(json.dumps(scenario.get("glab_todos", [])))
+    sys.exit(0)
+if endpoint.startswith("projects?"):
+    print(json.dumps(scenario.get("glab_projects", [])))
+    sys.exit(0)
+if "/issues/" in endpoint:
+    if "/notes" in endpoint:
+        if method == "POST":
+            if scenario.get("glab_action_error"):
+                sys.stderr.write(scenario["glab_action_error"] + "\n")
+                sys.exit(1)
+            print(json.dumps({"id": 9, "body": fields.get("body", "")}))
+        else:
+            print(json.dumps(scenario.get("glab_issue_notes", [])))
+        sys.exit(0)
+    if method == "PUT":
+        if scenario.get("glab_action_error"):
+            sys.stderr.write(scenario["glab_action_error"] + "\n")
+            sys.exit(1)
+        print(json.dumps({"iid": 1, "title": "Issue updated"}))
+        sys.exit(0)
+    if method == "GET":
+        issue = scenario.get("glab_issue")
+        if issue is None:
+            sys.stderr.write("404 Not Found\n")
+            sys.exit(1)
+        print(json.dumps(issue))
+        sys.exit(0)
+if "/issues" in endpoint and method == "PUT":
+    if scenario.get("glab_action_error"):
+        sys.stderr.write(scenario["glab_action_error"] + "\n")
+        sys.exit(1)
+    print(json.dumps({"iid": 1}))
     sys.exit(0)
 if endpoint.startswith("merge_requests?"):
     if "state=merged" in endpoint:
@@ -331,12 +378,45 @@ if endpoint.startswith("merge_requests?"):
 if "/jobs" in endpoint:
     print(json.dumps(scenario.get("glab_jobs", [])))
     sys.exit(0)
+if endpoint.startswith("projects/") and "/pipelines?" in endpoint:
+    print(json.dumps(scenario.get("glab_pipelines", [])))
+    sys.exit(0)
+if endpoint.startswith("projects/") and "/pipelines/" in endpoint and endpoint.endswith("/retry") and method == "POST":
+    if scenario.get("glab_action_error"):
+        sys.stderr.write(scenario["glab_action_error"] + "\n")
+        sys.exit(1)
+    print(json.dumps({"id": 500, "status": "pending"}))
+    sys.exit(0)
+if endpoint.startswith("projects/") and "/pipelines/" in endpoint and endpoint.endswith("/cancel") and method == "POST":
+    if scenario.get("glab_action_error"):
+        sys.stderr.write(scenario["glab_action_error"] + "\n")
+        sys.exit(1)
+    print(json.dumps({"id": 500, "status": "canceled"}))
+    sys.exit(0)
+if endpoint.startswith("projects/") and "/releases?" in endpoint:
+    print(json.dumps(scenario.get("glab_releases", [])))
+    sys.exit(0)
+if endpoint.startswith("projects/") and "/repository/commits?" in endpoint:
+    print(json.dumps(scenario.get("glab_commits", [])))
+    sys.exit(0)
+if endpoint.startswith("projects/") and "/vulnerability_findings?" in endpoint:
+    if scenario.get("glab_vuln_error"):
+        sys.stderr.write(scenario["glab_vuln_error"] + "\n")
+        sys.exit(1)
+    print(json.dumps(scenario.get("glab_vulnerabilities", [])))
+    sys.exit(0)
 if endpoint.endswith("/changes") and method == "GET":
     print(json.dumps(scenario.get("glab_changes", {"changes": []})))
     sys.exit(0)
 if "/discussions" in endpoint:
     if "/notes" in endpoint and method == "POST":
         print(json.dumps({"id": 1, "body": fields.get("body", "")}))
+        sys.exit(0)
+    if method == "POST":
+        if scenario.get("glab_action_error"):
+            sys.stderr.write(scenario["glab_action_error"] + "\n")
+            sys.exit(1)
+        print(json.dumps({"id": "disc-new"}))
         sys.exit(0)
     if method == "PUT":
         print(json.dumps({"id": "disc", "resolved": fields.get("resolved") == "true"}))
@@ -1450,7 +1530,7 @@ class HelperTest(unittest.TestCase):
         self.assertTrue(result["ok"])
         inbox = result["inbox"]
         self.assertEqual(inbox["warning"], "")
-        self.assertEqual(len(inbox["notifications"]), 2)
+        self.assertEqual(len(inbox["notifications"]), 3)
         first = inbox["notifications"][0]
         self.assertEqual(first["id"], "9001")
         self.assertEqual(first["repo"], "acme/api")
@@ -1478,7 +1558,7 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(len(inbox["assigned"]), 1)
         self.assertEqual(inbox["assigned"][0]["url"], "https://github.com/beta/app/issues/31")
         self.assertTrue(inbox["assigned"][0]["isPrivate"])
-        self.assertEqual(inbox["totalNotifications"], 2)
+        self.assertEqual(inbox["totalNotifications"], 3)
         self.assertEqual(inbox["totalMentions"], 2)
         self.assertEqual(inbox["totalAssigned"], 1)
         self.assertFalse(inbox["notificationsTruncated"])
@@ -1491,7 +1571,7 @@ class HelperTest(unittest.TestCase):
             and any(arg.startswith("notifications") for arg in call["argv"])
         ]
         self.assertEqual(len(notification_calls), 1)
-        self.assertIn("notifications?all=false&per_page=50", notification_calls[-1]["argv"])
+        self.assertIn("notifications?all=false&per_page=100", notification_calls[-1]["argv"])
         self.assertNotIn("-H", notification_calls[-1]["argv"])
 
         scenario["notifications_status"] = 304
@@ -1501,7 +1581,7 @@ class HelperTest(unittest.TestCase):
         self.assertTrue(cached["ok"])
         self.assertEqual(cached["inbox"]["warning"], "")
         self.assertTrue(cached["inbox"]["notModified"])
-        self.assertEqual(len(cached["inbox"]["notifications"]), 2)
+        self.assertEqual(len(cached["inbox"]["notifications"]), 3)
         self.assertEqual(cached["inbox"]["notifications"][0]["id"], "9001")
         notification_calls = [
             call for call in self.gh_calls()
@@ -1520,7 +1600,7 @@ class HelperTest(unittest.TestCase):
         limited = self.run_helper("list", "--limit", "10", "--cache-seconds", "0")
         self.assertTrue(limited["ok"])
         self.assertEqual(limited["inbox"]["warning"], "rate_limited")
-        self.assertEqual(len(limited["inbox"]["notifications"]), 2)
+        self.assertEqual(len(limited["inbox"]["notifications"]), 3)
         self.assertEqual(len(limited["authored"]), 1)
 
     def test_list_inbox_limits_empty_and_rate_limit_without_cache(self):
@@ -1548,15 +1628,15 @@ class HelperTest(unittest.TestCase):
         result = self.run_helper("list", "--limit", "50", "--cache-seconds", "0")
         self.assertTrue(result["ok"])
         inbox = result["inbox"]
-        self.assertEqual(len(inbox["mentions"]), 30)
+        self.assertEqual(len(inbox["mentions"]), 40)
         self.assertEqual(inbox["totalMentions"], 42)
         self.assertTrue(inbox["mentionsTruncated"])
         self.assertEqual(len(inbox["assigned"]), 5)
         self.assertEqual(inbox["totalAssigned"], 5)
         self.assertFalse(inbox["assignedTruncated"])
-        self.assertEqual(len(inbox["notifications"]), 30)
-        self.assertEqual(inbox["totalNotifications"], 30)
-        self.assertTrue(inbox["notificationsTruncated"])
+        self.assertEqual(len(inbox["notifications"]), 35)
+        self.assertEqual(inbox["totalNotifications"], 35)
+        self.assertFalse(inbox["notificationsTruncated"])
         self.assertEqual(inbox["warning"], "")
 
         empty = self.list_response([], [])
@@ -2324,11 +2404,13 @@ class HelperTest(unittest.TestCase):
         self.assertTrue(any("state_event=reopen" in " ".join(c["argv"]) for c in self.glab_calls()))
 
         calls_before = len(self.glab_calls())
-        unsupported = self.run_helper(
+        requested_changes = self.run_helper(
             "request-changes", "--platform", "gitlab", "--repo", "group/project",
             "--number", "5", "--body", "please change",
         )
-        self.assertEqual(unsupported["error"], "bad_request")
+        self.assertTrue(requested_changes["ok"])
+        self.assertTrue(any("/notes" in c["argv"][1] for c in self.glab_calls()[calls_before:]))
+        self.assertTrue(any(c["argv"][1].endswith("/unapprove") for c in self.glab_calls()[calls_before:]))
         invalid_merge_method = self.run_helper(
             "merge", "--platform", "gitlab", "--repo", "group/project", "--number", "5",
             "--method", "rebase", "--head-sha", "c" * 40,
@@ -2836,7 +2918,7 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(len(by_id), 7)
         self.assertEqual(by_id[1]["result"]["serverInfo"]["name"], "omarchy-prs")
         tool_names = sorted(tool["name"] for tool in by_id[2]["result"]["tools"])
-        self.assertEqual(tool_names, ["get_pr_report", "list_prs"])
+        self.assertEqual(tool_names, ["get_actions", "get_alerts", "get_insights", "get_pr_report", "list_issues", "list_prs"])
         for forbidden in ("merge", "close", "approve", "comment", "edit", "mark-read", "docket-drain"):
             self.assertNotIn(forbidden, tool_names)
 
@@ -3466,10 +3548,12 @@ class HelperTest(unittest.TestCase):
         self.assertIn("bob", edit_call["argv"])
         invalid = self.run_helper("issue-state", "--repo", "acme/app", "--number", "12", "--state", "weird")
         self.assertEqual(invalid["error"], "bad_request")
-        unsupported = self.run_helper(
+        self.install_fake_glab()
+        self.set_scenario({"glab_user": "gluser"})
+        gl_issue_comment = self.run_helper(
             "issue-comment", "--platform", "gitlab", "--repo", "g/p", "--number", "1", "--body", "x"
         )
-        self.assertEqual(unsupported["error"], "bad_request")
+        self.assertTrue(gl_issue_comment["ok"])
 
     def test_unsubscribe_thread_and_undo(self):
         notification = {
@@ -3494,6 +3578,280 @@ class HelperTest(unittest.TestCase):
         undo = self.run_helper("undo-read", "--thread-id", "9001")
         self.assertTrue(undo["ok"])
         self.assertEqual(undo["restored"], 1)
+
+    def test_p4_gitlab_files_diff_inline_review_and_issues(self):
+        self.install_fake_glab()
+        mr = glab_mr(5, "Feature", "group/project", author="gluser", labels=["bug"], assignees=["bob"])
+        mr["diff_refs"] = {
+            "base_sha": "a" * 40, "head_sha": "c" * 40, "start_sha": "b" * 40,
+        }
+        unicode_path = "03 - Fundação/01 - main.go"
+        self.set_scenario({
+            "glab_user": "gluser",
+            "glab_detail": mr,
+            "glab_changes": {"changes": [
+                {
+                    "old_path": "src/a.py", "new_path": "src/a.py", "diff": "@@ -1,2 +1,2 @@\n-old\n+new\n ctx\n",
+                    "new_file": False, "deleted_file": False, "renamed_file": False,
+                },
+                {
+                    "old_path": unicode_path, "new_path": unicode_path,
+                    "diff": "@@ -0,0 +1,2 @@\n+package main\n+func main() {}\n",
+                    "new_file": True, "deleted_file": False, "renamed_file": False,
+                },
+            ]},
+            "glab_issue": {
+                "iid": 3, "title": "GitLab issue", "description": "Body",
+                "state": "opened", "author": {"username": "bob"},
+                "labels": ["bug", {"name": "ui"}], "assignees": [{"username": "gluser"}],
+                "user_notes_count": 2, "created_at": "2026-12-20T10:00:00Z",
+                "updated_at": "2026-12-29T10:00:00Z",
+            },
+            "glab_issue_notes": [
+                {"author": {"username": "gluser"}, "body": "On it", "created_at": "2026-12-29T10:00:00Z", "system": False},
+            ],
+            "glab_users": [{"id": 2, "username": "bob"}, {"id": 3, "username": "carol"}],
+        })
+        detail = self.run_helper(
+            "detail", "--platform", "gitlab", "--repo", "group/project", "--number", "5"
+        )
+        self.assertTrue(detail["ok"])
+        pr = detail["pr"]
+        self.assertEqual(len(pr["files"]), 2)
+        self.assertEqual(pr["files"][1]["path"], unicode_path)
+        self.assertEqual(pr["files"][1]["changeType"], "ADDED")
+        self.assertEqual(pr["changedFiles"], 2)
+        self.assertGreater(pr["additions"], 0)
+        diff = self.run_helper(
+            "file-diff", "--platform", "gitlab", "--repo", "group/project",
+            "--number", "5", "--path", unicode_path,
+        )
+        self.assertTrue(diff["ok"])
+        self.assertEqual(diff["file"]["lines"][1]["kind"], "add")
+        inline = self.run_helper(
+            "inline-comment", "--platform", "gitlab", "--repo", "group/project",
+            "--number", "5", "--path", "src/a.py", "--line", "2",
+            "--commit", "c" * 40, "--body", "Line comment",
+        )
+        self.assertTrue(inline["ok"])
+        inline_call = [c for c in self.glab_calls() if c["argv"][1].endswith("/discussions") and c["argv"][2] == "--method"][-1]
+        self.assertIn("position[new_line]=2", inline_call["argv"])
+        self.assertIn("position[head_sha]=" + "c" * 40, inline_call["argv"])
+        multi = self.run_helper(
+            "inline-comment", "--platform", "gitlab", "--repo", "group/project",
+            "--number", "5", "--path", "src/a.py", "--line", "2", "--side", "RIGHT",
+            "--start-line", "1", "--start-side", "RIGHT",
+            "--commit", "c" * 40, "--body", "Range",
+        )
+        self.assertTrue(multi["ok"])
+        multi_call = [c for c in self.glab_calls() if c["argv"][1].endswith("/discussions") and c["argv"][2] == "--method"][-1]
+        self.assertIn("position[line_range][start][new_line]=1", multi_call["argv"])
+        self.assertIn("position[line_range][end][new_line]=2", multi_call["argv"])
+        approved = self.run_helper(
+            "approve", "--platform", "gitlab", "--repo", "group/project", "--number", "5",
+            "--body", "LGTM",
+        )
+        self.assertTrue(approved["ok"])
+        self.assertTrue(any("/notes" in c["argv"][1] and "body=LGTM" in c["argv"] for c in self.glab_calls()))
+        self.assertTrue(any(c["argv"][1].endswith("/approve") for c in self.glab_calls()))
+        dismissed = self.run_helper(
+            "dismiss-review", "--platform", "gitlab", "--repo", "group/project",
+            "--number", "5", "--review-id", "GLR_5_1", "--message", "stale", "--confirm",
+        )
+        self.assertTrue(dismissed["ok"])
+        self.assertTrue(any(c["argv"][1].endswith("/unapprove") for c in self.glab_calls()))
+
+        issue = self.run_helper(
+            "issue-detail", "--platform", "gitlab", "--repo", "group/project", "--number", "3"
+        )
+        self.assertTrue(issue["ok"])
+        self.assertEqual(issue["issue"]["platform"], "gitlab")
+        self.assertEqual(issue["issue"]["labels"], ["bug", "ui"])
+        self.assertEqual(issue["issue"]["assignees"], ["gluser"])
+        self.assertEqual(issue["issue"]["comments"][0]["body"], "On it")
+        self.assertIn("availableLabels", issue["issue"])
+        commented = self.run_helper(
+            "issue-comment", "--platform", "gitlab", "--repo", "group/project",
+            "--number", "3", "--body", "Issue comment",
+        )
+        self.assertTrue(commented["ok"])
+        self.assertTrue(any(c["argv"][1] == "projects/group%2Fproject/issues/3/notes" for c in self.glab_calls()))
+        closed = self.run_helper(
+            "issue-state", "--platform", "gitlab", "--repo", "group/project",
+            "--number", "3", "--state", "closed",
+        )
+        self.assertTrue(closed["ok"])
+        self.assertTrue(any("state_event=close" in " ".join(c["argv"]) for c in self.glab_calls()))
+        edited = self.run_helper(
+            "issue-edit", "--platform", "gitlab", "--repo", "group/project",
+            "--number", "3", "--add-label", "triage", "--add-assignee", "bob",
+        )
+        self.assertTrue(edited["ok"])
+        edit_call = [c for c in self.glab_calls() if c["argv"][1] == "projects/group%2Fproject/issues/3" and "--method" in c["argv"]][-1]
+        self.assertIn("add_labels=triage", edit_call["argv"])
+        self.assertIn("assignee_ids[]=2", edit_call["argv"])
+
+    def test_p4_gitlab_extras_pipelines_alerts_and_actions(self):
+        self.install_fake_glab()
+        project = {
+            "path_with_namespace": "group/project", "visibility": "private",
+            "last_activity_at": "2026-12-30T10:00:00Z", "default_branch": "main",
+        }
+        self.set_scenario({
+            "glab_user": "gluser",
+            "glab_projects": [project],
+            "glab_pipelines": [
+                {"id": 500, "status": "failed", "ref": "main", "web_url": "https://gitlab.com/group/project/-/pipelines/500", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:05:00Z"},
+                {"id": 501, "status": "running", "ref": "feature", "web_url": "https://gitlab.com/group/project/-/pipelines/501", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:01:00Z"},
+            ],
+            "glab_releases": [{"name": "v1", "tag_name": "v1.0.0", "released_at": "2026-12-20T10:00:00Z", "_links": {"self": "https://gitlab.com/group/project/-/releases/v1.0.0"}}],
+            "glab_commits": [{"id": "a" * 40, "title": "Commit", "committed_date": "2026-12-30T09:00:00Z", "web_url": "https://gitlab.com/group/project/-/commit/" + "a" * 40}],
+            "glab_vulnerabilities": [{"id": 7, "name": "Vuln", "severity": "high", "web_url": "https://gitlab.com/group/project/-/security/vulnerabilities/7"}],
+            "glab_jobs": [{"id": 900, "name": "test", "status": "failed", "web_url": "https://gitlab.com/group/project/-/jobs/900", "started_at": "2026-12-30T10:00:00Z", "finished_at": "2026-12-30T10:02:00Z"}],
+        })
+        extras = self.run_helper("extras", "--platform", "gitlab", "--cache-seconds", "0")
+        self.assertTrue(extras["ok"])
+        self.assertEqual(extras["platform"], "gitlab")
+        self.assertEqual(len(extras["repos"]), 1)
+        self.assertTrue(extras["repos"][0]["isPrivate"])
+        self.assertEqual(extras["repos"][0]["release"]["tag"], "v1.0.0")
+        self.assertEqual(extras["repos"][0]["commit"]["sha"], "a" * 40)
+        self.assertEqual(len(extras["actions"]["items"]), 2)
+        self.assertEqual(extras["actions"]["items"][0]["actionState"], "failing")
+        self.assertEqual(extras["alerts"]["summary"]["high"], 1)
+        self.assertEqual(extras["alerts"]["items"][0]["alertKind"], "vulnerability")
+        retried = self.run_helper(
+            "action-rerun", "--platform", "gitlab", "--repo", "group/project",
+            "--run-id", "500", "--confirm",
+        )
+        self.assertTrue(retried["ok"])
+        self.assertTrue(any(c["argv"][1].endswith("/pipelines/500/retry") for c in self.glab_calls()))
+        canceled = self.run_helper(
+            "action-cancel", "--platform", "gitlab", "--repo", "group/project",
+            "--run-id", "501", "--confirm",
+        )
+        self.assertTrue(canceled["ok"])
+        self.assertTrue(any(c["argv"][1].endswith("/pipelines/501/cancel") for c in self.glab_calls()))
+        action_detail = self.run_helper(
+            "action-detail", "--platform", "gitlab", "--repo", "group/project", "--run-id", "500"
+        )
+        self.assertTrue(action_detail["ok"])
+        self.assertEqual(action_detail["detail"]["jobs"][0]["state"], "failed")
+
+    def test_p4_github_action_detail_alert_state_and_issue_timeline(self):
+        self.set_scenario({
+            "action_jobs": {"total_count": 2, "jobs": [
+                {"id": 1, "name": "build", "status": "completed", "conclusion": "failure",
+                 "html_url": "https://github.com/acme/app/actions/runs/501/job/1",
+                 "started_at": "2026-12-30T10:00:00Z", "completed_at": "2026-12-30T10:02:00Z"},
+                {"id": 2, "name": "test", "status": "completed", "conclusion": "success",
+                 "html_url": "https://github.com/acme/app/actions/runs/501/job/2"},
+            ]},
+            "issue_graphql": {"repository": {
+                "labels": {"nodes": [{"name": "bug"}, {"name": "triage"}]},
+                "mentionableUsers": {"nodes": [{"login": "alice"}, {"login": "bob"}]},
+                "issue": {
+                    "number": 12, "title": "Issue", "url": "https://github.com/acme/app/issues/12",
+                    "body": "Body", "state": "CLOSED", "stateReason": "COMPLETED",
+                    "createdAt": "2026-12-20T10:00:00Z", "updatedAt": "2026-12-29T10:00:00Z",
+                    "author": {"login": "alice"},
+                    "repository": {"nameWithOwner": "acme/app", "isPrivate": False},
+                    "labels": {"nodes": [{"name": "bug"}]},
+                    "assignees": {"nodes": [{"login": "bob"}]},
+                    "comments": {"totalCount": 2, "nodes": [
+                        {"author": {"login": "bob"}, "body": "One", "createdAt": "2026-12-29T10:00:00Z"},
+                        {"author": {"login": "alice"}, "body": "Two", "createdAt": "2026-12-29T11:00:00Z"},
+                    ]},
+                    "timelineItems": {"nodes": [
+                        {"__typename": "IssueComment", "author": {"login": "bob"}, "body": "One", "createdAt": "2026-12-29T10:00:00Z"},
+                        {"__typename": "LabeledEvent", "actor": {"login": "alice"}, "label": {"name": "bug"}, "createdAt": "2026-12-29T11:00:00Z"},
+                        {"__typename": "ClosedEvent", "actor": {"login": "alice"}, "createdAt": "2026-12-29T12:00:00Z"},
+                    ]},
+                },
+            }},
+        })
+        detail = self.run_helper(
+            "action-detail", "--repo", "acme/app", "--run-id", "501"
+        )
+        self.assertTrue(detail["ok"])
+        self.assertEqual([job["state"] for job in detail["detail"]["jobs"]], ["failed", "passed"])
+        rerun = self.run_helper(
+            "action-rerun", "--repo", "acme/app", "--run-id", "501", "--failed", "--confirm"
+        )
+        self.assertTrue(rerun["ok"])
+        rerun_call = [c for c in self.gh_calls() if c["argv"][:2] == ["run", "rerun"]][-1]
+        self.assertIn("--failed", rerun_call["argv"])
+        missing = self.run_helper(
+            "alert-state", "--repo", "acme/web", "--number", "7", "--kind", "dependabot",
+            "--state", "dismissed",
+        )
+        self.assertEqual(missing["error"], "bad_request")
+        dismissed = self.run_helper(
+            "alert-state", "--repo", "acme/web", "--number", "7", "--kind", "dependabot",
+            "--state", "dismissed", "--confirm",
+        )
+        self.assertTrue(dismissed["ok"])
+        alert_call = [c for c in self.gh_calls() if "dependabot/alerts/7" in " ".join(c["argv"])][-1]
+        self.assertIn("state=dismissed", alert_call["argv"])
+        self.assertIn("dismissed_reason=tolerable_risk", alert_call["argv"])
+        issue = self.run_helper("issue-detail", "--repo", "acme/app", "--number", "12")
+        self.assertTrue(issue["ok"])
+        self.assertEqual(issue["issue"]["stateReason"], "COMPLETED")
+        self.assertEqual(issue["issue"]["availableLabels"], ["bug", "triage"])
+        self.assertEqual(issue["issue"]["availableAssignees"], ["alice", "bob"])
+        self.assertEqual([event["kind"] for event in issue["issue"]["timeline"]], ["comment", "labeled", "closed"])
+        self.assertEqual(len(issue["issue"]["comments"]), 2)
+
+    def test_p4_mcp_new_read_only_tools_and_bulk_unsubscribe(self):
+        token = "mcp-local-token-0123456789"
+        requests = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "list_issues", "arguments": {"limit": 5}}},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "get_actions", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "get_alerts", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "get_insights", "arguments": {}}},
+        ]
+        payload = "\n".join(json.dumps(item) for item in requests) + "\n"
+        proc = subprocess.run(
+            [sys.executable, str(HELPER), "mcp-server", "--enable", "--token", token,
+             "--demo", "--demo-scenario", "stress"],
+            input=payload, text=True, capture_output=True, env=self.env, timeout=20,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        responses = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+        by_id = {item["id"]: item for item in responses if "id" in item}
+        for msg_id in (2, 3, 4, 5):
+            result = by_id[msg_id]["result"]
+            self.assertFalse(result["isError"])
+            data = json.loads(result["content"][0]["text"])
+            self.assertTrue(data["untrusted"])
+        issues_data = json.loads(by_id[2]["result"]["content"][0]["text"])
+        self.assertGreater(len(issues_data["items"]), 0)
+        actions_data = json.loads(by_id[3]["result"]["content"][0]["text"])
+        self.assertEqual(len(actions_data["actions"]), 12)
+        alerts_data = json.loads(by_id[4]["result"]["content"][0]["text"])
+        self.assertEqual(alerts_data["summary"]["total"], 20)
+        insights_data = json.loads(by_id[5]["result"]["content"][0]["text"])
+        self.assertEqual(len(insights_data["repos"]), 6)
+
+        notification = {
+            "id": "9001", "unread": True, "reason": "mention",
+            "updated_at": "2026-12-29T10:00:00Z",
+            "subject": {"title": "One", "url": "https://api.github.com/repos/acme/app/issues/1", "type": "Issue"},
+            "repository": {"full_name": "acme/app", "private": False},
+        }
+        self.set_scenario({
+            "notifications": [notification],
+            "notifications_headers": {"ETag": '"n1"'},
+            "list": self.list_response([pr_node(1)], []),
+        })
+        self.run_helper("list", "--cache-seconds", "0")
+        missing = self.run_helper("unsubscribe-all")
+        self.assertEqual(missing["error"], "bad_request")
+        bulk = self.run_helper("unsubscribe-all", "--confirm")
+        self.assertTrue(bulk["ok"])
+        self.assertEqual(bulk["muted"], 1)
+        self.assertTrue(any("notifications/threads/9001/subscription" in " ".join(c["argv"]) for c in self.gh_calls()))
 
     def test_demo_scenarios_cover_large_inbox_enterprise_and_stress(self):
         large_list = self.run_helper(
@@ -3690,6 +4048,7 @@ class HelperTest(unittest.TestCase):
         }
         self.set_scenario({
             "glab_user": "gluser",
+            "glab_user_by_host": {"gitlab.com": "gluser", "gitlab.example.com": "other"},
             "glab_authored": [authored],
             "glab_reviews": [review],
             "glab_recent_merged": [recent_mr],
@@ -3701,9 +4060,10 @@ class HelperTest(unittest.TestCase):
             "--authored-query", "labels=bug",
         )
         self.assertTrue(listed["ok"])
-        self.assertEqual(len(listed["inbox"]["notifications"]), 1)
-        self.assertEqual(listed["inbox"]["notifications"][0]["id"], "55")
-        self.assertEqual(listed["inbox"]["notifications"][0]["reason"], "mentioned")
+        self.assertEqual(len(listed["inbox"]["notifications"]), 0)
+        self.assertEqual(len(listed["inbox"]["mentions"]), 1)
+        self.assertEqual(listed["inbox"]["mentions"][0]["id"], "55")
+        self.assertEqual(listed["inbox"]["mentions"][0]["reason"], "mentioned")
         self.assertEqual(len(listed["recent"]), 1)
         self.assertTrue(listed["recent"][0]["merged"])
         accounts = {(item["host"], item["login"]) for item in listed["accounts"]}
@@ -3738,6 +4098,12 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(other["host"], "gitlab.example.com")
         self.assertEqual(other["account"], "other")
         self.assertTrue((self.state_dir / "cache-gitlab_gitlab.example.com_other.json").exists())
+        mismatched = self.run_helper(
+            "list", "--platform", "gitlab", "--host", "gitlab.com",
+            "--account", "other", "--limit", "10", "--cache-seconds", "0",
+        )
+        self.assertEqual(mismatched["error"], "not_authenticated")
+        self.assertIn("one account per host", mismatched["message"])
 
         # Review request event on a later fresh fetch.
         self.set_scenario({

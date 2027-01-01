@@ -232,7 +232,7 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("involves:@me", helper)
         self.assertIn("is:pr is:closed", helper)
         self.assertIn("If-None-Match", helper)
-        self.assertIn("notifications?all=false&per_page=50", helper)
+        self.assertIn("notifications?all=false&per_page=100", helper)
         self.assertIn("mentions:@me", helper)
         self.assertIn("assignee:@me", helper)
         self.assertIn("confirmation required", helper)
