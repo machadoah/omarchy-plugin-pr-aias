@@ -1548,6 +1548,16 @@ class HelperTest(unittest.TestCase):
         self.assertTrue(demo["ok"])
         self.assertEqual(len(demo["thread"]["comments"]), 2)
         self.assertGreater(len(demo["thread"]["hunk"]), 0)
+        self.assertTrue(any(line["newLine"] == demo["thread"]["line"]
+                            for line in demo["thread"]["hunk"]))
+        self.assertTrue(any("City is required" in line["text"] for line in demo["thread"]["hunk"]))
+        demo_review = self.run_helper(
+            "--demo", "thread-detail", "--repo", "acme/infra", "--number", "202",
+            "--thread-id", "PRRT_demo_202_open",
+        )
+        self.assertTrue(demo_review["ok"])
+        self.assertTrue(any(line["newLine"] == demo_review["thread"]["line"]
+                            for line in demo_review["thread"]["hunk"]))
         demo_missing = self.run_helper(
             "--demo", "thread-detail", "--repo", "acme/web", "--number", "101",
             "--thread-id", "PRRT_missing",

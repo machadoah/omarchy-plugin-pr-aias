@@ -3,6 +3,15 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.4.8] - 2026-01-01
+
+### Changed
+
+- Demo mode now serves realistic TypeScript patches for the default threaded
+  files (`src/checkout/validation.ts` and `src/checkout/address.ts`) with the
+  hunk centered on the actual commented line, so the full thread overlay shows
+  coherent code context and comments in demos and screenshots.
+
 ## [0.4.7] - 2026-01-01
 
 ### Fixed

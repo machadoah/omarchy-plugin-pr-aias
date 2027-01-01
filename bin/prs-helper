@@ -6244,6 +6244,30 @@ def demo_file_diff(repo, number, path):
                 else:
                     chunks.append(" context line %03d for %s" % (absolute, path))
         patch = "\n".join(chunks) + "\n"
+    elif path.endswith("validation.ts"):
+        patch = (
+            "@@ -39,6 +39,9 @@ export function validateAddress(address: Address): ValidationResult {\n"
+            "   const errors: string[] = []\n"
+            " \n"
+            "   if (!address.street.trim()) errors.push(\"Street is required\")\n"
+            "+  if (!address.city.trim()) errors.push(\"City is required\")\n"
+            "+  if (!address.state.trim()) errors.push(\"State is required\")\n"
+            "+  if (!address.zip.trim()) errors.push(\"ZIP code is required\")\n"
+            " \n"
+            "   return { valid: errors.length === 0, errors }\n"
+            " }\n"
+        )
+    elif path.endswith("address.ts"):
+        patch = (
+            "@@ -15,5 +15,7 @@ export function formatAddress(address: Address): string {\n"
+            "   const city = address.city.trim()\n"
+            "   const state = address.state.trim().toUpperCase()\n"
+            "   const zip = address.zip.trim()\n"
+            "+  if (!city) return \"\"\n"
+            "+  if (!state) return \"\"\n"
+            "   return [address.street, city, state, address.zip].filter(Boolean).join(\", \")\n"
+            " }\n"
+        )
     elif path.endswith(".gitkeep"):
         patch = "@@ -0,0 +1,0 @@\n"
     elif path.endswith("main.go"):
