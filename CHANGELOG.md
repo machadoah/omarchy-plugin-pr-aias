@@ -3,6 +3,14 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.4.7] - 2026-01-01
+
+### Fixed
+
+- Aligned the review-thread eye button with **Resolve** and **Reply**: the
+  icon button now uses the same icon/font size as the text actions, so the
+  thread action row shares one height instead of the eye button standing taller.
+
 ## [0.4.6] - 2026-01-01
 
 ### Added

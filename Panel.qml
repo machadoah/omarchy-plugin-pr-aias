@@ -4804,6 +4804,7 @@ Panel {
               }
 
               Flow {
+                objectName: "prThreadSectionActions"
                 width: parent.width
                 spacing: Style.space(6)
 
@@ -4838,6 +4839,7 @@ Panel {
                   Accessible.role: Accessible.Button
                   Accessible.name: tooltipText
                   iconText: "󰈈"
+                  iconSize: Style.font.bodySmall
                   tooltipText: strings.t("threads.view_full")
                   fontSize: Style.font.bodySmall
                   bordered: true
@@ -7038,7 +7040,7 @@ Panel {
             }
 
             Flow {
-              objectName: "prThreadActions"
+              objectName: "prThreadOverlayActions"
               width: parent.width
               spacing: Style.space(6)
 

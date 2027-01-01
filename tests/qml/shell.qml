@@ -306,6 +306,16 @@ ShellRoot {
         keyItem.closeRequested()
         var threadEye = findObject(panel.keyContent, "prThreadViewButton")
         if (!expect(threadEye !== null, "thread section should expose the eye button")) return
+        var threadSectionFlow = findObject(panel.keyContent, "prThreadSectionActions")
+        var threadSectionButtons = []
+        collectButtons(threadSectionFlow, threadSectionButtons)
+        if (!expect(threadSectionButtons.length === 3,
+          "thread section should expose resolve, reply and eye buttons")) return
+        var threadButtonHeight = threadSectionButtons[0].height
+        for (var tbi = 1; tbi < threadSectionButtons.length; tbi++) {
+          if (!expect(Math.abs(threadSectionButtons[tbi].height - threadButtonHeight) <= 1,
+            "thread action buttons including the eye button should share one height")) return
+        }
         keyItem.textKey("v", 0)
         if (!expect(panel.threadDetailOpen, "v should open the full thread overlay")) return
         phase = "waitThreadDetail"
