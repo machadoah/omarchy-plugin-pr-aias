@@ -153,6 +153,8 @@ if args[:2] == ["api", "graphql"]:
             else:
                 data = scenario.get("single_page", scenario.get("list", {}))
         print(json.dumps({"data": data}))
+    elif "PullRequestReviewThread" in query:
+        print(json.dumps({"data": scenario.get("thread_detail", {})}))
     elif "contributionsCollection" in query:
         print(json.dumps({"data": scenario.get("extras_graphql", {"viewer": {"login": "tester"}})}))
     elif "issue(number:" in query:
@@ -1475,6 +1477,82 @@ class HelperTest(unittest.TestCase):
             self.assertEqual(blocked["error"], "action_failed")
             self.assertIn("Demo mode", blocked["message"])
         self.assertEqual(len(self.gh_calls()), calls_before)
+
+    def test_thread_detail_returns_all_comments_and_code_context(self):
+        long_body = "Detailed review comment " + ("x" * 700)
+        self.set_scenario({
+            "thread_detail": {
+                "node": {
+                    "id": "PRRT_thread_a",
+                    "isResolved": False,
+                    "isOutdated": True,
+                    "path": "src/a.py",
+                    "line": 11,
+                    "originalLine": 10,
+                    "comments": {
+                        "totalCount": 3,
+                        "nodes": [
+                            {"author": {"login": "carol"}, "body": long_body,
+                             "createdAt": "2026-12-30T10:00:00Z"},
+                            {"author": {"login": "dave"}, "body": "Second comment\nwith details",
+                             "createdAt": "2026-12-30T11:00:00Z"},
+                        ],
+                    },
+                },
+            },
+            "pull_files": [{
+                "filename": "src/a.py",
+                "status": "modified",
+                "additions": 2,
+                "deletions": 1,
+                "patch": "@@ -10,2 +10,3 @@\n context\n-old line\n+new line\n+extra\n",
+            }],
+        })
+        detail = self.run_helper(
+            "thread-detail", "--repo", "acme/app", "--number", "12",
+            "--thread-id", "PRRT_thread_a",
+        )
+        self.assertTrue(detail["ok"])
+        thread = detail["thread"]
+        self.assertEqual(thread["id"], "PRRT_thread_a")
+        self.assertEqual(thread["path"], "src/a.py")
+        self.assertEqual(thread["line"], 11)
+        self.assertTrue(thread["isOutdated"])
+        self.assertEqual(thread["commentsTotal"], 3)
+        self.assertEqual(len(thread["comments"]), 2)
+        self.assertEqual(thread["comments"][0]["author"], "carol")
+        self.assertEqual(len(thread["comments"][0]["body"]), len(long_body))
+        self.assertEqual(thread["comments"][1]["body"], "Second comment\nwith details")
+        self.assertGreater(len(thread["hunk"]), 0)
+        self.assertEqual(thread["hunk"][0]["kind"], "hunk")
+        self.assertTrue(any(line["kind"] == "add" and line["newLine"] == 11 for line in thread["hunk"]))
+
+        self.set_scenario({"thread_detail": {}})
+        missing = self.run_helper(
+            "thread-detail", "--repo", "acme/app", "--number", "12",
+            "--thread-id", "PRRT_missing",
+        )
+        self.assertEqual(missing["error"], "not_found")
+        for args in (
+            ["thread-detail", "--repo", "acme/app", "--number", "12", "--thread-id", "bad id"],
+            ["thread-detail", "--repo", "acme/app", "--number", "12", "--thread-id", ""],
+            ["thread-detail", "--repo", "acme/app", "--number", "0", "--thread-id", "PRRT_thread_a"],
+        ):
+            bad = self.run_helper(*args)
+            self.assertEqual(bad["error"], "bad_request", args)
+
+        demo = self.run_helper(
+            "--demo", "thread-detail", "--repo", "acme/web", "--number", "101",
+            "--thread-id", "PRRT_demo_101_open",
+        )
+        self.assertTrue(demo["ok"])
+        self.assertEqual(len(demo["thread"]["comments"]), 2)
+        self.assertGreater(len(demo["thread"]["hunk"]), 0)
+        demo_missing = self.run_helper(
+            "--demo", "thread-detail", "--repo", "acme/web", "--number", "101",
+            "--thread-id", "PRRT_missing",
+        )
+        self.assertEqual(demo_missing["error"], "not_found")
 
     def test_list_inbox_notifications_mentions_assigned_and_conditional(self):
         mentions = [
@@ -3968,6 +4046,10 @@ class HelperTest(unittest.TestCase):
         self.set_scenario({
             "glab_user": "gluser",
             "glab_detail": mr,
+            "glab_changes": {"changes": [{
+                "old_path": "src/a.py", "new_path": "src/a.py",
+                "diff": "@@ -10,2 +10,3 @@\n context\n-old line\n+new line\n+extra\n",
+            }]},
             "glab_discussions": [{
                 "id": "abc123def456",
                 "notes": [
@@ -4039,6 +4121,23 @@ class HelperTest(unittest.TestCase):
         reply_call = [c for c in self.glab_calls() if c["argv"][1].endswith("/discussions/abc123def456/notes")][-1]
         self.assertEqual(reply_call["argv"][reply_call["argv"].index("--method") + 1], "POST")
         self.assertIn("body=Reply body", reply_call["argv"])
+        thread_detail = self.run_helper(
+            "thread-detail", "--platform", "gitlab", "--repo", "group/project",
+            "--number", "5", "--thread-id", "abc123def456",
+        )
+        self.assertTrue(thread_detail["ok"])
+        self.assertEqual(thread_detail["thread"]["path"], "src/a.py")
+        self.assertEqual(thread_detail["thread"]["line"], 10)
+        self.assertEqual(len(thread_detail["thread"]["comments"]), 2)
+        self.assertEqual(thread_detail["thread"]["comments"][0]["author"], "bob")
+        self.assertEqual(thread_detail["thread"]["hunk"][0]["kind"], "hunk")
+        self.assertTrue(any(line["kind"] == "ctx" and line["newLine"] == 10
+                            for line in thread_detail["thread"]["hunk"]))
+        gitlab_missing = self.run_helper(
+            "thread-detail", "--platform", "gitlab", "--repo", "group/project",
+            "--number", "5", "--thread-id", "missingdiscussion",
+        )
+        self.assertEqual(gitlab_missing["error"], "not_found")
         missing_context = self.run_helper(
             "resolve-thread", "--platform", "gitlab", "--thread-id", "abc123def456"
         )

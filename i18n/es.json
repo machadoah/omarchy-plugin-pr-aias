@@ -114,7 +114,7 @@
   "threads.resolve": "Resolver",
   "threads.unresolve": "Reabrir",
   "threads.reply": "Responder",
-  "threads.hint": "j/k seleccionar · s resolver/reabrir · y responder",
+  "threads.hint": "j/k seleccionar · s resolver/reabrir · y responder · v hilo completo",
   "threads.comments": {
     "one": "%1 comentario",
     "other": "%1 comentarios"
@@ -310,7 +310,7 @@
   "empty.search_title": "Nada encontrado",
   "empty.search_body": "Prueba otra búsqueda o límpiala.",
   "footer.keys_list": "j/k mover · Enter detalle · o abrir · c copiar · / buscar · f filtrar · s ordenar · g agrupar · F foco · z posponer · Z restaurar · m leer · M todas · u deshacer · U silenciar · y motivo · t tipo · v repos · r actualizar · , ajustes · p fijar",
-  "footer.keys_detail": "o abrir · c copiar · g ref · i informe agente · I diff · l local · L checkout · w worktree · a aprobar · C comentar · R cambios · E etiquetas · s resolver/reabrir hilo · y responder · m merge · x cerrar · Esc volver · , ajustes · p fijar",
+  "footer.keys_detail": "o abrir · c copiar · g ref · i informe agente · I diff · l local · L checkout · w worktree · a aprobar · C comentar · R cambios · E etiquetas · v hilo · s resolver/reabrir hilo · y responder · m merge · x cerrar · Esc volver · , ajustes · p fijar",
   "notify.review.title": "PRaias · revisión pedida",
   "notify.review.body": "%1#%2: %3",
   "notify.ci_failed.title": "PRaias · CI falló",
@@ -451,5 +451,13 @@
   "filter.type": "Tipo: %1",
   "confirm.unsubscribe_all": "¿Cancelar la suscripción de los %1 hilos de notificación?",
   "toast.notifications_muted": "Hilos de notificación silenciados",
-  "toast.agent_launched": "Informe enviado al agente predeterminado"
+  "toast.agent_launched": "Informe enviado al agente predeterminado",
+  "threads.view_full": "Ver hilo completo",
+  "threads.refresh": "Actualizar",
+  "threads.detail_hint": "r actualizar · s resolver/reabrir · y responder · o abrir · c copiar · Esc cerrar",
+  "threads.detail_loading": "Cargando hilo…",
+  "threads.detail_context": "Contexto del código",
+  "threads.detail_empty": "No hay comentarios en este hilo.",
+  "threads.detail_comments_more": "+%1 comentarios no cargados",
+  "detail.unknown": "desconocido"
 }

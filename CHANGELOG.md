@@ -3,6 +3,28 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.4.6] - 2026-01-01
+
+### Added
+
+- **Full review thread view**: the review threads section now has an eye button
+  (and `v` in the PR detail) that opens a modal overlay with the code context
+  around the commented line and every comment in full (author, timestamp and
+  wrapped body; up to 50 comments, 2000 chars each). The overlay offers
+  Resolve/Reopen, Reply, Open, Copy link and Refresh actions, plus `r` refresh,
+  `s` resolve/reopen, `y` reply, `o` open, `c` copy and `v`/`Esc` close. Works on
+  GitHub, GitLab and demo mode.
+- New helper command `thread-detail --repo --number --thread-id` returning the
+  thread metadata, all comments and a bounded diff hunk around its line; new
+  `parseThreadDetail` model parser. The demo threaded PR now includes a
+  two-comment conversation.
+
+### Tests
+
+- Helper coverage for GitHub, GitLab and demo thread detail (long bodies,
+  hunk context, validation, not-found); model parser test; QML flow checks the
+  eye button, overlay, comment cards, code context and `v`/`s`/Esc shortcuts.
+
 ## [0.4.5] - 2026-01-01
 
 ### Fixed

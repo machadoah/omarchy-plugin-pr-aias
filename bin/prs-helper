@@ -3929,9 +3929,10 @@ def demo_detail(repo, number):
                     "originalLine": 18,
                     "isResolved": False,
                     "isOutdated": False,
-                    "commentsTotal": 1,
+                    "commentsTotal": 2,
                     "comments": [
                         {"author": "marina", "body": "Handle empty city before formatting.", "createdAt": demo_time(2)},
+                        {"author": "machadoah", "body": "Added a guard and a regression test for empty city names.", "createdAt": demo_time(1)},
                     ],
                 },
             ]
@@ -6679,6 +6680,210 @@ def cmd_reply_thread(args):
     return {"ok": True, "message": "Replied to review thread"}
 
 
+THREAD_DETAIL_QUERY = """
+query($threadId: ID!) {
+  node(id: $threadId) {
+    ... on PullRequestReviewThread {
+      id
+      isResolved
+      isOutdated
+      path
+      line
+      originalLine
+      startLine
+      diffSide
+      comments(first: 100) {
+        totalCount
+        nodes {
+          author { login }
+          body
+          createdAt
+        }
+      }
+      pullRequest {
+        number
+        repository { nameWithOwner }
+      }
+    }
+  }
+}
+"""
+
+
+def thread_hunk(lines, line, original_line=0, radius=3):
+    if not isinstance(lines, list) or not lines:
+        return []
+    target = line if line > 0 else original_line
+    index = -1
+    for i, item in enumerate(lines):
+        if not isinstance(item, dict):
+            continue
+        if (target > 0 and (item.get("newLine") == target or item.get("oldLine") == target)):
+            index = i
+            break
+    if index < 0:
+        return lines[: min(len(lines), 9)]
+    start = max(0, index - radius)
+    end = min(len(lines), index + radius + 1)
+    # Pull in the nearest preceding hunk header so the snippet has context.
+    for i in range(start - 1, -1, -1):
+        item = lines[i]
+        if isinstance(item, dict) and item.get("kind") == "hunk":
+            start = i
+            break
+        if i < start - 6:
+            break
+    return lines[start:end]
+
+
+def cmd_thread_detail(args):
+    repo = valid_repo(getattr(args, "repo", ""))
+    number = valid_number(getattr(args, "number", ""))
+    thread_id = valid_thread_id(getattr(args, "thread_id", ""))
+    if not repo or not number:
+        raise HelperError("bad_request", "invalid repository or number")
+    if not thread_id:
+        raise HelperError("bad_request", "invalid thread id")
+    platform = valid_platform(getattr(args, "platform", "") or "github")
+    if not platform:
+        raise HelperError("bad_request", "invalid platform")
+    if getattr(args, "demo", False):
+        detailed = demo_detail(repo, number)
+        found = None
+        for thread in detailed.get("threads", []):
+            if thread.get("id") == thread_id:
+                found = thread
+                break
+        if not found:
+            raise HelperError("not_found", "review thread not found")
+        diff = demo_file_diff(repo, number, found.get("path", ""))
+        return {
+            "ok": True,
+            "thread": {
+                "id": found["id"],
+                "path": found["path"],
+                "line": found.get("line", 0),
+                "isResolved": found.get("isResolved") is True,
+                "isOutdated": found.get("isOutdated") is True,
+                "commentsTotal": found.get("commentsTotal", len(found.get("comments") or [])),
+                "comments": found.get("comments") or [],
+                "hunk": thread_hunk(diff.get("lines") or [], found.get("line", 0), found.get("originalLine", 0)),
+            },
+        }
+    if platform == "gitlab":
+        host, _login, _accounts = resolve_gitlab_identity(
+            getattr(args, "host", ""), getattr(args, "account", "")
+        )
+        encoded = quote(repo, safe="")
+        raw_discussions = glab_api_json(
+            "projects/%s/merge_requests/%d/discussions?per_page=100" % (encoded, number),
+            host,
+        )
+        discussion = None
+        if isinstance(raw_discussions, list):
+            for item in raw_discussions:
+                if isinstance(item, dict) and clean_text(item.get("id"), 100) == thread_id:
+                    discussion = item
+                    break
+        if not discussion:
+            raise HelperError("not_found", "review thread not found")
+        notes = discussion.get("notes") if isinstance(discussion.get("notes"), list) else []
+        comments = []
+        path = ""
+        line = 0
+        resolvable = []
+        total = 0
+        for note in notes:
+            if not isinstance(note, dict) or note.get("system") is True:
+                continue
+            total += 1
+            position = note.get("position") if isinstance(note.get("position"), dict) else {}
+            if not path:
+                path = clean_text(position.get("new_path") or position.get("old_path"), 300)
+                line = int_or_zero(position.get("new_line") or position.get("old_line"))
+            if note.get("resolvable") is True:
+                resolvable.append(note.get("resolved") is True)
+            if len(comments) < 50:
+                author_obj = note.get("author") if isinstance(note.get("author"), dict) else {}
+                comments.append({
+                    "author": clip_identifier(author_obj.get("username"), 100),
+                    "body": clean_body(note.get("body"), 2000),
+                    "createdAt": clean_text(note.get("created_at"), 40),
+                })
+        hunk = []
+        if path:
+            try:
+                diff_result = cmd_file_diff(argparse.Namespace(
+                    repo=repo, number=str(number), path=path,
+                    platform="gitlab", host=host,
+                    account=getattr(args, "account", ""), demo=False,
+                ))
+                hunk = thread_hunk(diff_result.get("file", {}).get("lines") or [], line)
+            except HelperError:
+                hunk = []
+        return {
+            "ok": True,
+            "thread": {
+                "id": thread_id,
+                "path": path,
+                "line": line,
+                "isResolved": bool(resolvable) and all(resolvable),
+                "isOutdated": False,
+                "commentsTotal": max(total, len(comments)),
+                "comments": comments,
+                "hunk": hunk,
+            },
+        }
+    host, _login, _accounts = resolve_identity(
+        getattr(args, "host", ""), getattr(args, "account", "")
+    )
+    data = graphql(THREAD_DETAIL_QUERY, {"threadId": thread_id}, host)
+    node = data.get("node") if isinstance(data.get("node"), dict) else {}
+    if not node:
+        raise HelperError("not_found", "review thread not found")
+    path = clean_text(node.get("path"), 300)
+    line = int_or_zero(node.get("line"))
+    original_line = int_or_zero(node.get("originalLine"))
+    comments = []
+    raw_comments = node.get("comments") if isinstance(node.get("comments"), dict) else {}
+    for item in raw_comments.get("nodes") if isinstance(raw_comments.get("nodes"), list) else []:
+        if not isinstance(item, dict):
+            continue
+        author_obj = item.get("author") if isinstance(item.get("author"), dict) else {}
+        comments.append({
+            "author": clip_identifier(author_obj.get("login"), 100),
+            "body": clean_body(item.get("body"), 2000),
+            "createdAt": clean_text(item.get("createdAt"), 40),
+        })
+        if len(comments) >= 50:
+            break
+    hunk = []
+    if path:
+        try:
+            diff_result = cmd_file_diff(argparse.Namespace(
+                repo=repo, number=str(number), path=path,
+                platform="github", host=host,
+                account=getattr(args, "account", ""), demo=False,
+            ))
+            hunk = thread_hunk(diff_result.get("file", {}).get("lines") or [], line, original_line)
+        except HelperError:
+            hunk = []
+    total = int_or_zero(raw_comments.get("totalCount"))
+    return {
+        "ok": True,
+        "thread": {
+            "id": clip_identifier(node.get("id"), 200) or thread_id,
+            "path": path,
+            "line": line or original_line,
+            "isResolved": node.get("isResolved") is True,
+            "isOutdated": node.get("isOutdated") is True,
+            "commentsTotal": max(total, len(comments)),
+            "comments": comments[:50],
+            "hunk": hunk,
+        },
+    }
+
+
 def cmd_reopen(args):
     demo_block(args)
     repo = valid_repo(args.repo)
@@ -7866,6 +8071,12 @@ def build_parser():
     reply_cmd.add_argument("--repo", default="")
     reply_cmd.add_argument("--number", default="")
     reply_cmd.set_defaults(handler=cmd_reply_thread)
+
+    thread_detail_cmd = with_identity(sub.add_parser("thread-detail"))
+    thread_detail_cmd.add_argument("--repo", required=True)
+    thread_detail_cmd.add_argument("--number", required=True)
+    thread_detail_cmd.add_argument("--thread-id", required=True)
+    thread_detail_cmd.set_defaults(handler=cmd_thread_detail)
 
     mark_read_cmd = with_identity(sub.add_parser("mark-read"))
     mark_read_cmd.add_argument("--thread-id", required=True)

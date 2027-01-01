@@ -170,9 +170,13 @@ configured, read, stored or passed as an argument.
 - **Review threads**: the detail lists open/resolved threads (bounded to 50,
   open first, with a partial marker when truncated); `j/k` or click selects a
   thread, `s` resolves/reopens it after confirmation and `y` replies through a
-  multiline composer (`Ctrl+Enter` submits, body required ≤2000 chars). Helper
-  mutations validate thread IDs, never use shell, are blocked in demo mode and
-  errors reload the detail instead of leaving an optimistic state.
+  multiline composer (`Ctrl+Enter` submits, body required ≤2000 chars). An eye
+  button next to the thread actions (or `v` in the detail) opens the full thread
+  overlay with the code context around the commented line and all comments with
+  author, timestamp and complete body (`r` refreshes, `s`/`y`/`o`/`c` act,
+  `v`/`Esc` close). Helper mutations validate thread IDs, never use shell, are
+  blocked in demo mode and errors reload the detail instead of leaving an
+  optimistic state.
 - **Recently closed / merged**: a section for PRs closed or merged in the last
   **72h** (fixed window documented below; helper keeps up to 20 items, the
   panel shows up to 10 newest) fetched with
@@ -291,8 +295,8 @@ link), `g` (copy `owner/repo#number`), `i` (Agent report: copy sanitized report 
 selected line), `l` (open local checkout), `L` (checkout branch locally), `w` (create
 worktree), `a` (approve),
 `C` (comment), `R` (request changes), `T` (edit title), `B` (edit description),
-`E` (labels & people), `s` (resolve/reopen selected thread), `y` (reply to
-selected thread), `m` (merge), `x` (close PR), `d` (toggle delete-branch in the
+`E` (labels & people), `v` (open full thread overlay), `s` (resolve/reopen
+selected thread), `y` (reply to selected thread), `m` (merge), `x` (close PR), `d` (toggle delete-branch in the
 close/merge confirmation), `t` (toggle auto-merge in the merge confirmation),
 `←`/`→` cycle merge method in the confirmation, `Esc` goes back. Comment/request-changes open a composer
 (`Enter` submits, `Esc` cancels); comment requires text, request-changes
@@ -405,6 +409,9 @@ by argv without a shell:
   labels, assignees and reviewers with label/login validation and item caps.
 - `resolve-thread` / `unresolve-thread` / `reply-thread`: GraphQL mutations
   with validated thread IDs and reply body limits (≤2000 chars, required).
+- `thread-detail --repo --number --thread-id`: returns the full review thread
+  (metadata, up to 50 comments of ≤2000 chars and diff hunk context around its
+  line) for the full thread overlay on GitHub and GitLab.
 - `mark-read --thread-id ID --confirm` / `mark-all-read --confirm`:
   `PATCH /notifications/threads/{id}` / `PUT /notifications`, never without
   confirmation; `undo-read --thread-id ID|all` only restores locally from the

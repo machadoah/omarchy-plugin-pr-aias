@@ -221,6 +221,10 @@ Panel {
   property int settingsCursor: 0
   property string selectedId: ""
   property bool detailOpen: false
+  property bool threadDetailOpen: false
+  property var threadDetail: null
+  property bool threadDetailLoading: false
+  property string threadDetailError: ""
   property bool resourceOpen: false
   property string resourceKind: ""
   property var resourcePr: null
@@ -558,6 +562,8 @@ Panel {
 
   function close() {
     root.cancelConfirm()
+    root.threadDetailOpen = false
+    root.threadDetail = null
     root.resourceOpen = false
     root.resourceKind = ""
     root.resourcePr = null
@@ -612,6 +618,8 @@ Panel {
 
   onOpenedChanged: if (!root.opened) {
     root.cancelConfirm()
+    root.threadDetailOpen = false
+    root.threadDetail = null
     root.resourceOpen = false
     root.resourceKind = ""
     root.resourcePr = null
@@ -1295,6 +1303,112 @@ Panel {
   function composeMultiline() {
     return root.composeMode === "edit-body" || root.composeMode === "reply-thread"
       || root.composeMode === "inline-comment"
+  }
+
+  function openThreadDetail(thread) {
+    if (!root.detail || !thread || !thread.id) return
+    for (var i = 0; i < root.detail.threads.length; i++) {
+      if (root.detail.threads[i].id === thread.id) {
+        root.threadCursor = i
+        break
+      }
+    }
+    root.threadDetailOpen = true
+    root.threadDetail = null
+    root.threadDetailError = ""
+    root.fetchThreadDetail(thread.id)
+  }
+
+  function closeThreadDetail() {
+    root.threadDetailOpen = false
+    root.threadDetail = null
+    root.threadDetailError = ""
+    root.threadDetailLoading = false
+  }
+
+  function fetchThreadDetail(threadId) {
+    if (!root.detail || !threadId || threadDetailProc.running) return
+    root.threadDetailLoading = true
+    root.threadDetailError = ""
+    var cmd = ["python3", root.helperPath]
+    cmd = root.appendDemoArgs(cmd)
+    cmd = cmd.concat([
+      "thread-detail", "--repo", root.detail.repo,
+      "--number", String(root.detail.number),
+      "--thread-id", threadId,
+      "--platform", root.platformSetting,
+      "--host", root.hostSetting, "--account", root.accountSetting
+    ])
+    threadDetailProc.command = cmd
+    threadDetailProc.running = true
+  }
+
+  function handleThreadDetail(raw) {
+    root.threadDetailLoading = false
+    var result = Model.parseThreadDetail(raw)
+    if (result.ok) {
+      root.threadDetail = result.thread
+      root.threadDetailError = ""
+    } else {
+      root.threadDetailError = result.error
+    }
+  }
+
+  function threadDetailSource() {
+    return root.threadDetail !== null ? root.threadDetail : root.selectedThread
+  }
+
+  function threadDetailTitle() {
+    var thread = root.threadDetailSource()
+    if (!thread) return ""
+    return (thread.path || "") + (thread.line > 0 ? ":" + String(thread.line) : "")
+  }
+
+  function threadDetailIsResolved() {
+    var thread = root.threadDetailSource()
+    return thread ? thread.isResolved === true : false
+  }
+
+  function threadDetailComments() {
+    if (root.threadDetail && root.threadDetail.comments) return root.threadDetail.comments
+    var thread = root.selectedThread
+    return thread && thread.comments ? thread.comments : []
+  }
+
+  function threadDetailHunk() {
+    return root.threadDetail && root.threadDetail.hunk ? root.threadDetail.hunk : []
+  }
+
+  function threadDetailCommentsTotal() {
+    var thread = root.threadDetailSource()
+    if (!thread) return 0
+    return Math.max(Number(thread.commentsTotal || 0), root.threadDetailComments().length)
+  }
+
+  function threadDetailIsTargetLine(line) {
+    var thread = root.threadDetailSource()
+    if (!thread || !line) return false
+    var target = Number(thread.line || 0)
+    return target > 0 && (Number(line.newLine || 0) === target || Number(line.oldLine || 0) === target)
+  }
+
+  function threadDetailResolve() {
+    root.closeThreadDetail()
+    root.startThreadResolve()
+  }
+
+  function threadDetailReply() {
+    root.closeThreadDetail()
+    root.startCompose("reply-thread")
+  }
+
+  function threadDetailOpenPr() {
+    root.closeThreadDetail()
+    root.actionOpen()
+  }
+
+  function threadDetailCopyLink() {
+    root.actionCopy()
   }
 
   function openResource(pr, kind) {
@@ -2530,6 +2644,8 @@ Panel {
   }
 
   function closeDetail() {
+    root.threadDetailOpen = false
+    root.threadDetail = null
     root.fileDiffOpen = false
     root.fileDiffPath = ""
     root.fileDiff = null
@@ -3077,6 +3193,15 @@ Panel {
   }
 
   Process {
+    id: threadDetailProc
+    running: false
+    stdout: StdioCollector { id: threadDetailOut }
+    onExited: function(exitCode) {
+      root.handleThreadDetail(exitCode === 0 ? threadDetailOut.text : "")
+    }
+  }
+
+  Process {
     id: actionDetailProc
     running: false
     stdout: StdioCollector { id: actionDetailOut }
@@ -3190,7 +3315,7 @@ Panel {
       }
 
       onMoveRequested: function(dx, dy) {
-        if (root.resourceOpen) return
+        if (root.resourceOpen || root.threadDetailOpen) return
         if (root.fileDiffOpen) {
           if (!root.fileComposeOpen && dy !== 0) root.moveFileDiffCursor(dy)
           return
@@ -3216,7 +3341,7 @@ Panel {
         if (dy !== 0) root.moveSelection(dy)
       }
       onActivateRequested: function(modifiers) {
-        if (root.resourceOpen) return
+        if (root.resourceOpen || root.threadDetailOpen) return
         if (root.fileDiffOpen) {
           if (!root.fileComposeOpen) root.startFileCompose()
           return
@@ -3237,7 +3362,7 @@ Panel {
         root.openDetailFor(root.selectedPr)
       }
       onDeleteRequested: function() {
-        if (root.resourceOpen || root.fileDiffOpen) return
+        if (root.resourceOpen || root.fileDiffOpen || root.threadDetailOpen) return
         if (root.filterOpen || root.settingsOpen || root.issueOpen) {
           if (root.issueOpen && root.confirmMode === "" && root.issueDetail) {
             root.startIssueConfirm(root.issueDetail.state === "CLOSED" ? "issue-reopen" : "issue-close")
@@ -3252,6 +3377,25 @@ Panel {
         else root.startConfirm("close")
       }
       onTextKey: function(t, modifiers) {
+        if (root.threadDetailOpen) {
+          if (t === "r" || t === "R") {
+            var refreshId = root.threadDetail && root.threadDetail.id
+              ? root.threadDetail.id
+              : (root.selectedThread ? root.selectedThread.id : "")
+            if (refreshId) root.fetchThreadDetail(refreshId)
+          } else if (t === "s" || t === "S") {
+            root.threadDetailResolve()
+          } else if (t === "y" || t === "Y") {
+            root.threadDetailReply()
+          } else if (t === "o" || t === "O") {
+            root.threadDetailOpenPr()
+          } else if (t === "c" || t === "C") {
+            root.threadDetailCopyLink()
+          } else if (t === "v" || t === "V") {
+            root.closeThreadDetail()
+          }
+          return
+        }
         if (root.resourceOpen) {
           if (root.confirmMode !== "") return
           if (t === "o" || t === "O") {
@@ -3332,6 +3476,9 @@ Panel {
           else if (t === "E") root.startCompose("manage")
           else if (t === "I") root.openFileDiff(root.inlineFileIndex)
           else if (t === "s" || t === "S") root.startThreadResolve()
+          else if (t === "v" || t === "V") {
+            if (root.selectedThread) root.openThreadDetail(root.selectedThread)
+          }
           else if (t === "y" || t === "Y") root.startCompose("reply-thread")
           else if (t === "m" || t === "M") root.startConfirm("merge")
           else if (t === "f") root.toggleFilter()
@@ -3371,6 +3518,7 @@ Panel {
         }
       }
       onCloseRequested: function() {
+        if (root.threadDetailOpen) { root.closeThreadDetail(); return }
         if (root.resourceOpen) {
           if (root.confirmMode !== "") root.cancelConfirm()
           else root.closeResource()
@@ -4684,6 +4832,20 @@ Panel {
                   enabled: !root.actionRunning && root.selectedThread !== null
                   opacity: enabled ? 1 : 0.45
                   onClicked: root.startCompose("reply-thread")
+                }
+                Button {
+                  objectName: "prThreadViewButton"
+                  Accessible.role: Accessible.Button
+                  Accessible.name: tooltipText
+                  iconText: "󰈈"
+                  tooltipText: strings.t("threads.view_full")
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  enabled: !root.actionRunning && root.selectedThread !== null
+                  opacity: enabled ? 1 : 0.45
+                  onClicked: root.openThreadDetail(root.selectedThread)
                 }
               }
               Text {
@@ -6560,6 +6722,387 @@ Panel {
                       }
                     }
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // ---- Full review thread overlay -----------------------------------
+      Item {
+        id: threadOverlay
+        objectName: "prThreadOverlay"
+        anchors.fill: parent
+        z: 61
+        visible: root.threadDetailOpen
+
+        MouseArea {
+          anchors.fill: parent
+          acceptedButtons: Qt.AllButtons
+          onClicked: root.closeThreadDetail()
+        }
+
+        Rectangle {
+          id: threadCard
+          objectName: "prThreadCard"
+          anchors.horizontalCenter: parent.horizontalCenter
+          anchors.verticalCenter: parent.verticalCenter
+          width: Math.min(parent.width - Style.space(16), Style.space(620))
+          height: Math.min(parent.height - Style.space(16), Style.space(620))
+          radius: Style.cornerRadius
+          color: Commons.Color.popups.background
+          border.width: 1
+          border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+          MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onPressed: function(mouse) { mouse.accepted = true }
+          }
+
+          Column {
+            id: threadColumn
+            anchors.fill: parent
+            anchors.margins: Style.space(10)
+            spacing: Style.space(6)
+
+            Row {
+              id: threadHeader
+              width: parent.width
+              spacing: Style.space(8)
+
+              Text {
+                textFormat: Text.PlainText
+                width: Math.max(0, parent.width - threadCloseButton.width - Style.space(8))
+                elide: Text.ElideMiddle
+                text: root.threadDetailTitle()
+                color: root.contentForeground
+                font.family: root.contentFontFamily
+                font.pixelSize: Style.font.body
+                font.bold: true
+              }
+              Button {
+                id: threadCloseButton
+                objectName: "prThreadCloseButton"
+                Accessible.role: Accessible.Button
+                Accessible.name: text !== "" ? text : tooltipText
+                text: strings.t("file.close")
+                fontSize: Style.font.bodySmall
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                onClicked: root.closeThreadDetail()
+              }
+            }
+
+            Text {
+              id: threadStatus
+              textFormat: Text.PlainText
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: (root.threadDetailIsResolved() ? strings.t("threads.resolved") : strings.t("threads.open"))
+                + (root.threadDetail && root.threadDetail.isOutdated ? " · " + strings.t("threads.outdated") : "")
+                + " · " + strings.tn("threads.comments", root.threadDetailCommentsTotal())
+                  .arg(Commons.I18n.formatNumber(root.threadDetailCommentsTotal()))
+              color: root.threadDetailIsResolved() ? root.dimForeground : root.urgentColor
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.caption
+            }
+
+            Text {
+              id: threadHint
+              textFormat: Text.PlainText
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: strings.t("threads.detail_hint")
+              color: root.dimForeground
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.caption
+            }
+
+            Text {
+              visible: root.threadDetailLoading && root.threadDetail === null
+              textFormat: Text.PlainText
+              text: strings.t("threads.detail_loading")
+              color: root.dimForeground
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+            Text {
+              visible: root.threadDetailError !== "" && root.threadDetail === null
+              textFormat: Text.PlainText
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: root.threadDetailError !== "" ? strings.t("error." + root.threadDetailError) : ""
+              color: root.urgentColor
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+
+            Flickable {
+              id: threadFlick
+              objectName: "prThreadFlick"
+              width: parent.width
+              height: Math.max(Style.space(120),
+                threadCard.height - threadHeader.implicitHeight - threadStatus.implicitHeight
+                - threadHint.implicitHeight - Style.space(84))
+              contentWidth: threadContent.implicitWidth
+              contentHeight: threadContent.implicitHeight
+              clip: true
+              boundsBehavior: Flickable.StopAtBounds
+              interactive: contentHeight > height || contentWidth > width
+
+              Column {
+                id: threadContent
+                objectName: "prThreadContent"
+                width: threadFlick.width
+                spacing: Style.space(6)
+
+                Text {
+                  visible: root.threadDetailHunk().length > 0
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  text: strings.t("threads.detail_context").toUpperCase()
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.caption
+                  font.bold: true
+                  font.letterSpacing: 1
+                }
+
+                Rectangle {
+                  visible: root.threadDetailHunk().length > 0
+                  objectName: "prThreadHunk"
+                  width: parent.width
+                  height: threadHunkColumn.implicitHeight + Style.space(8)
+                  radius: Style.cornerRadius
+                  color: Util.alpha(root.contentForeground, 0.04)
+                  border.width: 1
+                  border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+                  Column {
+                    id: threadHunkColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: Style.space(4)
+                    spacing: 0
+
+                    Repeater {
+                      model: root.threadDetailHunk()
+                      Rectangle {
+                        required property var modelData
+                        width: threadHunkColumn.width
+                        height: threadHunkRow.implicitHeight + Style.space(2)
+                        color: root.threadDetailIsTargetLine(modelData)
+                          ? Util.alpha(root.accentColor, 0.14)
+                          : (modelData.kind === "add"
+                            ? Util.alpha(root.accentColor, 0.05)
+                            : (modelData.kind === "del" ? Util.alpha(root.urgentColor, 0.06) : "transparent"))
+
+                        Row {
+                          id: threadHunkRow
+                          spacing: Style.space(6)
+                          anchors.verticalCenter: parent.verticalCenter
+
+                          Text {
+                            textFormat: Text.PlainText
+                            width: Style.space(34)
+                            horizontalAlignment: Text.AlignRight
+                            text: modelData.newLine > 0
+                              ? Commons.I18n.formatNumber(modelData.newLine)
+                              : (modelData.oldLine > 0 ? Commons.I18n.formatNumber(modelData.oldLine) : "")
+                            color: root.dimForeground
+                            font.family: root.contentFontFamily
+                            font.pixelSize: Style.font.caption
+                          }
+                          Text {
+                            textFormat: Text.PlainText
+                            width: Style.space(10)
+                            text: modelData.kind === "add" ? "+"
+                              : (modelData.kind === "del" ? "-"
+                                : (modelData.kind === "hunk" ? "@" : (modelData.kind === "meta" ? "\\" : " ")))
+                            color: modelData.kind === "add" ? root.accentColor
+                              : (modelData.kind === "del" ? root.urgentColor : root.dimForeground)
+                            font.family: root.contentFontFamily
+                            font.pixelSize: Style.font.caption
+                          }
+                          Text {
+                            textFormat: Text.PlainText
+                            width: Math.max(0, threadHunkColumn.width - Style.space(64))
+                            wrapMode: Text.NoWrap
+                            elide: Text.ElideRight
+                            text: modelData.text
+                            color: root.contentForeground
+                            font.family: root.contentFontFamily
+                            font.pixelSize: Style.font.bodySmall
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+
+                Text {
+                  visible: root.threadDetail !== null
+                    && root.threadDetailComments().length > 0
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  text: strings.t("threads.title").toUpperCase()
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.caption
+                  font.bold: true
+                  font.letterSpacing: 1
+                }
+
+                Text {
+                  visible: root.threadDetail !== null && root.threadDetailComments().length === 0
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  wrapMode: Text.WordWrap
+                  text: strings.t("threads.detail_empty")
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.bodySmall
+                }
+
+                Repeater {
+                  model: root.threadDetailComments()
+                  Rectangle {
+                    id: threadCommentCard
+                    required property var modelData
+                    required property int index
+                    objectName: "prThreadComment_" + String(index)
+                    width: parent.width
+                    height: threadCommentColumn.implicitHeight + Style.space(14)
+                    radius: Style.cornerRadius
+                    color: Util.alpha(root.contentForeground, 0.04)
+                    border.width: 1
+                    border.color: Style.hoverBorderFor(root.contentForeground, root.accentColor)
+
+                    Column {
+                      id: threadCommentColumn
+                      anchors.left: parent.left
+                      anchors.right: parent.right
+                      anchors.leftMargin: Style.space(8)
+                      anchors.rightMargin: Style.space(8)
+                      anchors.verticalCenter: parent.verticalCenter
+                      spacing: Style.space(4)
+
+                      Row {
+                        spacing: Style.space(6)
+                        Text {
+                          textFormat: Text.PlainText
+                          text: modelData.author !== "" ? modelData.author : strings.t("detail.unknown")
+                          color: root.contentForeground
+                          font.family: root.contentFontFamily
+                          font.pixelSize: Style.font.bodySmall
+                          font.bold: true
+                        }
+                        Text {
+                          textFormat: Text.PlainText
+                          text: String(modelData.createdAt || "").replace("T", " ").replace("Z", "").slice(0, 16)
+                          color: root.dimForeground
+                          font.family: root.contentFontFamily
+                          font.pixelSize: Style.font.caption
+                        }
+                      }
+                      Text {
+                        textFormat: Text.PlainText
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        text: modelData.body
+                        color: root.contentForeground
+                        font.family: root.contentFontFamily
+                        font.pixelSize: Style.font.bodySmall
+                      }
+                    }
+                  }
+                }
+
+                Text {
+                  visible: root.threadDetail !== null
+                    && root.threadDetailCommentsTotal() > root.threadDetailComments().length
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  wrapMode: Text.WordWrap
+                  text: strings.t("threads.detail_comments_more")
+                    .arg(Commons.I18n.formatNumber(root.threadDetailCommentsTotal() - root.threadDetailComments().length))
+                  color: root.dimForeground
+                  font.family: root.contentFontFamily
+                  font.pixelSize: Style.font.caption
+                }
+              }
+            }
+
+            Flow {
+              objectName: "prThreadActions"
+              width: parent.width
+              spacing: Style.space(6)
+
+              Button {
+                Accessible.role: Accessible.Button
+                Accessible.name: text !== "" ? text : tooltipText
+                text: root.threadDetailIsResolved()
+                  ? strings.t("threads.unresolve")
+                  : strings.t("threads.resolve")
+                fontSize: Style.font.bodySmall
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                enabled: !root.actionRunning && root.selectedThread !== null
+                opacity: enabled ? 1 : 0.45
+                onClicked: root.threadDetailResolve()
+              }
+              Button {
+                Accessible.role: Accessible.Button
+                Accessible.name: text !== "" ? text : tooltipText
+                text: strings.t("threads.reply")
+                fontSize: Style.font.bodySmall
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                enabled: !root.actionRunning && root.selectedThread !== null
+                opacity: enabled ? 1 : 0.45
+                onClicked: root.threadDetailReply()
+              }
+              Button {
+                Accessible.role: Accessible.Button
+                Accessible.name: text !== "" ? text : tooltipText
+                text: strings.t("pr.open")
+                fontSize: Style.font.bodySmall
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                onClicked: root.threadDetailOpenPr()
+              }
+              Button {
+                Accessible.role: Accessible.Button
+                Accessible.name: text !== "" ? text : tooltipText
+                text: strings.t("pr.copy")
+                fontSize: Style.font.bodySmall
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                onClicked: root.threadDetailCopyLink()
+              }
+              Button {
+                Accessible.role: Accessible.Button
+                Accessible.name: text !== "" ? text : tooltipText
+                text: strings.t("threads.refresh")
+                fontSize: Style.font.bodySmall
+                bordered: true
+                foreground: root.contentForeground
+                fontFamily: root.contentFontFamily
+                enabled: !root.threadDetailLoading
+                opacity: enabled ? 1 : 0.45
+                onClicked: {
+                  var id = root.threadDetail && root.threadDetail.id
+                    ? root.threadDetail.id
+                    : (root.selectedThread ? root.selectedThread.id : "")
+                  if (id) root.fetchThreadDetail(id)
                 }
               }
             }

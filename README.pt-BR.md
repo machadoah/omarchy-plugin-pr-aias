@@ -166,9 +166,13 @@ configurado, lido, guardado ou passado em argumentos.
 - **Threads de review**: o detalhe lista threads abertas/resolvidas (limitadas
   a 50, abertas primeiro, com marca de parcial quando truncado); `j/k` ou
   clique seleciona, `s` resolve/reabre após confirmação e `y` responde por
-  compositor multilinha (`Ctrl+Enter` envia, corpo obrigatório ≤2000 chars).
-  As mutations do helper validam thread ID, não usam shell, são bloqueadas em
-  demo mode e erros recarregam o detalhe em vez de deixar estado otimista.
+  compositor multilinha (`Ctrl+Enter` envia, corpo obrigatório ≤2000 chars). Um
+  botão de olho ao lado das ações da thread (ou `v` no detalhe) abre a thread
+  completa em um overlay com o contexto de código ao redor da linha comentada e
+  todos os comentários com autor, data e corpo completo (`r` atualiza,
+  `s`/`y`/`o`/`c` agem, `v`/`Esc` fecham). As mutations do helper validam
+  thread ID, não usam shell, são bloqueadas em demo mode e erros recarregam o
+  detalhe em vez de deixar estado otimista.
 - **Fechados / mergeados recentemente**: seção para PRs fechados ou mergeados
   nas últimas **72h** (janela fixa documentada abaixo; helper guarda até 20
   itens, o painel mostra até 10 mais novos) buscados com
@@ -285,8 +289,8 @@ link), `g` (copiar `owner/repo#numero`), `i` (Relatório para agente: copiar rel
 `Enter`/`I` comenta na linha selecionada), `l` (abrir checkout local), `L` (fazer checkout da
 branch local), `w` (criar worktree), `a` (aprovar), `C`
 (comentar), `R` (pedir mudanças), `T` (editar título), `B` (editar descrição),
-`E` (etiquetas e pessoas), `s` (resolver/reabrir thread selecionada), `y`
-(responder thread selecionada), `m` (merge), `x` (fechar PR), `d` (alternar
+`E` (etiquetas e pessoas), `v` (abrir thread completa em overlay), `s`
+(resolver/reabrir thread selecionada), `y` (responder thread selecionada), `m` (merge), `x` (fechar PR), `d` (alternar
 apagar branch na confirmação de fechar/merge), `t` (alternar auto-merge na
 confirmação de merge), `←`/`→` alternam o método de merge na confirmação, `Esc`
 volta. Comentar/pedir mudanças
@@ -402,6 +406,9 @@ shell:
 - `resolve-thread` / `unresolve-thread` / `reply-thread`: mutations GraphQL
   com thread ID validado e limites de corpo de resposta (≤2000 chars,
   obrigatório).
+- `thread-detail --repo --number --thread-id`: retorna a thread completa
+  (metadados, até 50 comentários de ≤2000 chars e hunk de contexto ao redor da
+  linha) para o overlay de thread completa no GitHub e GitLab.
 - `mark-read --thread-id ID --confirm` / `mark-all-read --confirm`:
   `PATCH /notifications/threads/{id}` / `PUT /notifications`, nunca sem
   confirmação; `undo-read --thread-id ID|all` só restaura localmente pelo

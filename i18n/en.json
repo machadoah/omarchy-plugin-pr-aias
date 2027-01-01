@@ -114,7 +114,7 @@
   "threads.resolve": "Resolve",
   "threads.unresolve": "Reopen",
   "threads.reply": "Reply",
-  "threads.hint": "j/k select · s resolve/reopen · y reply",
+  "threads.hint": "j/k select · s resolve/reopen · y reply · v full thread",
   "threads.comments": {
     "one": "%1 comment",
     "other": "%1 comments"
@@ -310,7 +310,7 @@
   "empty.search_title": "Nothing found",
   "empty.search_body": "Try another search or clear it.",
   "footer.keys_list": "j/k move · Enter detail · o open · c copy · / search · f filter · s sort · g group · F focus · z drain · Z restore · m read · M all · u undo · U mute · y reason · t type · v repos · r refresh · , settings · p pin",
-  "footer.keys_detail": "o open · c copy · g ref · i agent report · I diff · l local · L checkout · w worktree · a approve · C comment · R changes · E labels · s resolve/reopen thread · y reply · m merge · x close · Esc back · , settings · p pin",
+  "footer.keys_detail": "o open · c copy · g ref · i agent report · I diff · l local · L checkout · w worktree · a approve · C comment · R changes · E labels · v thread · s resolve/reopen thread · y reply · m merge · x close · Esc back · , settings · p pin",
   "notify.review.title": "PRaias · review requested",
   "notify.review.body": "%1#%2: %3",
   "notify.ci_failed.title": "PRaias · CI failed",
@@ -451,5 +451,13 @@
   "filter.type": "Type: %1",
   "confirm.unsubscribe_all": "Unsubscribe from all %1 notification threads?",
   "toast.notifications_muted": "Notification threads muted",
-  "toast.agent_launched": "Agent report sent to the default agent"
+  "toast.agent_launched": "Agent report sent to the default agent",
+  "threads.view_full": "View full thread",
+  "threads.refresh": "Refresh",
+  "threads.detail_hint": "r refresh · s resolve/reopen · y reply · o open · c copy · Esc close",
+  "threads.detail_loading": "Loading thread…",
+  "threads.detail_context": "Code context",
+  "threads.detail_empty": "No comments in this thread.",
+  "threads.detail_comments_more": "+%1 more comments not loaded",
+  "detail.unknown": "unknown"
 }

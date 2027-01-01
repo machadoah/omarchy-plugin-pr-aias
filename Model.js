@@ -985,6 +985,60 @@ function parseDetail(raw) {
   return { ok: true, pr: pr }
 }
 
+function parseThreadDetail(raw) {
+  var doc
+  try {
+    doc = JSON.parse(String(raw || ""))
+  } catch (e) {
+    return { ok: false, error: "api_error", message: "" }
+  }
+  if (!doc || typeof doc !== "object") return { ok: false, error: "api_error", message: "" }
+  if (doc.ok !== true) {
+    return { ok: false, error: normalizedError(doc.error), message: clip(doc.message, 240) }
+  }
+  var src = doc.thread && typeof doc.thread === "object" ? doc.thread : {}
+  var id = clip(src.id, 200)
+  if (!id) return { ok: false, error: "api_error", message: "" }
+  var comments = []
+  var rawComments = toArray(src.comments)
+  for (var i = 0; i < rawComments.length && comments.length < 50; i++) {
+    var comment = rawComments[i]
+    if (!comment || typeof comment !== "object") continue
+    comments.push({
+      author: clip(comment.author, 100),
+      body: clip(comment.body, 2000),
+      createdAt: clip(comment.createdAt, 40)
+    })
+  }
+  var hunk = []
+  var rawHunk = toArray(src.hunk)
+  for (var j = 0; j < rawHunk.length && hunk.length < 30; j++) {
+    var line = rawHunk[j]
+    if (!line || typeof line !== "object") continue
+    var kind = String(line.kind || "ctx")
+    if (["add", "del", "ctx", "hunk", "meta"].indexOf(kind) < 0) kind = "ctx"
+    hunk.push({
+      kind: kind,
+      oldLine: toInt(line.oldLine, 0),
+      newLine: toInt(line.newLine, 0),
+      text: clip(line.text, 400)
+    })
+  }
+  return {
+    ok: true,
+    thread: {
+      id: id,
+      path: clip(src.path, 300),
+      line: toInt(src.line, 0),
+      isResolved: src.isResolved === true,
+      isOutdated: src.isOutdated === true,
+      commentsTotal: Math.max(toInt(src.commentsTotal, comments.length), comments.length),
+      comments: comments,
+      hunk: hunk
+    }
+  }
+}
+
 function parseActionDetail(raw) {
   var doc
   try {
@@ -1748,6 +1802,7 @@ if (typeof module !== "undefined" && module.exports) {
     parseDetail: parseDetail,
     parseAction: parseAction,
     parseActionDetail: parseActionDetail,
+    parseThreadDetail: parseThreadDetail,
     normalizeDetail: normalizeDetail,
     decoratePr: decoratePr,
     decorateList: decorateList,

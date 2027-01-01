@@ -304,11 +304,42 @@ ShellRoot {
         panel.setManageKind("assignee")
         if (!expect(panel.manageKind === "assignee", "manage kind should switch")) return
         keyItem.closeRequested()
-        keyItem.textKey("I", 0)
-        if (!expect(panel.fileDiffOpen && panel.fileDiffPath !== "",
-          "I should open the file diff overlay for the selected file")) return
-        phase = "waitFileDiff"
+        var threadEye = findObject(panel.keyContent, "prThreadViewButton")
+        if (!expect(threadEye !== null, "thread section should expose the eye button")) return
+        keyItem.textKey("v", 0)
+        if (!expect(panel.threadDetailOpen, "v should open the full thread overlay")) return
+        phase = "waitThreadDetail"
       }
+    } else if (phase === "waitThreadDetail") {
+      if (panel.threadDetail === null) return
+      if (!expect(panel.threadDetail.comments.length >= 2,
+        "full thread should expose all comments")) return
+      if (!expect(panel.threadDetail.hunk.length > 0,
+        "full thread should expose code context lines")) return
+      var threadOverlay = findObject(panel.keyContent, "prThreadOverlay")
+      var threadCard = findObject(panel.keyContent, "prThreadCard")
+      var threadHunk = findObject(panel.keyContent, "prThreadHunk")
+      if (!expect(threadOverlay !== null && threadOverlay.visible && threadCard !== null,
+        "full thread overlay should be visible")) return
+      if (!expect(threadHunk !== null && threadHunk.visible,
+        "full thread overlay should show the code context")) return
+      if (!expect(findObject(panel.keyContent, "prThreadComment_0") !== null
+        && findObject(panel.keyContent, "prThreadComment_1") !== null,
+        "full thread overlay should render every comment card")) return
+      keyItem.closeRequested()
+      if (!expect(!panel.threadDetailOpen && panel.detailOpen,
+        "Esc should close the thread overlay and return to the PR detail")) return
+      keyItem.textKey("v", 0)
+      if (!expect(panel.threadDetailOpen, "v should reopen the full thread overlay")) return
+      keyItem.textKey("s", 0)
+      if (!expect(!panel.threadDetailOpen && panel.confirmMode === "resolve-thread",
+        "s in the thread overlay should start resolve confirmation")) return
+      keyItem.closeRequested()
+      if (!expect(panel.confirmMode === "", "Esc should cancel the thread action confirmation")) return
+      keyItem.textKey("I", 0)
+      if (!expect(panel.fileDiffOpen && panel.fileDiffPath !== "",
+        "I should open the file diff overlay for the selected file")) return
+      phase = "waitFileDiff"
     } else if (phase === "waitFileDiff") {
       if (panel.fileDiff === null) return
       if (!expect(panel.fileDiff.lines.length > 0, "file diff should expose lines")) return

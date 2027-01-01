@@ -1080,6 +1080,32 @@ test("normalizeIssue keeps timeline and available picker fields", () => {
   assert.deepEqual(issue.timeline.map(item => item.kind), ["comment", "labeled"])
 })
 
+test("parseThreadDetail normalizes comments and hunk lines", () => {
+  const parsed = M.parseThreadDetail(JSON.stringify({
+    ok: true,
+    thread: {
+      id: "PRRT_a", path: "src/a.py", line: 11,
+      isResolved: false, isOutdated: true, commentsTotal: 3,
+      comments: [
+        { author: "carol", body: "First", createdAt: "2026-12-30T10:00:00Z" },
+        { author: "dave", body: "Second" }
+      ],
+      hunk: [
+        { kind: "hunk", oldLine: 0, newLine: 0, text: "@@ -10,2 +10,3 @@" },
+        { kind: "add", oldLine: 0, newLine: 11, text: "new line" },
+        { kind: "bogus", oldLine: 10, newLine: 10, text: "same" }
+      ]
+    }
+  }))
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.thread.id, "PRRT_a")
+  assert.equal(parsed.thread.comments.length, 2)
+  assert.equal(parsed.thread.commentsTotal, 3)
+  assert.deepEqual(parsed.thread.hunk.map(line => line.kind), ["hunk", "add", "ctx"])
+  assert.equal(M.parseThreadDetail("nope").ok, false)
+  assert.equal(M.parseThreadDetail(JSON.stringify({ ok: false, error: "not_found" })).error, "not_found")
+})
+
 test("parseFileDiff validates diff lines and clamps limits", () => {
   const parsed = M.parseFileDiff(JSON.stringify({
     ok: true,
