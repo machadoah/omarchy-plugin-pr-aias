@@ -7307,6 +7307,24 @@ def copy_text_to_clipboard(text):
         raise HelperError("action_failed", "wl-copy failed")
 
 
+def launch_agent_prompt(text):
+    for launcher in (["omarchy-agent-prompt", text], ["omarchy", "agent", "prompt", text]):
+        try:
+            subprocess.Popen(
+                launcher,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            raise HelperError("action_failed", str(error))
+    raise HelperError("action_failed", "omarchy agent launcher was not found")
+
+
 def cmd_agent_report(args):
     fmt = str(getattr(args, "format", "markdown") or "markdown").strip().lower()
     if fmt not in ("markdown", "json"):
@@ -7316,15 +7334,20 @@ def cmd_agent_report(args):
         return detail
     fmt, text = build_agent_report(detail["pr"], fmt)
     copied = False
+    launched = False
     if getattr(args, "copy", False):
         copy_text_to_clipboard(text)
         copied = True
+    if getattr(args, "launch", False):
+        launch_agent_prompt(text)
+        launched = True
     return {
         "ok": True,
         "format": fmt,
         "chars": len(text),
         "copied": copied,
-        "message": "Agent report copied" if copied else "Agent report ready",
+        "launched": launched,
+        "message": "Agent report launched" if launched else ("Agent report copied" if copied else "Agent report ready"),
         "text": text,
     }
 
@@ -7924,6 +7947,7 @@ def build_parser():
     agent_report_cmd.add_argument("--number", required=True)
     agent_report_cmd.add_argument("--format", default="markdown")
     agent_report_cmd.add_argument("--copy", action="store_true")
+    agent_report_cmd.add_argument("--launch", action="store_true")
     agent_report_cmd.add_argument("--local-root", default="")
     agent_report_cmd.set_defaults(handler=cmd_agent_report)
 

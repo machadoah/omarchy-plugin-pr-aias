@@ -2268,7 +2268,7 @@ Panel {
     if (!pr) return
     root.runAction("agent-report", [
       "agent-report", "--repo", pr.repo, "--number", String(pr.number),
-      "--format", root.agentFormatSetting, "--copy"
+      "--format", root.agentFormatSetting, "--copy", "--launch"
     ])
   }
 
@@ -2801,7 +2801,12 @@ Panel {
       return
     }
     if (kind === "agent-report") {
-      root.showToast(strings.t("toast.agent_copied"), false)
+      if (result.launched === true) {
+        root.showToast(strings.t("toast.agent_launched"), false)
+        Qt.callLater(function() { root.close() })
+      } else {
+        root.showToast(strings.t("toast.agent_copied"), false)
+      }
       return
     }
     if (kind === "local-open") {

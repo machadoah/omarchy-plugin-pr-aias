@@ -2865,6 +2865,32 @@ class HelperTest(unittest.TestCase):
         self.assertTrue(copied["ok"])
         self.assertTrue(copied["copied"])
         self.assertEqual(copied["message"], "Agent report copied")
+
+        launch_log = self.base / "agent-launch.log"
+        launcher = self.fake_bin / "omarchy-agent-prompt"
+        launcher.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "with open(%r, 'w', encoding='utf-8') as fh:\n"
+            "    json.dump(sys.argv[1:], fh)\n" % str(launch_log),
+            encoding="utf-8",
+        )
+        launcher.chmod(launcher.stat().st_mode | stat.S_IXUSR)
+        launched = self.run_helper(
+            "agent-report", "--repo", "acme/app", "--number", "12",
+            "--format", "markdown", "--copy", "--launch",
+        )
+        self.assertTrue(launched["ok"])
+        self.assertTrue(launched["copied"])
+        self.assertTrue(launched["launched"])
+        self.assertEqual(launched["message"], "Agent report launched")
+        deadline = time.time() + 2
+        while time.time() < deadline and not launch_log.exists():
+            time.sleep(0.05)
+        self.assertTrue(launch_log.exists())
+        launched_args = json.loads(launch_log.read_text(encoding="utf-8"))
+        self.assertEqual(len(launched_args), 1)
+        self.assertIn("Untrusted repository data", launched_args[0])
         invalid = self.run_helper(
             "agent-report", "--repo", "acme/app", "--number", "12", "--format", "html"
         )

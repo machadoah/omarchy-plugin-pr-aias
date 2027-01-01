@@ -450,5 +450,6 @@
   "filter.reason": "Motivo: %1",
   "filter.type": "Tipo: %1",
   "confirm.unsubscribe_all": "¿Cancelar la suscripción de los %1 hilos de notificación?",
-  "toast.notifications_muted": "Hilos de notificación silenciados"
+  "toast.notifications_muted": "Hilos de notificación silenciados",
+  "toast.agent_launched": "Informe enviado al agente predeterminado"
 }

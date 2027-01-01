@@ -82,13 +82,15 @@ configured, read, stored or passed as an argument.
   (reason), `t` (type), the filter menu or search tokens `reason:`/`type:`;
   `U` mutes/unsubscribes one thread, `b` mutes all with confirmation and the
   same local undo as mark-read.
-- **Ask agent report**: in the detail view press `i` (or **Ask agent**) to
-  generate and copy a bounded prompt report in Markdown or JSON
-  (`agentReportFormat`) with schema `omarchy-prs-agent-report/v1` and an
-  `untrusted` notice. Repository text is treated as untrusted data: HTML is
-  escaped, Markdown syntax escaped, URLs defanged (`hxxps://`), control/bidi
-  characters stripped, and description/files/checks/labels/threads are capped
-  so no clickable links or instructions leak into the prompt.
+- **Ask agent**: in the detail view press `i` (or **Ask agent**) to generate a
+  bounded prompt report in Markdown or JSON (`agentReportFormat`) with schema
+  `omarchy-prs-agent-report/v1` and an `untrusted` notice, copy it to the
+  clipboard and launch the default Omarchy coding agent with it
+  (`omarchy agent prompt`, using the agent chosen with `omarchy default
+  agent`). Repository text is treated as untrusted data: HTML is escaped,
+  Markdown syntax escaped, URLs defanged (`hxxps://`), control/bidi characters
+  stripped, and description/files/checks/labels/threads are capped so no
+  clickable links or instructions leak into the prompt.
 - **Optional read-only MCP server**: `bin/prs-helper mcp-server` is off by
   default (`mcpEnabled` setting is `false`; it also requires `--enable` or
   `OMARCHY_PRS_MCP_ENABLED=1`) and requires its own local token
@@ -283,7 +285,7 @@ Keyboard in the panel:
 | `Esc` | Clear search, close filter, go back from detail or close the panel |
 
 In the detail view: `j/k` selects a review thread, `o` (open link), `c` (copy
-link), `g` (copy `owner/repo#number`), `i` (Ask agent: copy sanitized report),
+link), `g` (copy `owner/repo#number`), `i` (Ask agent: launch the default Omarchy agent with the sanitized report and copy it),
 `I` (open the selected file diff overlay; then `Enter`/`I` comments on the
 selected line), `l` (open local checkout), `L` (checkout branch locally), `w` (create
 worktree), `a` (approve),
@@ -337,7 +339,7 @@ Settings > Plugins:
 | `hidden` | `[]` | Hidden everywhere: `["acme", "!acme/keep"]` keeps `acme/keep` visible under a hidden org; `acme/secret` hides one repo. |
 | `localRoot` | `~/Projects` | One or more absolute (or `~/...`) directories separated by `:` scanned for matching local git checkouts; PR worktrees are created in the first directory. Symlinks and `..` are rejected. Example: `~/Projects:~/Courses`. |
 | `localEditor` | `omarchy-launch-editor` | Editor/agent command launched with the checkout path as its only argument (no shell, no arguments). Use a command on PATH or an absolute executable. |
-| `agentReportFormat` | `markdown` | Format copied by **Ask agent**: `markdown` or `json`. Reports are bounded and sanitized as untrusted data. |
+| `agentReportFormat` | `markdown` | Format sent/copied by **Ask agent** to the default agent: `markdown` or `json`. Reports are bounded and sanitized as untrusted data. |
 | `mcpEnabled` | `false` | Documented switch for the optional read-only local MCP server; the server also requires `--enable`/`OMARCHY_PRS_MCP_ENABLED=1` and its own local token. |
 | `demoMode` | `false` | Built-in fictional data and actions disabled (no GitHub calls). |
 | `authoredQuery` | `""` | Custom GitHub search for authored PRs. Must contain `is:pr`; invalid falls back to default with a warning. |

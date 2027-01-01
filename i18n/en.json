@@ -450,5 +450,6 @@
   "filter.reason": "Reason: %1",
   "filter.type": "Type: %1",
   "confirm.unsubscribe_all": "Unsubscribe from all %1 notification threads?",
-  "toast.notifications_muted": "Notification threads muted"
+  "toast.notifications_muted": "Notification threads muted",
+  "toast.agent_launched": "Agent report sent to the default agent"
 }

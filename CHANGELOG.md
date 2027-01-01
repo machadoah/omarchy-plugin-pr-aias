@@ -3,6 +3,22 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.4.3] - 2026-01-01
+
+### Added
+
+- **Ask agent** (`i` / **Perguntar ao agente**) now launches the default
+  Omarchy coding agent with the bounded sanitized report via
+  `omarchy agent prompt` (the agent configured with `omarchy default agent`)
+  and still copies the report to the clipboard. The helper gains
+  `agent-report --launch`; the panel closes after launching and reports errors
+  with a toast.
+
+### Tests
+
+- Helper test fakes `omarchy-agent-prompt` and verifies the sanitized report is
+  passed as the prompt argument; static source check covers `--launch`.
+
 ## [0.4.2] - 2026-01-01
 
 ### Changed

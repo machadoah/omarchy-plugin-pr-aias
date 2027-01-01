@@ -81,10 +81,12 @@ configurado, lido, guardado ou passado em argumentos.
   filtradas com `y` (motivo), `t` (tipo), o menu de filtro ou tokens `reason:`/
   `type:`; `U` silencia uma thread, `b` silencia todas com confirmação e o
   mesmo undo local do mark-read.
-- **Relatório Ask agent**: no detalhe pressione `i` (ou **Perguntar ao
-  agente**) para gerar e copiar um prompt limitado em Markdown ou JSON
+- **Perguntar ao agente**: no detalhe pressione `i` (ou **Perguntar ao
+  agente**) para gerar um prompt limitado em Markdown ou JSON
   (`agentReportFormat`) com schema `omarchy-prs-agent-report/v1` e aviso
-  `untrusted`. Texto do repositório é tratado como dado não confiável: HTML
+  `untrusted`, copiá-lo para o clipboard e **abrir o agente padrão do Omarchy**
+  com ele (`omarchy agent prompt`, usando o agente definido em `omarchy default
+  agent`). Texto do repositório é tratado como dado não confiável: HTML
   escapado, sintaxe Markdown escapada, URLs desarmadas (`hxxps://`),
   controle/bidi removidos e descrição/arquivos/checks/labels/threads limitados,
   sem links clicáveis ou instruções.
@@ -278,8 +280,7 @@ Teclado no painel:
 | `Esc` | limpar busca, fechar filtro, voltar do detalhe ou fechar o painel |
 
 No detalhe: `j/k` seleciona uma thread de review, `o` (abrir link), `c` (copiar
-link), `g` (copiar `owner/repo#numero`), `i` (Perguntar ao agente: copiar
-relatório sanitizado), `I` (abrir janela de diff do arquivo selecionado; depois
+link), `g` (copiar `owner/repo#numero`), `i` (Perguntar ao agente: abrir o agente padrão do Omarchy com o relatório sanitizado e copiá-lo), `I` (abrir janela de diff do arquivo selecionado; depois
 `Enter`/`I` comenta na linha selecionada), `l` (abrir checkout local), `L` (fazer checkout da
 branch local), `w` (criar worktree), `a` (aprovar), `C`
 (comentar), `R` (pedir mudanças), `T` (editar título), `B` (editar descrição),
@@ -334,7 +335,7 @@ Settings > Plugins:
 | `hidden` | `[]` | Ocultos em tudo: `["acme", "!acme/keep"]` mantém `acme/keep` visível com a org oculta; `acme/secret` oculta um repo. |
 | `localRoot` | `~/Projects` | Um ou mais diretórios absolutos (ou `~/...`) separados por `:` escaneados por checkouts git correspondentes; worktrees de PR são criados no primeiro diretório. Symlinks e `..` são rejeitados. Ex.: `~/Projects:~/Courses`. |
 | `localEditor` | `omarchy-launch-editor` | Comando de editor/agente executado com o caminho do checkout como único argumento (sem shell, sem argumentos). Use comando no PATH ou executável absoluto. |
-| `agentReportFormat` | `markdown` | Formato copiado por **Perguntar ao agente**: `markdown` ou `json`. Relatórios são limitados e sanitizados como dados não confiáveis. |
+| `agentReportFormat` | `markdown` | Formato enviado/copiado por **Perguntar ao agente** ao agente padrão: `markdown` ou `json`. Relatórios são limitados e sanitizados como dados não confiáveis. |
 | `mcpEnabled` | `false` | Switch documentado do servidor MCP local somente leitura; o servidor também exige `--enable`/`OMARCHY_PRS_MCP_ENABLED=1` e token local próprio. |
 | `demoMode` | `false` | Dados fictícios embutidos e ações bloqueadas (zero chamadas ao GitHub). |
 | `authoredQuery` | `""` | Busca customizada do GitHub para PRs autorais. Precisa de `is:pr`; inválida cai no padrão com aviso. |

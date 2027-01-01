@@ -450,5 +450,6 @@
   "filter.reason": "Motivo: %1",
   "filter.type": "Tipo: %1",
   "confirm.unsubscribe_all": "Cancelar inscrição em todas as %1 threads de notificação?",
-  "toast.notifications_muted": "Threads de notificação silenciadas"
+  "toast.notifications_muted": "Threads de notificação silenciadas",
+  "toast.agent_launched": "Relatório enviado ao agente padrão"
 }
