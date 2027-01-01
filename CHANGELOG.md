@@ -3,6 +3,14 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.4.2] - 2026-01-01
+
+### Changed
+
+- Clarified the detail footer shortcut label from `s thread` to
+  `s resolve/reopen thread` (and localized equivalents), matching the thread
+  hint `s resolver/reabrir` so there is no doubt both refer to the same action.
+
 ## [0.4.1] - 2026-01-01
 
 ### Fixed
