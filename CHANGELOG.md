@@ -3,6 +3,16 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.4.1] - 2026-01-01
+
+### Fixed
+
+- GitHub notifications conditional requests (`gh api --include` with
+  `If-None-Match`): real `gh` exits non-zero with `HTTP 304` and still prints
+  the 304 headers; the helper now treats that as a valid Not Modified response
+  instead of surfacing "Inbox: request to GitHub failed". Cached notifications
+  are preserved and no API budget is consumed.
+
 ## [0.4.0] - 2026-01-01
 
 ### Added

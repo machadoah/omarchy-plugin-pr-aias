@@ -84,7 +84,8 @@ if args and args[0] == "api" and any(a.startswith("notifications") for a in args
         for key, value in headers.items():
             print("%s: %s" % (key, value))
         print()
-        sys.exit(0)
+        sys.stderr.write("gh: HTTP 304\\n")
+        sys.exit(1)
     if status >= 400:
         print("HTTP/2.0 %d Error" % status)
         for key, value in headers.items():
@@ -1571,7 +1572,7 @@ class HelperTest(unittest.TestCase):
             and any(arg.startswith("notifications") for arg in call["argv"])
         ]
         self.assertEqual(len(notification_calls), 1)
-        self.assertIn("notifications?all=false&per_page=100", notification_calls[-1]["argv"])
+        self.assertIn("notifications?all=false&per_page=50", notification_calls[-1]["argv"])
         self.assertNotIn("-H", notification_calls[-1]["argv"])
 
         scenario["notifications_status"] = 304

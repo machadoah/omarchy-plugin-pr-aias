@@ -21,7 +21,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 MAX_OUTPUT = 8 * 1024 * 1024
 GH_TIMEOUT = 25
@@ -41,7 +41,7 @@ MAX_THREAD_COMMENTS = 3
 MAX_THREAD_BODY = 300
 MAX_INBOX_ITEMS = 100
 MAX_RECENT_ITEMS = 20
-NOTIFICATIONS_API = "notifications?all=false&per_page=100"
+NOTIFICATIONS_API = "notifications?all=false&per_page=50"
 UNDO_WINDOW_SECONDS = 60
 UNDO_VISIBLE_SECONDS = 30
 BACKOFF_BASE = 60
@@ -550,7 +550,11 @@ def run_gh(args, payload=None, timeout=GH_TIMEOUT):
         raise HelperError("api_error", "GitHub response was too large")
     body, headers = parse_http_response(proc.stdout or "")
     if proc.returncode != 0:
-        detail = (proc.stderr or "").strip() or (body or "").strip() or (proc.stdout or "").strip()
+        first_line = (proc.stdout or "").splitlines()[0] if (proc.stdout or "") else ""
+        stderr_text = (proc.stderr or "").strip()
+        if re.match(r"^HTTP/\S+\s+304\b", first_line) or re.search(r"\bHTTP\s+304\b", stderr_text):
+            return proc.stdout or ""
+        detail = stderr_text or (body or "").strip() or (proc.stdout or "").strip()
         last = detail.splitlines()[-1] if detail else ""
         raise HelperError(classify_message(detail + " " + (body or "")), last, headers=headers)
     return proc.stdout or ""
@@ -2012,6 +2016,18 @@ def parse_notification(thread, host="github.com"):
     }
 
 
+def next_notifications_path(headers):
+    link = str(headers.get("link") or "") if isinstance(headers, dict) else ""
+    match = re.search(r'<([^>]+)>;\s*rel="next"', link)
+    if not match:
+        return ""
+    parts = urlsplit(match.group(1))
+    path = parts.path.lstrip("/")
+    if not path.startswith("notifications"):
+        return ""
+    return path + ("?" + parts.query if parts.query else "")
+
+
 def fetch_notifications(cache, host="github.com"):
     clean_host = valid_host(host) or "github.com"
     previous_items = []
@@ -2075,17 +2091,44 @@ def fetch_notifications(cache, host="github.com"):
         return fallback
     items = []
     seen = set()
-    for thread in doc:
-        item = parse_notification(thread, clean_host)
-        if not item:
-            continue
-        if item["id"] in seen:
-            continue
-        seen.add(item["id"])
-        items.append(item)
-        if len(items) >= MAX_INBOX_ITEMS:
+
+    def collect(page_doc):
+        if not isinstance(page_doc, list):
+            return
+        for thread in page_doc:
+            item = parse_notification(thread, clean_host)
+            if not item:
+                continue
+            if item["id"] in seen:
+                continue
+            seen.add(item["id"])
+            items.append(item)
+            if len(items) >= MAX_INBOX_ITEMS:
+                return
+
+    collect(doc)
+    next_path = next_notifications_path(headers)
+    pages = 1
+    while next_path and len(items) < MAX_INBOX_ITEMS and pages < 4:
+        page_args = ["api", "--include"]
+        if clean_host != "github.com":
+            page_args.extend(["--hostname", clean_host])
+        page_args.append(next_path)
+        try:
+            page_raw = run_gh(page_args, timeout=GH_TIMEOUT)
+        except HelperError:
             break
-    truncated = len(items) >= MAX_INBOX_ITEMS or len(doc) >= 100
+        page_body, page_headers = parse_http_response(page_raw)
+        try:
+            page_doc = json.loads(page_body)
+        except ValueError:
+            break
+        if not isinstance(page_doc, list) or not page_doc:
+            break
+        collect(page_doc)
+        next_path = next_notifications_path(page_headers)
+        pages += 1
+    truncated = len(items) >= MAX_INBOX_ITEMS or bool(next_path) or len(doc) >= 50
     return {
         "items": items,
         "etag": etag,
