@@ -310,7 +310,7 @@
   "empty.search_title": "Nada encontrado",
   "empty.search_body": "Tente outra busca ou limpe a busca.",
   "footer.keys_list": "j/k mover · Enter detalhe · o abrir · c copiar · / buscar · f filtrar · s ordenar · g agrupar · F foco · z drenar · Z restaurar · m ler · M todas · u desfazer · U silenciar · y motivo · t tipo · v repos · r atualizar · , configurações · p fixar",
-  "footer.keys_detail": "o abrir · c copiar · g ref · i agente · I diff · l local · L checkout · w worktree · a aprovar · C comentar · R mudanças · E etiquetas · s thread · y responder · m merge · x fechar · Esc voltar · , configurações · p fixar",
+  "footer.keys_detail": "o abrir · c copiar · g ref · i agente · I diff · l local · L checkout · w worktree · a aprovar · C comentar · R mudanças · E etiquetas · s resolver/reabrir thread · y responder · m merge · x fechar · Esc voltar · , configurações · p fixar",
   "notify.review.title": "PRaias · revisão pedida",
   "notify.review.body": "%1#%2: %3",
   "notify.ci_failed.title": "PRaias · CI falhou",
