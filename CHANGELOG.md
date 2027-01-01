@@ -3,6 +3,18 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.4.4] - 2026-01-01
+
+### Changed
+
+- `i` is back to **Agent report** (`Relatório para agente`): it generates the
+  sanitized Markdown/JSON report and copies it to the clipboard, without
+  launching an agent automatically. `agent-report --launch` remains available
+  for explicit CLI use.
+- Toast messages now render in a fixed overlay above the scrollable content,
+  so "copied to clipboard" and other notices are visible even when the detail
+  view is scrolled down.
+
 ## [0.4.3] - 2026-01-01
 
 ### Added

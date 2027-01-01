@@ -2268,7 +2268,7 @@ Panel {
     if (!pr) return
     root.runAction("agent-report", [
       "agent-report", "--repo", pr.repo, "--number", String(pr.number),
-      "--format", root.agentFormatSetting, "--copy", "--launch"
+      "--format", root.agentFormatSetting, "--copy"
     ])
   }
 
@@ -2801,12 +2801,7 @@ Panel {
       return
     }
     if (kind === "agent-report") {
-      if (result.launched === true) {
-        root.showToast(strings.t("toast.agent_launched"), false)
-        Qt.callLater(function() { root.close() })
-      } else {
-        root.showToast(strings.t("toast.agent_copied"), false)
-      }
+      root.showToast(strings.t("toast.agent_copied"), false)
       return
     }
     if (kind === "local-open") {
@@ -3646,37 +3641,6 @@ Panel {
                   if (root.searchEditing) root.focusSearchField()
                 }
               }
-            }
-          }
-
-          // ---- Toast ------------------------------------------------------
-          Rectangle {
-            visible: root.toast !== ""
-            width: parent.width
-            height: toastText.implicitHeight + Style.space(12)
-            radius: Style.cornerRadius
-            color: Util.alpha(root.toastError ? root.urgentColor : root.accentColor, 0.14)
-
-            Text {
-              id: toastText
-              textFormat: Text.PlainText
-              anchors.left: parent.left
-              anchors.right: parent.right
-              anchors.leftMargin: Style.space(10)
-              anchors.rightMargin: Style.space(10)
-              anchors.verticalCenter: parent.verticalCenter
-              text: root.toast
-              wrapMode: Text.WordWrap
-              color: root.toastError ? root.urgentColor : root.contentForeground
-              font.family: root.contentFontFamily
-              font.pixelSize: Style.font.bodySmall
-            }
-            MouseArea {
-              anchors.fill: parent
-              enabled: root.undoAvailable && !root.toastError && !root.actionRunning
-              hoverEnabled: true
-              cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-              onClicked: root.undoLastRead()
             }
           }
 
@@ -5922,6 +5886,47 @@ Panel {
             font.family: root.contentFontFamily
             font.pixelSize: Style.font.caption
           }
+        }
+      }
+
+      // ---- Fixed toast overlay ----------------------------------------
+      Rectangle {
+        id: toastOverlay
+        objectName: "prToastOverlay"
+        visible: root.toast !== ""
+        z: 70
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.leftMargin: Style.space(10)
+        anchors.rightMargin: Style.space(10)
+        anchors.topMargin: Style.space(8)
+        height: toastText.implicitHeight + Style.space(12)
+        radius: Style.cornerRadius
+        color: Commons.Color.popups.background
+        border.width: 1
+        border.color: Util.alpha(root.toastError ? root.urgentColor : root.accentColor, 0.7)
+
+        Text {
+          id: toastText
+          textFormat: Text.PlainText
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.leftMargin: Style.space(10)
+          anchors.rightMargin: Style.space(10)
+          anchors.verticalCenter: parent.verticalCenter
+          text: root.toast
+          wrapMode: Text.WordWrap
+          color: root.toastError ? root.urgentColor : root.contentForeground
+          font.family: root.contentFontFamily
+          font.pixelSize: Style.font.bodySmall
+        }
+        MouseArea {
+          anchors.fill: parent
+          enabled: root.undoAvailable && !root.toastError && !root.actionRunning
+          hoverEnabled: true
+          cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+          onClicked: root.undoLastRead()
         }
       }
 

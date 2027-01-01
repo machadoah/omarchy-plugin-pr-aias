@@ -101,7 +101,7 @@ class SourcesTest(unittest.TestCase):
         self.assertIn('objectName: "prIssueActions"', panel)
         self.assertIn("component JustifiedButtonFlow", panel)
         self.assertIn("demoScenarioSetting", panel)
-        self.assertIn('"--launch"', panel)
+        self.assertIn('"--copy"', panel)
         self.assertIn("def launch_agent_prompt", (ROOT / "bin" / "prs-helper").read_text(encoding="utf-8"))
         self.assertEqual(manifest["barWidget"]["defaults"]["demoScenario"], "default")
         self.assertTrue((ROOT / ".agents" / "skills" / "update-projects-site" / "SKILL.md").is_file())
