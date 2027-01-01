@@ -6,7 +6,7 @@ pull requests/GitHub no Omarchy, fechando os eixos em que `robzolkos.github`,
 `karamble.omagihu`, `halmylyseas.github-status` e `viniciusfnery.github-inbox`
 estão à frente hoje.
 
-- **Atualizado em:** 31/12/2026
+- **Atualizado em:** 01/01/2027
 - **Base já entregue:** barra + painel completos (review requests/meus PRs/
   inbox/recentes), filtro/foco/ocultos/busca, ações confirmadas e ciclo do PR,
   threads de review, multi-conta/Enterprise/GitLab, docket, fluxo local,
@@ -26,7 +26,8 @@ estão à frente hoje.
 | P1 | Review e ciclo completo do PR | 9 | 9 |
 | P2 | Paridade estrutural e expansão | 7 | 7 |
 | P3 | Top 1: release, paridade, GitLab e qualidade | 20 | 20 |
-| **Total** | | **48** | **48** |
+| P4 | Paridade GitLab final e aprofundamento | 15 | 0 |
+| **Total** | | **63** | **48** |
 
 ---
 
@@ -681,6 +682,196 @@ estão à frente hoje.
 
 ---
 
+## P4 — paridade GitLab final e aprofundamento
+
+### P4.1 Finalizar a paridade com o GitLab
+
+- [ ] **P4.1.1 — Lista de arquivos e diff no detalhe do GitLab** (`M`)
+  - Depende: P3.4.1, P3.2.4.
+  - Área: `bin/prs-helper` (`cmd_detail_gitlab`, `cmd_file_diff`), `Model.js`,
+    `Panel.qml`, i18n, testes.
+  - Fazer: preencher `files`/`totalFiles`/`filesTruncated`/`additions`/
+    `deletions`/`changedFiles` do MR via API de changes/diffs do GitLab, com
+    limite/ordenação e caminhos Unicode; permitir clicar no arquivo no detalhe
+    GitLab e abrir a mesma janela de diff do GitHub (linhas, números, `j/k`,
+    `J/K`, comentário multi-linha quando aplicável).
+  - Aceite: detalhe GitLab devolve arquivos reais/limitados; `file-diff` GitLab
+    mostra patch e números de linha; demo cobre caminho com acento e MR grande;
+    testes fake de parsing/truncamento/erro.
+
+- [ ] **P4.1.2 — Comentário inline e multi-linha no GitLab** (`G`)
+  - Depende: P4.1.1.
+  - Área: `bin/prs-helper` (`inline-comment`), `Model.js`, `Panel.qml`, i18n,
+    testes.
+  - Fazer: criar discussão inline em arquivo/linha e em intervalo multi-linha
+    via API de discussões/positions do GitLab, validando path/linha/range/lado;
+    habilitar o compositor na janela de diff GitLab, com confirmação, erro sem
+    estado otimista e refresh de threads/contadores.
+  - Aceite: single-line e multi-line funcionam no fake `glab`; ranges inválidos
+    e caminhos Unicode cobertos; UI deixa de esconder/erro “not supported” no
+    comentário inline GitLab; demo bloqueado e testes de rollback.
+
+- [ ] **P4.1.3 — Paridade de review no GitLab: request changes, dismiss e approve com comentário** (`M`)
+  - Depende: P3.4.2.
+  - Área: helper, `Panel.qml`, i18n, testes.
+  - Fazer: definir e implementar equivalentes GitLab para pedir mudanças
+    (ex.: comentário + revogar aprovação quando aplicável, com rótulo claro),
+    dispensar/revogar review conforme API disponível, e aprovar com comentário
+    (comentário + approve); validar permissões, bloquear demo e mostrar
+    limitação explícita quando a API do GitLab não suportar.
+  - Aceite: ações disponíveis no detalhe GitLab respeitam capacidades; testes
+    fake de argv/endpoints, permissão, erro e demo; nenhuma mutation silenciosa.
+
+- [ ] **P4.1.4 — Issues no GitLab: detalhe e ações** (`M`)
+  - Depende: P3.3.1, P3.3.2.
+  - Área: helper (`issue-detail`, `issue-comment`, `issue-state`,
+    `issue-edit`), `Model.js`, `Panel.qml`, i18n, testes.
+  - Fazer: implementar detalhe de issue GitLab (título, estado, autor, descrição,
+    labels, assignees, comentários recentes) e ações confirmadas de comentar,
+    fechar/reabrir e adicionar/remover label/assignee; habilitar no painel para
+    itens de issue GitLab.
+  - Aceite: paridade de campos/limites/URLs/PlainText com GitHub; testes fake
+    de cada endpoint, validação, erro/demo e fluxo QML de issue GitLab.
+
+- [ ] **P4.1.5 — Inbox GitLab completa: mentions, assigned, filtros e operações** (`M`)
+  - Depende: P3.4.3, P3.3.3, P3.3.4.
+  - Área: helper (`fetch_gitlab_inbox`, mark-read/undo), `Model.js`,
+    `Panel.qml`, i18n, testes.
+  - Fazer: separar todos pendentes em notificações/menções/issues atribuídas
+    quando a API permitir (ou mapear reasons claramente), popular os contadores
+    e seções, aplicar filtros `y`/`t` e tokens `reason:`/`type:` ao GitLab,
+    suportar marcar todas como done/undo por conta e mostrar warning de
+    cobertura; respeitar docket/foco/ocultos/privacidade.
+  - Aceite: fixtures fake cobrindo 30+ todos, mentions/assigned, mark-read,
+    mark-all, undo e isolamento por host/conta; UI sem seções vazias quando
+    não houver dados e paridade de comportamento com GitHub no que a API
+    suporta.
+
+- [ ] **P4.1.6 — Multi-conta no mesmo host GitLab e troca estável de identidade** (`M`)
+  - Depende: P3.4.4.
+  - Área: helper (`read_gitlab_config_accounts`, `resolve_gitlab_identity`),
+    `Panel.qml`, `manifest.json`, READMEs, testes.
+  - Fazer: investigar/usar a config do `glab` para descobrir contas do mesmo
+    host (quando disponível) e alternar a identidade correta por conta/host;
+    persistir seleção, isolando cache/estado/policy/undo por conta; se o `glab`
+    não permitir múltiplas contas no mesmo host, detectar e explicar a
+    limitação na UI/README com fallback para host(s) configurado(s).
+  - Aceite: testes fake de config com múltiplas contas no mesmo host e hosts
+    distintos, troca de conta, caches separados, fallback explícito e nenhum
+    vazamento de estado entre identidades.
+
+- [ ] **P4.1.7 — GitLab Actions/pipelines no painel** (`M`)
+  - Depende: P3.2.1, P3.4.1.
+  - Área: helper (`extras`/novo comando), `Model.js`, `Panel.qml`, i18n,
+    testes.
+  - Fazer: listar pipelines/jobs recentes relevantes (MRs autorais/review e
+    projetos configurados) com status, ref/branch, duração e link validado;
+    oferecer retry/cancel confirmados (nos endpoints suportados), contadores no
+    rodapé/seção Actions e cache/isolamento por conta; degradar graciosamente
+    quando o token não tiver escopo.
+  - Aceite: fixtures fake de pipelines running/failed/passed, ações
+    confirmadas com endpoint/método corretos, demo bloqueado e testes de
+    modelo/helper/QML.
+
+- [ ] **P4.1.8 — GitLab insights e alertas de segurança (com fallback honesto)** (`M`)
+  - Depende: P3.2.2, P3.2.3, P3.4.4.
+  - Área: helper (`extras` GitLab), `Model.js`, `Panel.qml`, i18n, testes.
+  - Fazer: preencher o cartão de insights com projetos recentes/pipelines/
+    releases/commits disponíveis no GitLab e, quando a API/permissão permitir,
+    vulnerabilidades/alertas por severidade; quando não houver endpoint/escopo,
+    devolver `warning: not_supported` sem quebrar e explicar na UI/README.
+  - Aceite: `extras --platform gitlab` devolve dados reais normalizados ou
+    fallback explícito; heatmap/lista funcionam com dados GitLab; testes fake
+    de sucesso/parcial/403/404/demo.
+
+### P4.2 Aprofundar o que já existe
+
+- [ ] **P4.2.1 — Actions em detalhe: jobs, logs e rerun de falhos** (`M`)
+  - Depende: P3.2.1.
+  - Área: helper (`actions`/`extras`), `Model.js`, `Panel.qml`, i18n, testes.
+  - Fazer: ao abrir/selecionar um run, buscar jobs com nome/status/duração e
+    link de log validado; permitir rerun de jobs falhos (`--failed` quando
+    disponível) e filtros por workflow/estado; respeitar cache/rate limit,
+    limites e privacidade de repo privado.
+  - Aceite: testes fake de jobs/rerun-failed/logs/erros; UI mostra detalhe sem
+    poluir a lista principal; demo com run grande/estresse.
+
+- [ ] **P4.2.2 — Alertas de segurança com detalhe e ações** (`M`)
+  - Depende: P3.2.2.
+  - Área: helper (`extras`/ação de alerts), `Model.js`, `Panel.qml`, i18n,
+    testes.
+  - Fazer: detalhe do alerta (pacote/regra, severidade, estado, CVE/URL),
+    filtro por severidade/tipo/repo e ação confirmada de dismiss/reopen quando
+    a API permitir; manter somente leitura quando o token não tiver permissão;
+    agrupar por repo/severidade no contador.
+  - Aceite: testes fake de dismiss/reopen/permissão/erro/demo, limites e
+    privacidade; UI acessível por teclado/click e sem expor repo privado em
+    notificações.
+
+- [ ] **P4.2.3 — Issues mais profundas: timeline, paginação e seleção de labels/pessoas** (`M`)
+  - Depende: P3.3.1, P3.3.2.
+  - Área: helper (`issue-detail`/`issue-edit`), `Model.js`, `Panel.qml`, i18n,
+    testes.
+  - Fazer: paginar/buscar mais comentários e eventos da timeline (limites),
+    mostrar estado/razão de fechamento, oferecer picker com labels/assignees
+    existentes no repo (não só texto livre), ações de copiar link/abrir e
+    permitir reabrir/fechar com motivo quando suportado; manter PlainText e
+    privacidade.
+  - Aceite: fixtures de issue longa com 20+ comentários/timeline e labels
+    disponíveis; testes de paginação/limites/validação e QML de picker/ações;
+    labels/assignees atuais continuam funcionando.
+
+- [ ] **P4.2.4 — Insights mais ricos: heatmap interativo e filtros de repositório** (`M`)
+  - Depende: P3.2.3.
+  - Área: helper (`extras`), `Model.js`, `Panel.qml`, i18n, testes.
+  - Fazer: heatmap com seleção/inspeção por dia e totais por período (7/14/30
+    dias se disponível), busca/filtro de repos no cartão, abrir release/commit
+    com URL validada, indicar cache/última atualização e erro parcial sem
+    perder o último dado bom; manter custo de API separado do refresh normal.
+  - Aceite: testes de dados parciais/erro/cache e QML de teclado/click no
+    heatmap/filtro; demo `large-pr`/`stress` mostra 6 repos e 8 semanas sem
+    overflow.
+
+- [ ] **P4.2.5 — Inbox e notificações mais profundas** (`M`)
+  - Depende: P3.3.3, P3.3.4.
+  - Área: helper (`fetch_notifications`, mark-read), `Model.js`, `Panel.qml`,
+    i18n, testes.
+  - Fazer: paginar além de 30/50 notificações dentro de limite configurável,
+    suportar mais tipos de subject (release/security/discussion/check suite)
+    com fallback seguro, expor filtros de reason/tipo também no menu de
+    filtro (não só atalhos), agrupar por repo/owner e oferecer mute/unsubscribe
+    em lote; manter ETag/304 e privacidade.
+  - Aceite: fixtures com >50 notificações/tipos variados, paginação/dedupe,
+    filtros combinados com foco/ocultos/busca, testes de UI e fallback para
+    subject desconhecido.
+
+- [ ] **P4.2.6 — Relatório para agente e MCP cobrindo os novos recursos** (`M`)
+  - Depende: P2.5, P3.2, P3.3, P4.1.1.
+  - Área: helper (`agent-report`, `mcp-server`), `Model.js`, `Panel.qml`,
+    READMEs, testes.
+  - Fazer: incluir no relatório/MCP resumo sanitizado de issues, Actions,
+    alertas de segurança, insights e arquivos/diff (limites e defang mantidos),
+    expor tools read-only adicionais apenas se fizer sentido (`list_issues`,
+    `get_issues_report`, `get_actions`, `get_alerts`) e nunca mutations;
+    atualizar documentação de schema/limites.
+  - Aceite: testes de sanitização/limites/JSON/MCP initialize/tools/list/call
+    para os novos dados; nenhuma tool de escrita; relatório Markdown/JSON
+    continua compatível e limitado.
+
+- [ ] **P4.2.7 — QA visual/acessibilidade e performance dos fluxos profundos** (`M`)
+  - Depende: P3.5.1–P3.5.3, P4.1.1.
+  - Área: `tests/qml/*`, `tests/test_sources.py`, scripts de QA, READMEs.
+  - Fazer: ampliar o fluxo QML offscreen para diff/issue/insights/filtros
+    novos e adicionar checagens de acessibilidade/geometria (alvos, foco,
+    elide, sem overflow) nos cenários demo `large-pr`/`large-inbox`/`stress`;
+    medir tempo/tamanho de payload dos cenários grandes e registrar limites;
+    manter suíte determinística e CI verde.
+  - Aceite: suíte QML cobre os novos fluxos com ≥160 checks, testes estáticos
+    verificam manifest/i18n/skill, demo stress renderiza sem erros/overflow e
+    tempos ficam documentados.
+
+---
+
 ## Ordem recomendada (sprints)
 
 1. **Sprint 1 (P0.1 + P0.3.1/3.3):** `P0.1.1 → P0.1.2 → P0.1.3 → P0.1.4` + README EN
@@ -701,11 +892,17 @@ estão à frente hoje.
    mute/unsubscribe e testes QML de inbox/docket/settings/local.
 9. **Sprint 9 (P3.4 + P3.5.4):** GitLab completo, QA final, docs e release
    v0.4.0.
+10. **Sprint 10 (P4.1.1–P4.1.4):** arquivos/diff GitLab, comentário inline e
+    multi-linha, paridade de review e issues GitLab.
+11. **Sprint 11 (P4.1.5–P4.1.8):** inbox GitLab completa, multi-conta no mesmo
+    host, pipelines/Actions e insights/alertas com fallback.
+12. **Sprint 12 (P4.2.1–P4.2.7):** aprofundar Actions, alertas, issues,
+    insights, inbox, agente/MCP e QA visual/performance; release seguinte.
 
 ## Critério de pronto para “top 1”
 
-- [ ] Todos os itens **P0**, **P1**, **P2** e **P3** concluídos com testes verdes
-      e CI.
+- [ ] Todos os itens **P0**, **P1**, **P2**, **P3** e **P4** concluídos com
+      testes verdes e CI.
 - [ ] README EN + previews reais + release + CHANGELOG.
 - [ ] Marca PRaias consistente no manifest, READMEs, painel e previews.
 - [ ] Paridade de recursos com `robzolkos.github`, `github-status` e
