@@ -10,7 +10,6 @@ var DOCKET_DEFAULT_DUE_HOURS = 24
 var EVENT_KINDS = { review_request: true, ci_failed: true, ready: true }
 var ERROR_CODES = {
   gh_missing: true,
-  glab_missing: true,
   local_error: true,
   mcp_disabled: true,
   mcp_unauthorized: true,
@@ -77,19 +76,17 @@ function validHost(value) {
 }
 
 function defaultHostFor(platform) {
-  return platform === "gitlab" ? "gitlab.com" : "github.com"
+  return "github.com"
 }
 
 function validUrl(value, host, platform) {
-  var cleanHost = validHost(host) || defaultHostFor(platform)
+  var cleanHost = validHost(host) || "github.com"
   var url = String(value || "").trim()
   var prefix = "https://" + cleanHost + "/"
   if (url.indexOf(prefix) !== 0) return ""
   var rest = url.slice(prefix.length)
   if (rest.indexOf("..") >= 0) return ""
-  var pattern = platform === "gitlab"
-    ? /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\/-\/merge_requests\/[0-9]+$/
-    : /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\/pull\/[0-9]+$/
+  var pattern = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\/pull\/[0-9]+$/
   return pattern.test(rest) ? url : ""
 }
 
@@ -103,15 +100,13 @@ function validCheckUrl(value, host) {
 }
 
 function validItemUrl(value, host, platform) {
-  var cleanHost = validHost(host) || defaultHostFor(platform)
+  var cleanHost = validHost(host) || "github.com"
   var url = String(value || "").trim()
   var prefix = "https://" + cleanHost + "/"
   if (url.indexOf(prefix) !== 0) return ""
   var rest = url.slice(prefix.length)
   if (rest.indexOf("..") >= 0) return ""
-  var pattern = platform === "gitlab"
-    ? /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\/-\/(?:merge_requests|issues)\/[0-9]+$/
-    : /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\/(?:pull|issues|releases|discussions|check-suites)\/[0-9]+$/
+  var pattern = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\/(?:pull|issues|releases|discussions|check-suites)\/[0-9]+$/
   return pattern.test(rest) ? url : ""
 }
 
@@ -328,19 +323,18 @@ function normalizeAccounts(raw) {
   for (var i = 0; i < list.length; i++) {
     var entry = list[i]
     if (!entry || typeof entry !== "object") continue
-    var platform = String(entry.platform || "") === "gitlab" ? "gitlab" : "github"
     var rawHost = entry.host
     var host = rawHost === undefined || rawHost === null || rawHost === ""
-      ? defaultHostFor(platform)
+      ? "github.com"
       : validHost(rawHost)
     if (!host) continue
     var login = clip(entry.login, 100)
     if (!login) continue
-    var key = platform + "/" + host + "/" + login.toLowerCase()
+    var key = host + "/" + login.toLowerCase()
     if (seen[key]) continue
     seen[key] = true
     out.push({
-      platform: platform,
+      platform: "github",
       host: host,
       login: login,
       active: entry.active === true
@@ -367,8 +361,8 @@ function parseList(raw) {
       retrySeconds: toIntClamped(doc.retrySeconds, 0, 86400, 0)
     }
   }
-  var platform = String(doc.platform || "") === "gitlab" ? "gitlab" : "github"
-  var host = validHost(doc.host) || defaultHostFor(platform)
+  var platform = "github"
+  var host = validHost(doc.host) || "github.com"
   var authored = normalizeList(doc.authored, host, platform)
   var reviews = normalizeList(doc.reviewRequests, host, platform)
   var recent = normalizeRecentList(doc.recent, host, platform)
@@ -531,8 +525,8 @@ function parseExtras(raw, host, platform) {
       message: clip(doc.message, 240)
     }
   }
-  var cleanPlatform = String(doc.platform || platform || "") === "gitlab" ? "gitlab" : "github"
-  var cleanHost = validHost(doc.host) || validHost(host) || defaultHostFor(cleanPlatform)
+  var cleanPlatform = "github"
+  var cleanHost = validHost(doc.host) || validHost(host) || "github.com"
   var actions = []
   var rawActions = doc.actions && typeof doc.actions === "object" ? toArray(doc.actions.items) : []
   for (var a = 0; a < rawActions.length && actions.length < 12; a++) {
@@ -639,8 +633,8 @@ function parseFileDiff(raw) {
 
 function normalizeIssue(raw, host, platform) {
   if (!raw || typeof raw !== "object") return null
-  var cleanPlatform = (platform || raw.platform) === "gitlab" ? "gitlab" : "github"
-  var cleanHost = validHost(host) || validHost(raw.host) || defaultHostFor(cleanPlatform)
+  var cleanPlatform = "github"
+  var cleanHost = validHost(host) || validHost(raw.host) || "github.com"
   var repo = validRepo(raw.repo)
   var number = toInt(raw.number, 0)
   var url = validItemUrl(raw.url, cleanHost, cleanPlatform)
@@ -743,8 +737,8 @@ function parseIssue(raw) {
 
 function normalizeDetail(raw, host, platform) {
   if (!raw || typeof raw !== "object") return null
-  var cleanPlatform = (platform || raw.platform) === "gitlab" ? "gitlab" : "github"
-  var cleanHost = validHost(host) || validHost(raw.host) || defaultHostFor(cleanPlatform)
+  var cleanPlatform = "github"
+  var cleanHost = validHost(host) || validHost(raw.host) || "github.com"
   var repo = validRepo(raw.repo)
   var number = toInt(raw.number, 0)
   var url = validUrl(raw.url, cleanHost, cleanPlatform)
@@ -976,9 +970,9 @@ function parseDetail(raw) {
       message: clip(doc.message, 240)
     }
   }
-  var detailPlatform = doc.pr && typeof doc.pr === "object" && doc.pr.platform === "gitlab" ? "gitlab" : "github"
+  var detailPlatform = "github"
   var detailHost = doc.pr && typeof doc.pr === "object"
-    ? (validHost(doc.pr.host) || defaultHostFor(detailPlatform))
+    ? (validHost(doc.pr.host) || "github.com")
     : "github.com"
   var pr = normalizeDetail(doc.pr, detailHost, detailPlatform)
   if (!pr) return { ok: false, error: "api_error", message: "" }
@@ -1075,7 +1069,7 @@ function parseActionDetail(raw) {
   return {
     ok: true,
     detail: {
-      platform: src.platform === "gitlab" ? "gitlab" : "github",
+      platform: "github",
       host: validHost(src.host) || "github.com",
       repo: validRepo(src.repo),
       runId: toInt(src.runId, 0),

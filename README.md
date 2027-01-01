@@ -4,14 +4,13 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status: beta](https://img.shields.io/badge/status-beta-orange.svg)](https://github.com/machadoah/omarchy-plugin-pr-aias/issues)
 
-> **Beta:** PRaias is under active development (0.4.x). Core flows are covered by
+> **Beta:** PRaias is under active development (0.5.x). Core flows are covered by
 > automated tests, but expect occasional bugs and breaking changes before 1.0.
 > Please report issues at <https://github.com/machadoah/omarchy-plugin-pr-aias/issues>.
 
-Your GitHub pull requests and GitLab merge requests in the Omarchy bar: authored
-PRs/MRs and review requests with CI/review status, persistent owner filter,
-focus/hidden rules, live search, on-demand details and confirm-first merge,
-close and approve actions.
+Your GitHub pull requests in the Omarchy bar: authored PRs and review requests
+with CI/review status, persistent owner filter, focus/hidden rules, live search,
+on-demand details and confirm-first merge, close and approve actions.
 
 Authentication uses the GitHub CLI (`gh`) login you already have. No token is
 configured, read, stored or passed as an argument.
@@ -35,44 +34,23 @@ configured, read, stored or passed as an argument.
 - **Multi-account & GitHub Enterprise**: configure `host` (HTTPS hostname
   without scheme/path/port; default `github.com`) and `account` (empty = active
   `gh` account on that host), or click the account button in the panel header
-  to cycle all identities returned by `gh auth status --json hosts` (plus the
-  active GitLab account) and persist the choice. Authenticate extra hosts or
+  to cycle all identities returned by `gh auth status --json hosts` and persist
+  the choice. Authenticate extra hosts or
   accounts with `gh auth login --hostname <host>`. GraphQL/REST calls target
   the selected host, PR actions use `HOST/OWNER/REPO`, and canonical links,
   check links, notification subjects and `open`/`copy` URLs are validated per
   host. Cache, event state, policy and inbox undo files are isolated per
   host+account.
-- **GitLab (optional)**: set `platform` to `gitlab` (or cycle it in the panel
-  account selector) with `glab auth login` configured. Lists authored merge
-  requests and reviewer requests via `glab api`, summarizes the head pipeline
-  and maps pipeline jobs to named checks in the detail view; supports detail
-  (description, branches, labels, assignees, reviewers, sha), **merge** (pinned
-  to `sha`, optional squash, auto-merge and branch removal), **close**,
-  **reopen**, **approve**/revoke approval, **comment**, **edit** title/body/
-  labels/assignees/reviewers, draft/ready, review discussions (list, reply,
-  resolve/reopen), pending todos as inbox notifications (mark read/undo), recent
-  merged/closed MRs, custom extra query parameters (`--authored-query` /
-  `--review-query`, e.g. `labels=bug&milestone=v1`), desktop events and multiple
-  configured GitLab hosts/accounts discovered from `glab` config. Nested project
-  paths are supported. GitLab also lists MR files/diffs, supports single and
-  multi-line inline comments, request changes/dismiss/approve with comment,
-  issue detail/actions, classified inbox todos (notifications/mentions/
-  assigned), pipeline Actions with retry/cancel and insights/vulnerability
-  alerts when the token allows it. GitLab has one `glab` token per host;
-  multiple hosts/accounts from `glab` config work with isolated caches, while
-  switching accounts on the same host returns an explicit limitation. Demo mode
-  always uses GitHub.
 - **Actions, security alerts and repo insights**: `v` opens an on-demand
   insights card (recent repositories, latest release/commit, filterable list
   and a clickable 14-day contribution heatmap) loaded by a separate cached
   `extras` command, so the normal list refresh is not inflated. The list also
-  gets an **Actions** section with recent workflow runs/pipelines (open URL,
-  `A` rerun or `x` cancel after confirmation; Enter opens job details with
-  per-job log links and rerun-failed) and a **Security alerts** section
-  summarizing open Dependabot, code-scanning, secret-scanning and GitLab
-  vulnerability findings by severity, with alert detail and confirm-first
-  dismiss/reopen on GitHub. Filter/focus/hidden rules and private-repo privacy
-  are respected.
+  gets an **Actions** section with recent workflow runs (open URL, `A` rerun or
+  `x` cancel after confirmation; Enter opens job details with per-job log links
+  and rerun-failed) and a **Security alerts** section summarizing open
+  Dependabot, code-scanning and secret-scanning alerts by severity, with alert
+  detail and confirm-first dismiss/reopen. Filter/focus/hidden rules and
+  private-repo privacy are respected.
 - **Inline review**: click a file in the detail view (or press `I` / **View
   changes**) to open a diff overlay with the file patch and line numbers. Select
   a line (`j/k` or click) and press `Enter`/`I` (or double-click) to post a
@@ -83,7 +61,7 @@ configured, read, stored or passed as an argument.
 - **Issues and inbox actions**: assigned/mentioned issues open a detail view
   (body, labels, assignees, state reason, recent comments and timeline) with
   confirm-first comment, close/reopen and label/assignee add/remove actions
-  using available repo options; works on GitHub and GitLab. Notifications
+  using available repo options. Notifications
   expose reason/type/age, include Release/Discussion/CheckSuite subjects with
   safe fallback, paginate up to 100 items and can be filtered with `y`
   (reason), `t` (type), the filter menu or search tokens `reason:`/`type:`;
@@ -102,7 +80,7 @@ configured, read, stored or passed as an argument.
 - **Optional read-only MCP server**: `bin/prs-helper mcp-server` is off by
   default (`mcpEnabled` setting is `false`; it also requires `--enable` or
   `OMARCHY_PRS_MCP_ENABLED=1`) and requires its own local token
-  (`--token`/`OMARCHY_PRS_MCP_TOKEN`, 16–200 chars, never the `gh`/`glab`
+  (`--token`/`OMARCHY_PRS_MCP_TOKEN`, 16–200 chars, never the `gh`
   token). It speaks newline-delimited JSON-RPC over stdio and exposes only
   read-only `list_prs`, `get_pr_report`, `list_issues`, `get_actions`, `get_alerts` and `get_insights` tools returning bounded, sanitized
   untrusted-data payloads; no merge/close/approve/comment/edit/write tool is
@@ -125,7 +103,7 @@ configured, read, stored or passed as an argument.
   default 24h), and sort by review clock (`clock`). Press `z` to snooze/drain
   the selected PR until its `updatedAt` or head SHA changes, and `Z` to restore
   all snoozed PRs for the account. Snoozed state lives per
-  platform/host/account in `docket-<key>.json` and is applied to fresh, cached
+  host/account in `docket-<key>.json` and is applied to fresh, cached
   and stale lists; snoozed PRs disappear from sections, bar count and
   notifications, and come back automatically when they change. Overdue/snoozed
   counts appear only in the panel footer, never as extra bar pollution.
@@ -226,7 +204,7 @@ configured, read, stored or passed as an argument.
   Numbers and dates use `Commons.I18n.formatNumber`/`formatLocale`. In
   right-to-left languages the layout mirrors via
   `LayoutMirroring.enabled: Commons.I18n.rightToLeft`, and Back, branch and
-  confirm-hint arrows are flipped. All GitHub/GitLab text is rendered as
+  confirm-hint arrows are flipped. All repository text is rendered as
   `PlainText` and URLs/arguments are validated.
 - **Demo mode** (`demoMode` setting or helper `--demo`): built-in fictional PRs
   covering failing/running/passing/draft/private/conflict cases, with every
@@ -241,10 +219,8 @@ configured, read, stored or passed as an argument.
 ## Requirements
 
 - Omarchy with shell plugin support (Quickshell / `qs.Ui` / `qs.Commons`).
-- [GitHub CLI](https://cli.github.com) signed in: `gh auth login` for GitHub.
-- Optional [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`) signed in
-  (`glab auth login`, or `glab auth login --hostname <host>`) for GitLab;
-  `glab api` must support the `reviewer_username` merge request filter.
+- [GitHub CLI](https://cli.github.com) signed in: `gh auth login` for GitHub
+  (or `gh auth login --hostname <host>` for GitHub Enterprise).
 - `python3` (standard library only) for the helper; `git` for the optional
   local workflow.
 - `wl-copy` (copy link) and `xdg-open` or `omarchy-launch-webapp` (open PRs),
@@ -339,8 +315,7 @@ Settings > Plugins:
 | `openLinks` | `browser` | `browser` (xdg-open) or `webapp` (omarchy-launch-webapp). |
 | `maxItems` | `50` | Max PRs fetched per section (10–300, paginated in batches of 100). |
 | `filterOwner` | `""` | Selected owner filter; empty means all. Updated by the panel. |
-| `platform` | `github` | `github` (via `gh`) or `gitlab` (via `glab`). Updated by the panel account selector. |
-| `host` | `github.com` | GitHub/GitLab hostname (HTTPS, no scheme/path/port), e.g. `ghe.example.com` or `gitlab.example.com`; GitLab defaults to `gitlab.com`. Authenticate with `gh auth login --hostname <host>` or `glab auth login --hostname <host>` first. |
+| `host` | `github.com` | GitHub hostname (HTTPS, no scheme/path/port), e.g. `ghe.example.com`. Authenticate with `gh auth login --hostname <host>` first. |
 | `account` | `""` | Login to use on the selected host; empty uses the active `gh` account. Updated by the panel account/host selector. |
 | `sortBy` | `status` | `status`, `date`, `updated`, `age` or `clock` (oldest waiting first). Cycle with `s`. |
 | `docketDueHours` | `24` | Review requests waiting longer than this many hours (1–720) are marked overdue in the docket view. |
@@ -418,7 +393,7 @@ by argv without a shell:
   with validated thread IDs and reply body limits (≤2000 chars, required).
 - `thread-detail --repo --number --thread-id`: returns the full review thread
   (metadata, up to 50 comments of ≤2000 chars and diff hunk context around its
-  line) for the full thread overlay on GitHub and GitLab.
+  line) for the full thread overlay.
 - `mark-read --thread-id ID --confirm` / `mark-all-read --confirm`:
   `PATCH /notifications/threads/{id}` / `PUT /notifications`, never without
   confirmation; `undo-read --thread-id ID|all` only restores locally from the
@@ -428,12 +403,12 @@ by argv without a shell:
   filters matching PRs and drops the entry when `updatedAt` or `headSha`
   changes.
 - `open` / `copy`: launch/copy only URLs validated against the selected host
-  and platform (`https://<host>/.../pull/...`, `.../-/merge_requests/...`,
-  `.../-/issues/...`).
+  (`https://<host>/.../pull/...`, `.../issues/...`,
+  `.../releases/...`, `.../discussions/...`, `.../check-suites/...`).
 - `copy-ref`: copy `owner/repo#number` (validated repo/number).
 - `agent-report --repo --number --format markdown|json [--copy]`: bounded,
   sanitized untrusted-data report; `--copy` copies via `wl-copy`.
-- `mcp-server --enable --token TOKEN` (`--host`/`--account`/`--platform`):
+- `mcp-server --enable --token TOKEN` (`--host`/`--account`):
   optional read-only stdio MCP server; disabled unless explicitly enabled and
   given its own validated local token; exposes only `list_prs`, `get_pr_report`, `list_issues`, `get_actions`, `get_alerts` and
   `get_insights` with sanitized bounded payloads.
@@ -444,26 +419,19 @@ by argv without a shell:
   `.git/config`; run `git fetch`/`git checkout` or `git worktree add -b pr-N`
   without a shell or force/reset; refuse dirty checkout for branch checkout;
   launch the editor with the directory as its only argument.
-- `--platform github|gitlab` (default `github`) and `--host HOST` /
-  `--account LOGIN`: every command accepts these identity flags (defaults:
-  `github.com` or `gitlab.com`, active account). GitHub GraphQL/REST calls
-  receive `--hostname HOST`; PR actions receive `--repo HOST/OWNER/REPO`
-  (omitted for github.com to keep existing argv); selecting a non-active
-  account on a host runs `gh auth switch --hostname HOST --user LOGIN` first.
-  GitLab runs `glab api` with `GITLAB_HOST=HOST`; `user` identifies the active
-  account, `merge_requests` lists authored/reviewer MRs, `projects/<encoded>/
-  merge_requests/<iid>` + pipeline `/jobs` power detail/checks, and merge/
-  close/reopen/approve/comment use the GitLab REST endpoints.
+- `--host HOST` / `--account LOGIN`: every command accepts these identity flags
+  (defaults: `github.com`, active account). GraphQL/REST calls receive
+  `--hostname HOST`; PR actions receive `--repo HOST/OWNER/REPO` (omitted for
+  github.com to keep existing argv); selecting a non-active account on a host
+  runs `gh auth switch --hostname HOST --user LOGIN` first.
 
 Cache, event state, inbox undo and backoff policy live in
 `~/.cache/omarchy-prs/` (directory `700`, files `600`) separated by host and
 `gh` account (`cache-<login>.json`, `state-<login>.json`,
 `policy-<login>.json`, `inbox-<login>.json` on github.com;
 `cache-<host>_<login>.json` and matching `state-`/`policy-`/`inbox-` files on
-Enterprise hosts; `cache-gitlab_<host>_<login>.json` and
-`policy-gitlab_<host>_<login>.json` for GitLab; snoozed PRs live in
-`docket-<key>.json` using the same per-account key, including
-`docket-gitlab_<host>_<login>.json`). The account list comes from
+Enterprise hosts; snoozed PRs live in `docket-<key>.json` using the same
+per-account key). The account list comes from
 `gh auth status --json hosts`; no token is read or stored. A short fresh cache
 avoids duplicate requests across monitors. Events are emitted only by the
 request that advances the state, so notifications do not repeat.
@@ -476,13 +444,7 @@ support issue/PR subjects; unsupported subjects are dropped from the inbox
 payload. Local workflow requires the repository to be cloned under
 one of the `localRoot` directories first (no auto-clone; symlinked checkouts
 are skipped; worktrees go under the first directory) and the editor setting
-cannot include arguments. GitLab supports one `glab` token per configured host
-and discovers extra hosts/accounts from `glab` config; switching between them
-uses isolated cache/state files. MRs authored by you, reviewer requests, head
-pipeline/job checks, merge/close/reopen/approve/unapprove/comment, title/body/
-label/assignee/reviewer edits, draft/ready, review discussions, pending todos
-and recent merged/closed MRs are supported; request changes, inline comments
-and dismiss-review remain GitHub-only. Demo mode always uses `github.com`.
+cannot include arguments.
 
 Failures and rate limits use progressive backoff (1m → 2m → 4m… capped at 15m)
 and read `Retry-After`/`X-RateLimit-Reset` from `gh api --include` plus the
@@ -499,8 +461,8 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 92 unit/integration tests: helper contract tests against fake
-`gh`/`glab` binaries on `PATH`, pure model tests in Node, and static
+The suite has 86 unit/integration tests: helper contract tests against fake
+`gh` binaries on `PATH`, pure model tests in Node, and static
 source/i18n/manifest checks. It also runs an offscreen Quickshell QML flow test
 (`tests/qml`, 176 checks) that drives the real `PanelKeyCatcher` with demo data
 — no real API calls — covering list/filter/settings/pin, detail/review/cycle,

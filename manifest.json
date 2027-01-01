@@ -2,20 +2,19 @@
   "schemaVersion": 1,
   "id": "io.github.machadoah.omarchy-plugin-pr-aias",
   "name": "PRaias",
-  "version": "0.4.9",
+  "version": "0.5.0",
   "author": "machadoah",
   "license": "MIT",
   "homepage": "https://github.com/machadoah/omarchy-plugin-pr-aias",
   "repository": "https://github.com/machadoah/omarchy-plugin-pr-aias",
-  "description": "Beta - PRaias: GitHub pull requests and GitLab merge requests in the Omarchy bar with reviews, full thread view, CI checks, issues, inbox, Actions, alerts, insights, local checkout, agent report and confirm-first actions. Uses your existing gh or glab CLI login.",
+  "description": "Beta - PRaias: GitHub pull requests in the Omarchy bar with reviews, full thread view, CI checks, issues, inbox, Actions, alerts, insights, local checkout, agent report and confirm-first actions. Uses your existing gh CLI login.",
   "keywords": [
     "github",
     "pull-requests",
     "prs",
     "reviews",
     "ci",
-    "merge",
-    "gitlab"
+    "merge"
   ],
   "kinds": [
     "bar-widget"
@@ -49,7 +48,6 @@
       "openLinks": "browser",
       "maxItems": 50,
       "filterOwner": "",
-      "platform": "github",
       "host": "github.com",
       "account": "",
       "sortBy": "status",
@@ -161,17 +159,6 @@
         "label": "Owner filter",
         "description": "Repository owner selected with the panel filter. Empty means all owners; the panel updates this when you pick a filter.",
         "defaultValue": ""
-      },
-      {
-        "key": "platform",
-        "type": "enum",
-        "label": "Platform",
-        "description": "GitHub (via gh) or GitLab (via glab). Switching in the panel account selector updates this together with host and account.",
-        "options": [
-          "github",
-          "gitlab"
-        ],
-        "defaultValue": "github"
       },
       {
         "key": "host",
@@ -301,7 +288,7 @@
         "key": "mcpEnabled",
         "type": "boolean",
         "label": "Local MCP server (read-only)",
-        "description": "Documented switch for the optional read-only local MCP server. The server is off by default; it also requires launching bin/prs-helper mcp-server with --enable (or OMARCHY_PRS_MCP_ENABLED=1) and its own local token (--token or OMARCHY_PRS_MCP_TOKEN), never the gh/glab token. It exposes only list_prs and get_pr_report.",
+        "description": "Documented switch for the optional read-only local MCP server. The server is off by default; it also requires launching bin/prs-helper mcp-server with --enable (or OMARCHY_PRS_MCP_ENABLED=1) and its own local token (--token or OMARCHY_PRS_MCP_TOKEN), never the gh token. It exposes only list_prs and get_pr_report.",
         "defaultValue": false
       },
       {

@@ -5,7 +5,7 @@ import qs.Commons
 import "plugin" as PRs
 
 // Offscreen keyboard/navigation flow for the real Panel.qml. Every helper
-// invocation runs in demo mode (no GitHub/GitLab traffic, no credentials);
+// invocation runs in demo mode (no GitHub traffic, no credentials);
 // key events are delivered through the real PanelKeyCatcher signals.
 ShellRoot {
   id: shellRoot

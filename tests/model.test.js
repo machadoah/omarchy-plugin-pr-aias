@@ -675,69 +675,6 @@ test("hosts scope URLs and multi-account metadata", () => {
   assert.equal(detail.pr.checkItems[1].url, "")
 })
 
-test("GitLab platform validates merge request URLs and accounts", () => {
-  assert.equal(M.validRepo("group/project"), "group/project")
-  assert.equal(M.validRepo("group/sub/project"), "group/sub/project")
-  assert.equal(M.validUrl("https://gitlab.com/group/project/-/merge_requests/5", "gitlab.com", "gitlab"), "https://gitlab.com/group/project/-/merge_requests/5")
-  assert.equal(M.validUrl("https://gitlab.com/group/sub/project/-/merge_requests/5", "gitlab.com", "gitlab"), "https://gitlab.com/group/sub/project/-/merge_requests/5")
-  assert.equal(M.validUrl("https://github.com/group/project/pull/5", "gitlab.com", "gitlab"), "")
-  assert.equal(M.validUrl("https://gitlab.com/group/project/-/merge_requests/5"), "")
-  assert.equal(M.validItemUrl("https://gitlab.com/group/project/-/issues/3", "gitlab.com", "gitlab"), "https://gitlab.com/group/project/-/issues/3")
-  assert.equal(M.validItemUrl("https://github.com/group/project/pull/5", "gitlab.com", "gitlab"), "")
-
-  const parsed = M.parseList(JSON.stringify({
-    ok: true,
-    platform: "gitlab",
-    host: "gitlab.com",
-    account: "gluser",
-    viewer: "gluser",
-    accounts: [
-      { platform: "gitlab", host: "gitlab.com", login: "gluser", active: true },
-      { platform: "github", host: "github.com", login: "alice", active: true }
-    ],
-    authored: [
-      { repo: "group/project", number: 5, title: "MR", url: "https://gitlab.com/group/project/-/merge_requests/5", checks: { state: "failure", failed: 1, total: 1 } },
-      { repo: "group/project", number: 6, title: "Wrong host", url: "https://github.com/group/project/pull/6" }
-    ],
-    reviewRequests: []
-  }))
-  assert.equal(parsed.ok, true)
-  assert.equal(parsed.data.platform, "gitlab")
-  assert.equal(parsed.data.host, "gitlab.com")
-  assert.equal(parsed.data.account, "gluser")
-  assert.deepEqual(parsed.data.accounts, [
-    { platform: "gitlab", host: "gitlab.com", login: "gluser", active: true },
-    { platform: "github", host: "github.com", login: "alice", active: true }
-  ])
-  assert.deepEqual(parsed.data.authored.map(item => item.number), [5])
-  assert.equal(parsed.data.authored[0].checks.state, "failure")
-
-  const detail = M.parseDetail(JSON.stringify({
-    ok: true,
-    pr: {
-      platform: "gitlab",
-      host: "gitlab.com",
-      repo: "group/project",
-      number: 5,
-      title: "MR",
-      url: "https://gitlab.com/group/project/-/merge_requests/5",
-      checks: {
-        state: "failure", passed: 1, failed: 1, total: 2,
-        items: [
-          { name: "test", state: "passed", raw: "success", url: "https://gitlab.com/group/project/-/jobs/1" },
-          { name: "lint", state: "failed", raw: "failed", url: "https://github.com/group/project/-/jobs/2" }
-        ]
-      }
-    }
-  }))
-  assert.equal(detail.ok, true)
-  assert.equal(detail.pr.platform, "gitlab")
-  assert.equal(detail.pr.host, "gitlab.com")
-  assert.equal(detail.pr.url, "https://gitlab.com/group/project/-/merge_requests/5")
-  assert.equal(detail.pr.checkItems[0].url, "https://gitlab.com/group/project/-/jobs/1")
-  assert.equal(detail.pr.checkItems[1].url, "")
-})
-
 test("docket clock marks overdue review requests and snoozed state is inert for the bar", () => {
   const now = "2026-12-30T12:00:00Z"
   const reviewOld = pr({ number: 1, createdAt: "2026-12-29T10:00:00Z", updatedAt: "2026-12-30T11:00:00Z" })

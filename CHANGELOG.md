@@ -3,6 +3,24 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.5.0] - 2026-01-01
+
+### Removed
+
+- Removed all GitLab / `glab` support, settings, helper commands, API
+  integration, UI actions, i18n strings, docs and tests. PRaias is now
+  GitHub-only, using the existing `gh` login (including GitHub Enterprise and
+  multiple accounts).
+
+### Changed
+
+- Simplified account identity to GitHub hosts/accounts only; removed the
+  `platform` setting and `--platform` helper flag.
+- Refreshed the marketplace preview and documentation for the GitHub-only
+  plugin; test suite is now 86 tests (44 helper, 34 model, 8 static) plus 176
+  QML checks.
+
+
 ## [0.4.9] - 2026-01-01
 
 ### Changed
@@ -43,7 +61,7 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   wrapped body; up to 50 comments, 2000 chars each). The overlay offers
   Resolve/Reopen, Reply, Open, Copy link and Refresh actions, plus `r` refresh,
   `s` resolve/reopen, `y` reply, `o` open, `c` copy and `v`/`Esc` close. Works on
-  GitHub, GitLab and demo mode.
+  GitHub and demo mode.
 - New helper command `thread-detail --repo --number --thread-id` returning the
   thread metadata, all comments and a bounded diff hunk around its line; new
   `parseThreadDetail` model parser. The demo threaded PR now includes a
@@ -51,7 +69,7 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 
 ### Tests
 
-- Helper coverage for GitHub, GitLab and demo thread detail (long bodies,
+- Helper coverage for GitHub and demo thread detail (long bodies,
   hunk context, validation, not-found); model parser test; QML flow checks the
   eye button, overlay, comment cards, code context and `v`/`s`/Esc shortcuts.
 
@@ -117,15 +135,6 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 
 ### Added
 
-- **GitLab parity**: MR files/diff in detail (Unicode paths), single and
-  multi-line inline comments via discussions/line_range, request changes
-  (comment + unapprove), dismiss/approve with comment, issue detail and actions
-  (comment/close/reopen/labels/assignees), classified inbox todos
-  (notifications/mentions/assigned) with mark-read/all/undo and filters,
-  pipeline Actions with retry/cancel, recent projects/releases/commits and
-  vulnerability findings with honest `not_supported` fallback. Multiple GitLab
-  hosts/accounts from glab config have isolated caches; same-host account
-  mismatch returns an explicit one-token-per-host limitation.
 - **Deeper GitHub features**: action detail overlay with jobs/log links and
   confirm-first rerun of failed jobs; alert overlay with dismiss/reopen
   (Dependabot/code scanning/secret scanning); issue timeline/stateReason,
@@ -149,7 +158,7 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   (and `OMARCHY_PRS_DEMO_SCENARIO`): `default`, `large-pr` (50 visible files,
   137 total, 12 threads, 8-hunk 360-line diff with Unicode paths), `large-inbox`
   (30 notifications, 15 mentions, 15 assigned issues, 20 recent), `enterprise`
-  (GitHub Enterprise host, multiple GitHub/GitLab accounts, rewritten URLs) and
+  (GitHub Enterprise host, multiple GitHub accounts, rewritten URLs) and
   `stress` (60 PRs, 40 reviews, large PR, large inbox, 12 actions, 20 alerts,
   6 repos, 8-week contribution heatmap). Demo mode settings can switch the
   scenario live.
@@ -194,7 +203,7 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   changes**) opens a dedicated window with the file patch, old/new line
   numbers and add/delete coloring; select a line (`j/k` or click) and press
   `Enter`/`I` or double-click to post a line-anchored inline comment. Helper
-  command `file-diff` fetches GitHub PR files patches (and GitLab MR changes)
+  command `file-diff` fetches GitHub PR file patches
   with validation, line limits and demo fixtures; Model `parseFileDiff`
   normalizes the lines.
 
@@ -236,11 +245,6 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   assignee add/remove actions; enriched inbox display/filters (`y` reason,
   `t` type, `reason:`/`type:` search tokens) and notification mute/
   unsubscribe (`U`) with confirmation and local undo.
-- GitLab parity expansion: title/body/label/assignee/reviewer edits, draft/
-  ready, revoke approval, review discussions list/reply/resolve/reopen,
-  pending todos as inbox with mark-read/undo, recent merged/closed MRs, custom
-  query parameters, desktop events and multi-host/account discovery from glab
-  config with isolated cache/state.
 - Offscreen QML flow expanded to 136 checks covering detail/review/cycle,
   inline/dismiss/approve composers, issue detail/actions, inbox filters/undo,
   actions/alerts/insights, docket and layout/accessibility invariants.
@@ -316,20 +320,6 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   github.com, `<host>_<login>` on Enterprise), and selecting another account
   on the same host switches `gh`'s active account via `gh auth switch` (no
   token is read or stored). Demo mode stays on github.com.
-- GitLab (`glab`) as a second platform (first version): new `platform`
-  setting (`github`/`gitlab`, default `github`); every helper command accepts
-  `--platform` and the panel selector cycles platforms and accounts. GitLab
-  uses `glab api` for authored merge requests (`scope=created_by_me`) and
-  review requests (`reviewer_username`), head pipeline/job checks, MR detail
-  (description, labels, assignees, reviewers, branches, sha) and
-  merge/close/reopen/approve/comment actions; merge pins `sha` and supports
-  squash, auto-merge (`merge_when_pipeline_succeeds`) and branch removal.
-  GitLab cache/policy is isolated as `gitlab_<host>_<login>`; URLs are
-  validated for GitLab `/-/merge_requests/` and `/-/issues/`, nested project
-  paths are supported, and missing `glab` reports `glab_missing`. Unsupported
-  GitLab actions (request changes, edits, review threads, inbox, ready/draft)
-  are hidden in the panel and rejected clearly by the helper. Demo mode stays
-  on GitHub.
 - Docket-style prioritization: review requests show waiting age and an
   `overdue` marker against the new `docketDueHours` setting (default 24h);
   authored PRs are labelled as waiting on others; new `clock` sort orders by
@@ -337,12 +327,12 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   bar badge or active state. `z` snoozes/drains the selected PR until its
   `updatedAt` or head SHA changes, `Z` restores all snoozed PRs; helper
   commands `docket-drain`/`docket-undrain` persist per-account state in
-  `docket-<key>.json` (including GitLab), filter cached and fresh lists, prune
+  `docket-<key>.json`, filter cached and fresh lists, prune
   the drain when the PR changes and compute events on the filtered list.
 - Local workflow: new `localRoot` (default `~/Projects`) and `localEditor`
   (default `omarchy-launch-editor`) settings; detail detects a matching local
   git checkout by parsing `.git/config` remote URLs for the selected host/repo
-  (GitHub/GitLab) and shows clean/dirty state. Detail adds **Copy ref**
+  and shows clean/dirty state. Detail adds **Copy ref**
   (`g`, copies `owner/repo#number`), **Open local** (`l`), **Checkout branch**
   (`L`) and **Create worktree** (`w`, branch `pr-<number>` under
   `<root>/<repo>-pr-<number>`), each behind confirmation; helper commands
@@ -360,7 +350,7 @@ All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
   checks, labels and threads; `--copy` copies it via `wl-copy`.
 - Optional local **read-only MCP server** (`mcp-server`, off by default via
   `mcpEnabled: false` plus `--enable`/`OMARCHY_PRS_MCP_ENABLED=1` and its own
-  validated local token `--token`/`OMARCHY_PRS_MCP_TOKEN`, never gh/glab
+  validated local token `--token`/`OMARCHY_PRS_MCP_TOKEN`, never gh
   tokens): stdio newline-delimited JSON-RPC exposing only `list_prs` and
   `get_pr_report`, both sanitized/bounded; write operations are not exposed.
 - Expanded i18n: full Spanish catalog (`i18n/es.json`) alongside English and

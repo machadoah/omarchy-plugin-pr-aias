@@ -25,7 +25,6 @@ Run this workflow after **any** change that a user can notice:
 - new/removed/renamed feature, keybinding, setting, helper command or action;
 - UI/UX/layout/branding/screenshot change (for example header, buttons, diff
   overlay, inline comments, issue detail, insights card);
-- GitLab/GitHub parity or limitation change;
 - demo mode/demo scenarios, test count or release/version bump;
 - README/CHANGELOG feature or security model update.
 

@@ -4,15 +4,15 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status: beta](https://img.shields.io/badge/status-beta-orange.svg)](https://github.com/machadoah/omarchy-plugin-pr-aias/issues)
 
-> **Beta:** O PRaias está em desenvolvimento ativo (0.4.x). Os fluxos principais
+> **Beta:** O PRaias está em desenvolvimento ativo (0.5.x). Os fluxos principais
 > são cobertos por testes automatizados, mas espere bugs pontuais e mudanças
 > breaking antes do 1.0. Reporte problemas em
 > <https://github.com/machadoah/omarchy-plugin-pr-aias/issues>.
 
-Seus pull requests do GitHub e merge requests do GitLab na barra do Omarchy:
-PRs/MRs autorais e pedidos de revisão com status de CI/revisão, filtro
-persistente por dono, modo foco e regras de ocultação, busca ao vivo, detalhe
-sob demanda e ações de merge, fechar e aprovar com confirmação em dois passos.
+Seus pull requests do GitHub na barra do Omarchy: PRs autorais e pedidos de
+revisão com status de CI/revisão, filtro persistente por dono, modo foco e
+regras de ocultação, busca ao vivo, detalhe sob demanda e ações de merge,
+fechar e aprovar com confirmação em dois passos.
 
 A autenticação usa o login que você já tem no GitHub CLI (`gh`). Nenhum token é
 configurado, lido, guardado ou passado em argumentos.
@@ -36,42 +36,22 @@ configurado, lido, guardado ou passado em argumentos.
 - **Multi-conta e GitHub Enterprise**: configure `host` (hostname HTTPS sem
   scheme/path/porta; padrão `github.com`) e `account` (vazio = conta ativa do
   `gh` no host), ou clique no botão de conta no cabeçalho do painel para
-  alternar entre todas as identidades de `gh auth status --json hosts` (mais a
-  conta GitLab ativa) e persistir a escolha. Autentique hosts/contas adicionais
+  alternar entre todas as identidades de `gh auth status --json hosts` e
+  persistir a escolha. Autentique hosts/contas adicionais
   com `gh auth login --hostname <host>`. Chamadas GraphQL/REST usam o host
   selecionado, ações usam `HOST/OWNER/REPO`, e links canônicos, checks,
   notificações e `open`/`copy` são validados por host. Cache, estado de eventos,
   política e undo da inbox ficam isolados por host+conta.
-- **GitLab (opcional)**: defina `platform` como `gitlab` (ou alterne no seletor
-  de conta do painel) com `glab auth login` configurado. Lista merge requests
-  autorais e pedidos de review via `glab api`, resume o pipeline principal e
-  mapeia jobs para checks nomeados no detalhe; suporta detalhe (descrição,
-  branches, labels, responsáveis, revisores, sha), **merge** (fixado no `sha`,
-  squash/auto-merge/remover branch opcionais), **close**, **reopen**,
-  **approve**/revogar aprovação, **comment**, **edit** de título/corpo/labels/
-  responsáveis/revisores, draft/ready, discussões de review (listar, responder,
-  resolver/reabrir), todos pendentes como notificações da inbox (marcar lida/
-  desfazer), MRs recentes mergeados/fechados, parâmetros extras de query
-  (`--authored-query` / `--review-query`, ex. `labels=bug&milestone=v1`), eventos
-  desktop e múltiplos hosts/contas GitLab descobertos da config do `glab`.
-  Caminhos de projeto aninhados são suportados. O GitLab também lista arquivos/
-  diffs do MR, suporta comentário inline de uma linha e multi-linha, pedir
-  mudanças/dismiss/aprovar com comentário, detalhe e ações de issues, todos
-  classificados na inbox (notificações/menções/atribuídas), Actions de
-  pipelines com retry/cancel e insights/alertas de vulnerabilidade quando o
-  token permite. O `glab` guarda um token por host; múltiplos hosts/contas da
-  config funcionam com caches isolados, mas trocar de conta no mesmo host
-  retorna uma limitação explícita. Modo demo sempre usa GitHub.
 - **Actions, alertas de segurança e insights de repos**: `v` abre um cartão de
   insights sob demanda (repositórios recentes, última release/commit, filtro de
   repositórios e heatmap de contribuições de 14 dias clicável) carregado por um
   comando `extras` separado e cacheado, sem inflar o refresh normal da lista. A
-  lista ganha também uma seção **Actions** com workflow runs/pipelines recentes
-  (abrir URL, `A` reexecutar ou `x` cancelar após confirmação; Enter abre jobs
-  com logs e rerun de falhos) e **Alertas de segurança** resumindo alertas
-  abertos de Dependabot, code scanning, secret scanning e vulnerabilidades
-  GitLab por severidade, com detalhe e dismiss/reopen confirmados no GitHub.
-  Filtro/foco/ocultos e privacidade de repo privado são respeitados.
+  lista ganha também uma seção **Actions** com workflow runs recentes (abrir
+  URL, `A` reexecutar ou `x` cancelar após confirmação; Enter abre jobs com logs
+  e rerun de falhos) e **Alertas de segurança** resumindo alertas abertos de
+  Dependabot, code scanning e secret scanning por severidade, com detalhe e
+  dismiss/reopen confirmados. Filtro/foco/ocultos e privacidade de repo privado
+  são respeitados.
 - **Review inline**: clique em um arquivo no detalhe (ou pressione `I` /
   **Ver alterações**) para abrir uma janela de diff com o patch e números de
   linha. Selecione uma linha (`j/k` ou clique) e pressione `Enter`/`I` (ou
@@ -83,8 +63,8 @@ configurado, lido, guardado ou passado em argumentos.
 - **Issues e ações na inbox**: issues atribuídas/mencionadas abrem um detalhe
   (corpo, etiquetas, responsáveis, state reason, comentários recentes e linha
   do tempo) com ações confirmadas de comentar, fechar/reabrir e adicionar/remover
-  etiqueta/responsável usando as opções disponíveis no repo; funciona no GitHub
-  e GitLab. Notificações expõem reason/tipo/idade, incluem subjects Release/
+  etiqueta/responsável usando as opções disponíveis no repo. Notificações
+  expõem reason/tipo/idade, incluem subjects Release/
   Discussion/CheckSuite com fallback seguro, paginam até 100 itens e podem ser
   filtradas com `y` (motivo), `t` (tipo), o menu de filtro ou tokens `reason:`/
   `type:`; `U` silencia uma thread, `b` silencia todas com confirmação e o
@@ -102,7 +82,7 @@ configurado, lido, guardado ou passado em argumentos.
 - **Servidor MCP local somente leitura (opcional)**: `bin/prs-helper
   mcp-server` fica desligado por padrão (setting `mcpEnabled` é `false`; exige
   também `--enable` ou `OMARCHY_PRS_MCP_ENABLED=1`) e token próprio
-  (`--token`/`OMARCHY_PRS_MCP_TOKEN`, 16–200 chars, nunca o token gh/glab).
+  (`--token`/`OMARCHY_PRS_MCP_TOKEN`, 16–200 chars, nunca o token do `gh`).
   Fala JSON-RPC por linha em stdio e expõe só `list_prs`, `get_pr_report`, `list_issues`, `get_actions`, `get_alerts` e `get_insights`,
   retornando payloads limitados/sanitizados como dados não confiáveis; nenhuma
   tool de escrita (merge/close/approve/comment/edit) é exposta. Exemplo:
@@ -222,8 +202,8 @@ configurado, lido, guardado ou passado em argumentos.
   `Commons.I18n`/`Translations`. Números e datas usam
   `Commons.I18n.formatNumber`/`formatLocale`. Em idiomas RTL o layout espelha
   com `LayoutMirroring.enabled: Commons.I18n.rightToLeft`, e as setas de
-  Voltar, branches e confirm hints são invertidas. Todo texto do GitHub/GitLab
-  em `PlainText` e URLs/argumentos validados.
+  Voltar, branches e confirm hints são invertidas. Todo texto do repositório em
+  `PlainText` e URLs/argumentos validados.
 - **Modo demo** (setting `demoMode` ou `--demo` no helper): PRs fictícios
   cobrindo falha/rodando/passando/rascunho/privado/conflito, com todas as ações
   bloqueadas e zero chamadas ao GitHub — usado em previews e screenshots.
@@ -237,10 +217,8 @@ configurado, lido, guardado ou passado em argumentos.
 ## Requisitos
 
 - Omarchy com suporte a plugins de shell (Quickshell / `qs.Ui` / `qs.Commons`).
-- [GitHub CLI](https://cli.github.com) autenticado: `gh auth login` para GitHub.
-- Opcional [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`) autenticado
-  (`glab auth login`, ou `glab auth login --hostname <host>`) para GitLab;
-  `glab api` precisa suportar o filtro `reviewer_username` de merge requests.
+- [GitHub CLI](https://cli.github.com) autenticado: `gh auth login` para GitHub
+  (ou `gh auth login --hostname <host>` para GitHub Enterprise).
 - `python3` (somente biblioteca padrão) para o helper; `git` para o fluxo
   local opcional.
 - `wl-copy` (copiar link) e `xdg-open` ou `omarchy-launch-webapp` (abrir PRs),
@@ -336,8 +314,7 @@ Settings > Plugins:
 | `openLinks` | `browser` | `browser` (xdg-open) ou `webapp` (omarchy-launch-webapp). |
 | `maxItems` | `50` | Máximo de PRs por seção (10–300, paginado em lotes de 100). |
 | `filterOwner` | `""` | Dono selecionado no filtro; vazio = todos. Atualizado pelo painel. |
-| `platform` | `github` | `github` (via `gh`) ou `gitlab` (via `glab`). Atualizado pelo seletor de conta do painel. |
-| `host` | `github.com` | Hostname GitHub/GitLab (HTTPS, sem scheme/path/porta), ex. `ghe.example.com` ou `gitlab.example.com`; GitLab usa `gitlab.com` por padrão. Autentique com `gh auth login --hostname <host>` ou `glab auth login --hostname <host>`. |
+| `host` | `github.com` | Hostname GitHub (HTTPS, sem scheme/path/porta), ex. `ghe.example.com`. Autentique com `gh auth login --hostname <host>`. |
 | `account` | `""` | Login no host selecionado; vazio usa a conta ativa do `gh`. Atualizado pelo seletor de conta/host do painel. |
 | `sortBy` | `status` | `status`, `date`, `updated`, `age` ou `clock` (mais antigos primeiro). Alternar com `s`. |
 | `docketDueHours` | `24` | Review requests aguardando mais que essas horas (1–720) ficam marcados como atrasados na visão Docket. |
@@ -416,7 +393,7 @@ shell:
   obrigatório).
 - `thread-detail --repo --number --thread-id`: retorna a thread completa
   (metadados, até 50 comentários de ≤2000 chars e hunk de contexto ao redor da
-  linha) para o overlay de thread completa no GitHub e GitLab.
+  linha) para o overlay de thread completa.
 - `mark-read --thread-id ID --confirm` / `mark-all-read --confirm`:
   `PATCH /notifications/threads/{id}` / `PUT /notifications`, nunca sem
   confirmação; `undo-read --thread-id ID|all` só restaura localmente pelo
@@ -425,13 +402,13 @@ shell:
   `docket-undrain --all|--repo --number`: estado de snooze por conta; `list`
   filtra PRs correspondentes e remove a entrada quando `updatedAt` ou
   `headSha` mudam.
-- `open` / `copy`: abrem/copiam apenas URLs validadas contra o host e
-  plataforma selecionados (`https://<host>/.../pull/...`,
-  `.../-/merge_requests/...`, `.../-/issues/...`).
+- `open` / `copy`: abrem/copiam apenas URLs validadas contra o host
+  selecionado (`https://<host>/.../pull/...`, `.../issues/...`,
+  `.../releases/...`, `.../discussions/...`, `.../check-suites/...`).
 - `copy-ref`: copia `owner/repo#numero` (repo/número validados).
 - `agent-report --repo --number --format markdown|json [--copy]`: relatório
   limitado e sanitizado como dado não confiável; `--copy` copia via `wl-copy`.
-- `mcp-server --enable --token TOKEN` (`--host`/`--account`/`--platform`):
+- `mcp-server --enable --token TOKEN` (`--host`/`--account`):
   servidor MCP stdio somente leitura opcional; desligado a menos que habilitado
   explicitamente e com token local próprio validado; expõe só `list_prs` e
   `get_pr_report` com payloads sanitizados/limitados.
@@ -442,26 +419,19 @@ shell:
   `git fetch`/`git checkout` ou `git worktree add -b pr-N` sem shell e sem
   force/reset; recusam checkout sujo no checkout de branch; abrem o editor com
   o diretório como único argumento.
-- `--platform github|gitlab` (padrão `github`) e `--host HOST` /
-  `--account LOGIN`: todo comando aceita essas flags de identidade (padrão
-  `github.com` ou `gitlab.com`, conta ativa). GraphQL/REST do GitHub recebem
-  `--hostname HOST`; ações usam `--repo HOST/OWNER/REPO` (omitido em
-  github.com para manter o argv existente); selecionar conta não ativa de um
-  host roda `gh auth switch --hostname HOST --user LOGIN` antes. GitLab roda
-  `glab api` com `GITLAB_HOST=HOST`; `user` identifica a conta ativa,
-  `merge_requests` lista MRs autorais/reviewer, `projects/<encoded>/
-  merge_requests/<iid>` + `/jobs` do pipeline alimentam detalhe/checks, e
-  merge/close/reopen/approve/comment usam os endpoints REST do GitLab.
+- `--host HOST` / `--account LOGIN`: todo comando aceita essas flags de
+  identidade (padrão `github.com`, conta ativa). GraphQL/REST recebem
+  `--hostname HOST`; ações usam `--repo HOST/OWNER/REPO` (omitido em github.com
+  para manter o argv existente); selecionar conta não ativa de um host roda
+  `gh auth switch --hostname HOST --user LOGIN` antes.
 
 Cache, estado de eventos, undo da inbox e política de backoff ficam em
 `~/.cache/omarchy-prs/` (diretório `700`, arquivos `600`) separados por host e
 conta do `gh` (`cache-<login>.json`, `state-<login>.json`, `policy-<login>.json`,
 `inbox-<login>.json` em github.com; `cache-<host>_<login>.json` e arquivos
-`state-`/`policy-`/`inbox-` equivalentes em hosts Enterprise;
-`cache-gitlab_<host>_<login>.json` e `policy-gitlab_<host>_<login>.json` para
-GitLab; PRs drenados ficam em `docket-<key>.json` usando a mesma chave por
-conta, inclusive `docket-gitlab_<host>_<login>.json`). A lista de contas
-vem de `gh auth status --json hosts`; nenhum token é lido ou salvo. Um cache
+`state-`/`policy-`/`inbox-` equivalentes em hosts Enterprise; PRs drenados
+ficam em `docket-<key>.json` usando a mesma chave por conta). A lista de
+contas vem de `gh auth status --json hosts`; nenhum token é lido ou salvo. Um cache
 curto evita requisições duplicadas entre monitores. Eventos saem só na
 requisição que avança o estado, então notificações não repetem.
 
@@ -472,13 +442,6 @@ trocar entre contas do mesmo host altera a conta ativa global do `gh`
 assuntos issue/PR; assuntos não suportados são descartados do payload. O fluxo local exige o repositório já clonado em um dos diretórios de `localRoot` (sem
 auto-clone; checkouts symlink são ignorados; worktrees ficam no primeiro
 diretório) e o editor não aceita argumentos.
-GitLab usa um token `glab` por host configurado e descobre hosts/contas extras
-da config do `glab`; a troca usa arquivos de cache/estado isolados. São
-suportados MRs autorais, review requests, checks de pipeline/jobs, merge/close/
-reopen/approve/unapprove/comment, edições de título/corpo/label/responsável/
-revisor, draft/ready, discussões de review, todos pendentes e MRs recentes
-mergeados/fechados; pedir mudanças, comentário inline e dismiss-review seguem
-só no GitHub. Modo demo sempre usa `github.com`.
 
 Falhas e rate limit usam backoff progressivo (1m → 2m → 4m… teto 15m) e leem
 `Retry-After`/`X-RateLimit-Reset` do `gh api --include` mais o campo `rateLimit`
@@ -495,8 +458,8 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 92 testes unitários/de integração: contrato do helper com
-`gh`/`glab` falsos no `PATH`, modelo puro em Node e checagens estáticas de
+A suíte tem 86 testes unitários/de integração: contrato do helper com
+`gh` falso no `PATH`, modelo puro em Node e checagens estáticas de
 fontes/i18n/manifest. Também roda um teste QML offscreen do Quickshell
 (`tests/qml`, 176 checks) que exercita a `PanelKeyCatcher` real com dados demo —
 sem chamadas reais de API — cobrindo lista/filtro/configurações/pin, detalhe/

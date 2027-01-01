@@ -147,15 +147,10 @@ Panel {
   readonly property string openMode: String(setting("openLinks", "browser")) === "webapp" ? "webapp" : "browser"
   readonly property string authoredQuerySetting: String(setting("authoredQuery", "") || "").trim()
   readonly property string reviewQuerySetting: String(setting("reviewQuery", "") || "").trim()
-  readonly property string platformSetting: String(setting("platform", "github") || "") === "gitlab" ? "gitlab" : "github"
   readonly property string hostSetting: {
-    var platform = root.platformSetting
-    var fallback = platform === "gitlab" ? "gitlab.com" : "github.com"
     var raw = String(setting("host", "") || "")
-    var host = raw === "" ? fallback : Model.validHost(raw)
-    if (platform === "gitlab" && (host === "" || host === "github.com")) host = "gitlab.com"
-    if (platform === "github" && (host === "" || host === "gitlab.com")) host = "github.com"
-    return host !== "" ? host : fallback
+    var host = raw === "" ? "github.com" : Model.validHost(raw)
+    return host !== "" ? host : "github.com"
   }
   readonly property string accountSetting: String(setting("account", "") || "").trim()
   readonly property string localRootSetting: String(setting("localRoot", "~/Projects") || "~/Projects").trim()
@@ -542,11 +537,6 @@ Panel {
     : ["merge"]
   readonly property bool isOwnPr: detail && data && data.viewer !== "" && detail.author === data.viewer
   readonly property bool canApprove: detail && data && data.viewer !== "" && detail.author !== data.viewer
-  readonly property bool isGitLab: {
-    if (detail && detail.platform) return detail.platform === "gitlab"
-    if (data && data.platform) return data.platform === "gitlab"
-    return platformSetting === "gitlab"
-  }
 
   // ---- Open / close / IPC -------------------------------------------------
 
@@ -677,7 +667,6 @@ Panel {
       "--cache-seconds", forced ? "0" : "10",
       "--authored-query", root.authoredQuerySetting,
       "--review-query", root.reviewQuerySetting,
-      "--platform", root.platformSetting,
       "--host", root.hostSetting,
       "--account", root.accountSetting
     ])
@@ -695,7 +684,6 @@ Panel {
     cmd = cmd.concat([
       "extras",
       "--cache-seconds", force === true ? "0" : "300",
-      "--platform", root.platformSetting,
       "--host", root.hostSetting,
       "--account", root.accountSetting
     ])
@@ -706,7 +694,7 @@ Panel {
 
   function handleExtras(raw) {
     root.extrasLoading = false
-    var result = Model.parseExtras(raw, root.hostSetting, root.platformSetting)
+    var result = Model.parseExtras(raw, root.hostSetting)
     if (result.ok) {
       root.extras = result.data
       root.insightsSelectedDay = ""
@@ -1079,9 +1067,6 @@ Panel {
     if (root.confirmMode === "approve") {
       return strings.t("confirm.approve").arg(d.repo).arg(Commons.I18n.formatNumber(d.number))
     }
-    if (root.confirmMode === "unapprove") {
-      return strings.t("confirm.unapprove").arg(d.repo).arg(Commons.I18n.formatNumber(d.number))
-    }
     if (root.confirmMode === "local-open") {
       return strings.t("confirm.local_open").arg(root.confirmValue)
     }
@@ -1336,7 +1321,6 @@ Panel {
       "thread-detail", "--repo", root.detail.repo,
       "--number", String(root.detail.number),
       "--thread-id", threadId,
-      "--platform", root.platformSetting,
       "--host", root.hostSetting, "--account", root.accountSetting
     ])
     threadDetailProc.command = cmd
@@ -1442,7 +1426,6 @@ Panel {
     cmd = cmd.concat([
       "action-detail", "--repo", root.resourcePr.repo,
       "--run-id", String(root.resourcePr.runId),
-      "--platform", root.platformSetting,
       "--host", root.hostSetting, "--account", root.accountSetting
     ])
     actionDetailProc.command = cmd
@@ -1519,7 +1502,6 @@ Panel {
     cmd = cmd.concat([
       "file-diff", "--repo", root.detail.repo, "--number", String(root.detail.number),
       "--path", root.fileDiffPath,
-      "--platform", root.platformSetting,
       "--host", root.hostSetting, "--account", root.accountSetting
     ])
     fileDiffProc.command = cmd
@@ -2195,10 +2177,6 @@ Panel {
 
   function startUnsubscribeConfirm() {
     var pr = root.selectedPr
-    if (root.platformSetting === "gitlab") {
-      root.showToast(strings.t("error.not_supported"), true)
-      return
-    }
     if (!pr || pr.inbox !== true || pr.kind !== "notification"
         || !pr.threadId || root.actionRunning) {
       root.showToast(strings.t("inbox.select_notification"), true)
@@ -2211,10 +2189,6 @@ Panel {
   }
 
   function startUnsubscribeAllConfirm() {
-    if (root.platformSetting === "gitlab") {
-      root.showToast(strings.t("error.not_supported"), true)
-      return
-    }
     if (root.inboxThreadItems().length <= 0 || root.actionRunning) return
     root.confirmMode = "unsubscribe-all"
     root.confirmValue = ""
@@ -2418,11 +2392,6 @@ Panel {
     Qt.callLater(function() { root.scrollToBottom() })
   }
 
-  function identityPlatform() {
-    if (root.data && root.data.platform) return root.data.platform
-    return root.platformSetting
-  }
-
   function identityHost() {
     if (root.data && root.data.host) return root.data.host
     return root.hostSetting
@@ -2437,16 +2406,13 @@ Panel {
     var login = root.identityLogin()
     var host = root.identityHost()
     if (login === "") return host
-    var isDefault = (root.identityPlatform() === "gitlab" && host === "gitlab.com")
-      || (root.identityPlatform() === "github" && host === "github.com")
-    return isDefault ? "@" + login : "@" + login + "@" + host
+    return host === "github.com" ? "@" + login : "@" + login + "@" + host
   }
 
   function identityList() {
     var list = root.availableAccounts
     if (Array.isArray(list) && list.length > 0) return list
     return [{
-      platform: root.identityPlatform(),
       host: root.identityHost(),
       login: root.identityLogin(),
       active: true
@@ -2454,13 +2420,11 @@ Panel {
   }
 
   function currentIdentityIndex(list) {
-    var platform = root.identityPlatform()
     var host = root.identityHost()
     var login = root.identityLogin()
     var fallback = -1
     for (var i = 0; i < list.length; i++) {
-      var itemPlatform = list[i].platform || "github"
-      if (itemPlatform !== platform || list[i].host !== host) continue
+      if (list[i].host !== host) continue
       if (root.accountSetting !== ""
           && String(list[i].login).toLowerCase() === root.accountSetting.toLowerCase()) return i
       if (root.accountSetting === "" && list[i].active === true) return i
@@ -2469,16 +2433,13 @@ Panel {
     return fallback >= 0 ? fallback : 0
   }
 
-  function persistIdentity(platform, host, login) {
-    var validPlatform = platform === "gitlab" ? "gitlab" : "github"
-    var fallbackHost = validPlatform === "gitlab" ? "gitlab.com" : "github.com"
-    var validHost = Model.validHost(host) || fallbackHost
+  function persistIdentity(host, login) {
+    var validHost = Model.validHost(host) || "github.com"
     var entry = {}
     for (var name in root.settings) {
-      if (name !== "id") entry[name] = root.settings[name]
+      if (name !== "id" && name !== "platform") entry[name] = root.settings[name]
     }
     entry.id = root.moduleName
-    entry.platform = validPlatform
     entry.host = validHost
     entry.account = String(login || "")
     root.settings = entry
@@ -2501,7 +2462,7 @@ Panel {
       return
     }
     var next = list[(root.currentIdentityIndex(list) + 1) % list.length]
-    root.persistIdentity(next.platform || "github", next.host, next.login)
+    root.persistIdentity(next.host, next.login)
   }
 
   function openDetailFor(pr) {
@@ -2569,7 +2530,6 @@ Panel {
     cmd = root.appendDemoArgs(cmd)
     cmd = cmd.concat([
       "issue-detail", "--repo", parts[0], "--number", parts[1],
-      "--platform", root.platformSetting,
       "--host", root.hostSetting, "--account", root.accountSetting
     ])
     issueProc.command = cmd
@@ -2678,7 +2638,6 @@ Panel {
     detailCmd = root.appendDemoArgs(detailCmd)
     detailCmd = detailCmd.concat([
       "detail", "--repo", parts[0], "--number", parts[1],
-      "--platform", root.platformSetting,
       "--host", root.hostSetting, "--account", root.accountSetting,
       "--local-root", root.localRootSetting
     ])
@@ -2832,8 +2791,6 @@ Panel {
       root.runAction("close", closeArgs)
     } else if (root.confirmMode === "approve") {
       root.runAction("approve", ["approve", "--repo", d.repo, "--number", String(d.number)])
-    } else if (root.confirmMode === "unapprove") {
-      root.runAction("unapprove", ["unapprove", "--repo", d.repo, "--number", String(d.number)])
     } else if (root.confirmMode.indexOf("remove-") === 0) {
       var removeKind = root.confirmMode.slice(7)
       root.runAction("remove-" + removeKind, [
@@ -2875,7 +2832,6 @@ Panel {
     var actionCmd = ["python3", root.helperPath]
     if (root.demoMode) actionCmd.push("--demo")
     actionProc.command = actionCmd.concat(args).concat([
-      "--platform", root.platformSetting,
       "--host", root.hostSetting, "--account", root.accountSetting
     ])
     actionProc.running = true
@@ -3094,11 +3050,10 @@ Panel {
       }
       else if (kind === "close") label = strings.t("toast.closed").arg(target.repo).arg(Commons.I18n.formatNumber(target.number))
       else if (kind === "approve") label = strings.t("toast.approved").arg(target.repo).arg(Commons.I18n.formatNumber(target.number))
-      else if (kind === "unapprove") label = strings.t("toast.unapproved").arg(target.repo).arg(Commons.I18n.formatNumber(target.number))
       if (label !== "") root.showToast(label, false)
     }
     root.cancelConfirm()
-    if (kind === "approve" || kind === "unapprove") {
+    if (kind === "approve") {
       root.detailLoading = false
       root.fetchDetail()
       root.refresh(true)
@@ -4589,7 +4544,7 @@ Panel {
                   width: detailColumn.width
                   height: filePath.implicitHeight + Style.space(6)
                   radius: Style.cornerRadius
-                  color: index === root.inlineFileIndex && !root.isGitLab
+                  color: index === root.inlineFileIndex
                     ? Util.alpha(root.accentColor, 0.14)
                     : "transparent"
 
@@ -5331,19 +5286,6 @@ Panel {
                   enabled: !root.actionRunning
                   opacity: enabled ? 1 : 0.45
                   onClicked: root.startCompose("request-changes")
-                }
-                Button {
-                  Accessible.role: Accessible.Button
-                  Accessible.name: text !== "" ? text : tooltipText
-                  visible: root.isGitLab && root.detail !== null && root.detail.state !== "CLOSED"
-                  text: strings.t("pr.unapprove")
-                  fontSize: Style.font.bodySmall
-                  bordered: true
-                  foreground: root.contentForeground
-                  fontFamily: root.contentFontFamily
-                  enabled: !root.actionRunning
-                  opacity: enabled ? 1 : 0.45
-                  onClicked: root.startConfirm("unapprove")
                 }
                 Button {
                   Accessible.role: Accessible.Button
@@ -7656,7 +7598,7 @@ Panel {
               Button {
                 Accessible.role: Accessible.Button
                 Accessible.name: text !== "" ? text : tooltipText
-                visible: root.resourceKind === "alert" && root.resourcePr !== null && root.platformSetting !== "gitlab"
+                visible: root.resourceKind === "alert" && root.resourcePr !== null
                 text: strings.t("alerts.dismiss")
                 fontSize: Style.font.bodySmall
                 bordered: true

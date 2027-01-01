@@ -115,8 +115,7 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("Accessible.role: Accessible.Button", panel)
         self.assertIn("Text.PlainText", panel)
         for token in ("issue-detail", "issue-comment", "issue-edit", "inline-comment",
-                      "dismiss-review", "unsubscribe-thread", "action-rerun", "extras",
-                      "unapprove", "discussion"):
+                      "dismiss-review", "unsubscribe-thread", "action-rerun", "extras"):
             self.assertIn(token, (ROOT / "bin" / "prs-helper").read_text(encoding="utf-8"))
 
     def test_all_plugin_text_sinks_are_plain_text(self):
@@ -194,9 +193,6 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("cycleIdentity", panel)
         self.assertIn("availableAccounts", panel)
         self.assertIn("persistIdentity", panel)
-        self.assertIn("platformSetting", panel)
-        self.assertIn("isGitLab", panel)
-        self.assertIn("--platform", panel)
         self.assertIn("docketDueHours", panel)
         self.assertIn("drainSelected", panel)
         self.assertIn("restoreDrained", panel)
@@ -225,7 +221,6 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("validHost", model)
         self.assertIn("validUrl", model)
         self.assertIn("defaultHostFor", model)
-        self.assertIn("glab_missing", model)
         self.assertIn("docketInfo", model)
         self.assertIn("docketOverdueCount", model)
         self.assertIn("local_error", model)
@@ -248,11 +243,12 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("account_key", helper)
         self.assertIn("--hostname", helper)
         self.assertIn("repo_for_host", helper)
-        self.assertIn("resolve_gitlab_identity", helper)
-        self.assertIn("glab_api_json", helper)
-        self.assertIn("cmd_gitlab_merge", helper)
-        self.assertIn("cmd_detail_gitlab", helper)
-        self.assertIn("GITLAB_HOST", helper)
+        self.assertNotIn("gitlab", helper.lower())
+        self.assertNotIn("glab", helper.lower())
+        self.assertNotIn("gitlab", model.lower())
+        self.assertNotIn("glab", model.lower())
+        self.assertNotIn("gitlab", panel.lower())
+        self.assertNotIn("glab", panel.lower())
         self.assertIn("apply_docket_filter", helper)
         self.assertIn("docket-drain", helper)
         self.assertIn("docket-undrain", helper)
@@ -269,7 +265,6 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("filterOwner", manifest)
         self.assertIn('"host"', manifest)
         self.assertIn('"account"', manifest)
-        self.assertIn('"platform"', manifest)
         self.assertIn('"localRoot"', manifest)
         self.assertIn('"localEditor"', manifest)
         self.assertIn('"agentReportFormat"', manifest)
