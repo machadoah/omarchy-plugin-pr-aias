@@ -128,7 +128,7 @@ fragment Pr on PullRequest {
 """
 
 LIST_PAGE_QUERY = """
-query($authored: String!, $reviews: String!, $mentions: String!, $assigned: String!, $recent: String!, $pageSize: Int!, $afterAuthored: String, $afterReviews: String) {
+query($authored: String!, $reviews: String!, $mentions: String!, $assigned: String!, $authoredIssues: String!, $recent: String!, $pageSize: Int!, $afterAuthored: String, $afterReviews: String) {
   viewer { login }
   rateLimit { limit cost remaining resetAt }
   authored: search(query: $authored, type: ISSUE, first: $pageSize, after: $afterAuthored) {
@@ -151,6 +151,15 @@ query($authored: String!, $reviews: String!, $mentions: String!, $assigned: Stri
     }
   }
   assigned: search(query: $assigned, type: ISSUE, first: $pageSize) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ... on Issue { number title url state createdAt updatedAt repository { nameWithOwner isPrivate } author { login } }
+      ... on PullRequest { number title url state createdAt updatedAt repository { nameWithOwner isPrivate } author { login } }
+    }
+  }
+  authoredIssues: search(query: $authoredIssues, type: ISSUE, first: $pageSize) {
     issueCount
     pageInfo { hasNextPage endCursor }
     nodes {
@@ -863,7 +872,7 @@ def parse_inbox_item(node, item_kind, host="github.com"):
         "url": canonical_item_url(repo, number, item_type, host),
         "kind": item_kind,
         "type": item_type,
-        "reason": "mention" if item_kind == "mention" else "assigned",
+        "reason": "mention" if item_kind == "mention" else ("authored" if item_kind == "authored" else "assigned"),
         "isPrivate": bool(repo_obj.get("isPrivate")),
         "unread": False,
         "author": clip_identifier(author_obj.get("login"), 100),
@@ -2232,6 +2241,7 @@ def fetch_list(limit, authored_query_override="", review_query_override="", cach
     reviews_query, bad_reviews = sanitize_search_query(review_query_override, default_reviews)
     mentions_query = "is:open mentions:@me archived:false sort:updated-desc"
     assigned_query = "is:issue is:open assignee:@me archived:false sort:updated-desc"
+    authored_issues_query = "is:issue is:open author:@me archived:false sort:updated-desc"
     recent_query = "is:pr is:closed involves:@me archived:false sort:updated-desc"
     query_warning = "invalid_query" if (bad_authored or bad_reviews) else ""
     page_size = max(1, min(PAGE_SIZE, limit))
@@ -2242,6 +2252,7 @@ def fetch_list(limit, authored_query_override="", review_query_override="", cach
             "reviews": reviews_query,
             "mentions": mentions_query,
             "assigned": assigned_query,
+            "authoredIssues": authored_issues_query,
             "recent": recent_query,
             "pageSize": page_size,
             "afterAuthored": None,
@@ -2322,6 +2333,9 @@ def fetch_list(limit, authored_query_override="", review_query_override="", cach
     assigned, total_assigned, assigned_truncated = parse_inbox_section(
         data.get("assigned"), "assigned", limit, clean_host
     )
+    authored_issues, total_issues, issues_truncated = parse_inbox_section(
+        data.get("authoredIssues"), "authored", limit, clean_host
+    )
     recent, total_recent, recent_truncated = parse_recent_section(
         data.get("recent"), limit, clean_host
     )
@@ -2335,6 +2349,9 @@ def fetch_list(limit, authored_query_override="", review_query_override="", cach
         "reviewRequests": reviews,
         "totalAuthored": max(sections[0]["total"], len(authored)),
         "totalReviewRequests": max(sections[1]["total"], len(reviews)),
+        "issues": authored_issues,
+        "totalIssues": total_issues,
+        "issuesTruncated": issues_truncated,
         "recent": recent,
         "totalRecent": total_recent,
         "recentTruncated": recent_truncated,
@@ -2858,6 +2875,24 @@ def demo_list_payload(limit):
         "generatedAt": iso_now(),
         "authored": authored,
         "reviewRequests": reviews,
+        "issues": [{
+            "id": "",
+            "repo": "machadoah/tebinius",
+            "number": 21,
+            "title": "Criar módulo database.js",
+            "url": "https://github.com/machadoah/tebinius/issues/21",
+            "kind": "authored",
+            "type": "issue",
+            "reason": "authored",
+            "isPrivate": False,
+            "unread": False,
+            "author": "machadoah",
+            "state": "OPEN",
+            "createdAt": demo_time(90),
+            "updatedAt": demo_time(5),
+        }],
+        "totalIssues": 1,
+        "issuesTruncated": False,
         "totalAuthored": len(authored),
         "totalReviewRequests": len(reviews),
         "snoozedCount": 0,
@@ -4242,6 +4277,31 @@ def demo_issue(repo, number):
             ],
         }
         return issue
+    if repo == "machadoah/tebinius" and number == 21:
+        return {
+            "platform": "github",
+            "host": host,
+            "repo": repo,
+            "number": number,
+            "title": "Criar módulo database.js",
+            "url": canonical_item_url(repo, number, "issue", host),
+            "body": "Criar o módulo de banco de dados com configuração local e testes.",
+            "state": "OPEN",
+            "isPrivate": False,
+            "author": "machadoah",
+            "createdAt": demo_time(90),
+            "updatedAt": demo_time(5),
+            "labels": ["enhancement"],
+            "assignees": ["machadoah"],
+            "comments": [],
+            "commentsTotal": 0,
+            "stateReason": "",
+            "availableLabels": ["enhancement", "bug", "documentation"],
+            "availableAssignees": ["machadoah", "marina"],
+            "timeline": [
+                {"kind": "labeled", "author": "machadoah", "body": "enhancement", "createdAt": demo_time(80)},
+            ],
+        }
     if DEMO_SCENARIO in ("large-inbox", "stress"):
         issue = {
             "platform": "github",

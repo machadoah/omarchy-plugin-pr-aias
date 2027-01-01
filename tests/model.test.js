@@ -350,6 +350,15 @@ test("parseList normalizes inbox notifications, mentions and assigned issues", (
   const parsed = M.parseList(JSON.stringify({
     ok: true,
     viewer: "alice",
+    issues: [
+      {
+        repo: "acme/app", number: 41, title: "Authored issue",
+        url: "https://github.com/acme/app/issues/41", kind: "authored",
+        type: "issue", reason: "authored", author: "alice",
+        updatedAt: "2026-12-29T10:00:00Z"
+      }
+    ],
+    totalIssues: 1,
     inbox: {
       notifications: [
         {
@@ -404,6 +413,14 @@ test("parseList normalizes inbox notifications, mentions and assigned issues", (
     }
   }))
   assert.equal(parsed.ok, true)
+  assert.equal(parsed.data.issues.length, 1)
+  assert.equal(parsed.data.issues[0].id, "inbox:authored:acme/app#41")
+  assert.equal(parsed.data.issues[0].kind, "authored")
+  assert.equal(parsed.data.issues[0].type, "issue")
+  assert.equal(parsed.data.totalIssues, 1)
+  assert.equal(parsed.data.issuesTruncated, false)
+  const issueRows = M.buildRows([], [], { issues: parsed.data.issues, groupBy: "none" })
+  assert.equal(issueRows[0].titleKey, "section.issues")
   const inbox = parsed.data.inbox
   assert.equal(inbox.notifications.length, 2)
   assert.equal(inbox.notifications[0].id, "inbox:notification:9001")

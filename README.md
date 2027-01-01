@@ -58,7 +58,7 @@ configured, read, stored or passed as an argument.
   `J/K` or `Shift+click` to post a multi-line comment (`start_line`/`line`).
   `Dismiss review` and `Approve with comment` are confirm-first/composer flows.
   Review details list each review author/state/body.
-- **Issues and inbox actions**: assigned/mentioned issues open a detail view
+- **Issues and inbox actions**: issues you authored, or that are assigned to or mention you, appear in the list (authored ones under **Your issues**) and open a detail view
   (body, labels, assignees, state reason, recent comments and timeline) with
   confirm-first comment, close/reopen and label/assignee add/remove actions
   using available repo options. Notifications
@@ -464,7 +464,7 @@ omarchy-shell shell reloadPlugins
 The suite has 86 unit/integration tests: helper contract tests against fake
 `gh` binaries on `PATH`, pure model tests in Node, and static
 source/i18n/manifest checks. It also runs an offscreen Quickshell QML flow test
-(`tests/qml`, 176 checks) that drives the real `PanelKeyCatcher` with demo data
+(`tests/qml`, 177 checks) that drives the real `PanelKeyCatcher` with demo data
 — no real API calls — covering list/filter/settings/pin, detail/review/cycle,
 file diff/inline/dismiss/approve composers, full review thread overlay, issue
 detail/actions, inbox filters/undo, actions/alerts/insights, docket and

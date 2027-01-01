@@ -454,5 +454,7 @@
   "threads.detail_context": "Contexto do código",
   "threads.detail_empty": "Nenhum comentário nesta thread.",
   "threads.detail_comments_more": "+%1 comentários não carregados",
-  "detail.unknown": "desconhecido"
+  "detail.unknown": "desconhecido",
+  "section.issues": "Suas issues",
+  "inbox.kind.authored": "autoral"
 }

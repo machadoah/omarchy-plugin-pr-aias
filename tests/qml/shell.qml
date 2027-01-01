@@ -148,6 +148,10 @@ ShellRoot {
       if (panel.data !== null && panel.rowsData.length > 0 && keyItem) {
         if (!expect(panel.rowsData.length > 0, "demo list should have rows")) return
         if (!expect(panel.selectedId !== "", "list should select a row")) return
+        var authoredIssueRow = rowFor("issues", function(pr) {
+          return pr.inbox === true && pr.type === "issue" && pr.kind === "authored"
+        })
+        if (!expect(authoredIssueRow !== null, "demo list should include authored issues")) return
         var first = panel.selectedId
         keyItem.moveRequested(0, 1)
         if (!expect(panel.selectedId !== "" && panel.rowsData.length > 1, "j should keep a row selected")) return

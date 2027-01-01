@@ -3,6 +3,22 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.5.1] - 2026-01-01
+
+### Added
+
+- **Your issues** section: open GitHub issues authored by you
+  (`is:issue is:open author:@me`) are now fetched with the list, shown in a
+  dedicated **Your issues** / **Suas issues** section, respect owner/search/
+  focus/hidden filters and open the existing issue detail view with
+  comment/close/label/assignee actions. The demo includes an authored issue and
+  `issue-detail` demo data for it.
+
+### Tests
+
+- Helper coverage for `authoredIssues` search parsing; Model test for issue
+  normalization/buildRows; QML flow verifies the demo authored-issues row.
+
 ## [0.5.0] - 2026-01-01
 
 ### Removed

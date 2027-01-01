@@ -454,5 +454,7 @@
   "threads.detail_context": "Contexto del código",
   "threads.detail_empty": "No hay comentarios en este hilo.",
   "threads.detail_comments_more": "+%1 comentarios no cargados",
-  "detail.unknown": "desconocido"
+  "detail.unknown": "desconocido",
+  "section.issues": "Tus issues",
+  "inbox.kind.authored": "propia"
 }

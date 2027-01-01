@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.machadoah.omarchy-plugin-pr-aias",
   "name": "PRaias",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "author": "machadoah",
   "license": "MIT",
   "homepage": "https://github.com/machadoah/omarchy-plugin-pr-aias",

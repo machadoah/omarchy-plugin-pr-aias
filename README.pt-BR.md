@@ -60,7 +60,7 @@ configurado, lido, guardado ou passado em argumentos.
   multi-linha (`start_line`/`line`). **Dispensar review** e **Aprovar com
   comentário** têm fluxos de confirmação/compositor. A seção de revisões lista
   autor/estado/corpo de cada review.
-- **Issues e ações na inbox**: issues atribuídas/mencionadas abrem um detalhe
+- **Issues e ações na inbox**: issues autorais (seção **Suas issues**), atribuídas ou que mencionam você abrem um detalhe
   (corpo, etiquetas, responsáveis, state reason, comentários recentes e linha
   do tempo) com ações confirmadas de comentar, fechar/reabrir e adicionar/remover
   etiqueta/responsável usando as opções disponíveis no repo. Notificações
@@ -461,7 +461,7 @@ omarchy-shell shell reloadPlugins
 A suíte tem 86 testes unitários/de integração: contrato do helper com
 `gh` falso no `PATH`, modelo puro em Node e checagens estáticas de
 fontes/i18n/manifest. Também roda um teste QML offscreen do Quickshell
-(`tests/qml`, 176 checks) que exercita a `PanelKeyCatcher` real com dados demo —
+(`tests/qml`, 177 checks) que exercita a `PanelKeyCatcher` real com dados demo —
 sem chamadas reais de API — cobrindo lista/filtro/configurações/pin, detalhe/
 review/ciclo, janela de diff/compositores inline/dismiss/approve, overlay de
 thread completa, detalhe/ações de issue, filtros/undo da inbox,

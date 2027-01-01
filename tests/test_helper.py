@@ -562,7 +562,7 @@ class HelperTest(unittest.TestCase):
         return [call for call in self.gh_calls() if call["argv"][:2] == ["api", "graphql"]]
 
     def list_response(self, authored=None, reviews=None, *, mentions=None, assigned=None,
-                      recent=None, rate_limit=None, page_info=None):
+                      authored_issues=None, recent=None, rate_limit=None, page_info=None):
         authored_container = {"issueCount": len(authored or []), "nodes": authored or []}
         review_container = {"issueCount": len(reviews or []), "nodes": reviews or []}
         if page_info:
@@ -574,6 +574,7 @@ class HelperTest(unittest.TestCase):
             "reviews": review_container,
             "mentions": {"issueCount": len(mentions or []), "nodes": mentions or []},
             "assigned": {"issueCount": len(assigned or []), "nodes": assigned or []},
+            "authoredIssues": {"issueCount": len(authored_issues or []), "nodes": authored_issues or []},
             "recent": {"issueCount": len(recent or []), "nodes": recent or []},
         }
         if rate_limit is not None:
@@ -1338,6 +1339,9 @@ class HelperTest(unittest.TestCase):
         assigned = [
             inbox_node(31, "Assigned issue", "beta/app", kind="Issue", private=True, author="carol"),
         ]
+        authored_issues = [
+            inbox_node(41, "My open issue", "acme/app", kind="Issue", author="alice"),
+        ]
         notifications = [
             {
                 "id": "9001", "unread": True, "reason": "mention",
@@ -1376,7 +1380,8 @@ class HelperTest(unittest.TestCase):
             },
         ]
         scenario = {
-            "list": self.list_response([pr_node(1)], [], mentions=mentions, assigned=assigned),
+            "list": self.list_response([pr_node(1)], [], mentions=mentions, assigned=assigned,
+                                        authored_issues=authored_issues),
             "notifications": notifications,
             "notifications_headers": {"ETag": '"notif-abc"'},
         }
@@ -1416,6 +1421,13 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(inbox["totalNotifications"], 3)
         self.assertEqual(inbox["totalMentions"], 2)
         self.assertEqual(inbox["totalAssigned"], 1)
+        self.assertEqual(len(result["issues"]), 1)
+        self.assertEqual(result["issues"][0]["kind"], "authored")
+        self.assertEqual(result["issues"][0]["type"], "issue")
+        self.assertEqual(result["issues"][0]["reason"], "authored")
+        self.assertEqual(result["issues"][0]["url"], "https://github.com/acme/app/issues/41")
+        self.assertEqual(result["totalIssues"], 1)
+        self.assertFalse(result["issuesTruncated"])
         self.assertFalse(inbox["notificationsTruncated"])
         self.assertFalse(inbox["mentionsTruncated"])
         self.assertFalse(inbox["assignedTruncated"])

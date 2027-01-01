@@ -202,7 +202,7 @@ function normalizedError(raw) {
 function normalizeInboxItem(raw, defaultKind, host, platform) {
   if (!raw || typeof raw !== "object") return null
   var kind = String(raw.kind || defaultKind || "")
-  if (["notification", "mention", "assigned"].indexOf(kind) < 0) return null
+  if (["notification", "mention", "assigned", "authored"].indexOf(kind) < 0) return null
   var repo = validRepo(raw.repo)
   var number = toInt(raw.number, 0)
   var url = validItemUrl(raw.url, host, platform)
@@ -365,6 +365,7 @@ function parseList(raw) {
   var host = validHost(doc.host) || "github.com"
   var authored = normalizeList(doc.authored, host, platform)
   var reviews = normalizeList(doc.reviewRequests, host, platform)
+  var issues = normalizeInboxList(doc.issues, "authored", host, platform)
   var recent = normalizeRecentList(doc.recent, host, platform)
   var warning = doc.warning ? normalizedError(doc.warning) : ""
   return {
@@ -378,8 +379,11 @@ function parseList(raw) {
       generatedAt: clip(doc.generatedAt, 40),
       authored: authored,
       reviewRequests: reviews,
+      issues: issues,
       totalAuthored: Math.max(toInt(doc.totalAuthored, 0), authored.length),
       totalReviewRequests: Math.max(toInt(doc.totalReviewRequests, 0), reviews.length),
+      totalIssues: Math.max(toInt(doc.totalIssues, 0), issues.length),
+      issuesTruncated: doc.issuesTruncated === true,
       events: normalizeEvents(doc.events, host, platform),
       eventsMore: toInt(doc.eventsMore, 0),
       cacheHit: doc.cacheHit === true,
@@ -1156,6 +1160,7 @@ function filterOptions(data) {
   var lists = [
     data && data.authored ? data.authored : [],
     data && data.reviewRequests ? data.reviewRequests : [],
+    data && data.issues ? data.issues : [],
     inbox.notifications ? inbox.notifications : [],
     inbox.mentions ? inbox.mentions : [],
     inbox.assigned ? inbox.assigned : [],
@@ -1655,6 +1660,7 @@ function buildRows(authored, reviews, options) {
   var rows = []
   appendSectionRows(rows, "review", "section.review", reviews, groupBy)
   appendSectionRows(rows, "mine", "section.mine", authored, groupBy)
+  appendSectionRows(rows, "issues", "section.issues", opts.issues, groupBy)
   appendSectionRows(rows, "recent", "section.recent", opts.recent, groupBy)
   appendSectionRows(rows, "notifications", "section.notifications", inbox.notifications, groupBy)
   appendSectionRows(rows, "mentions", "section.mentions", inbox.mentions, groupBy)

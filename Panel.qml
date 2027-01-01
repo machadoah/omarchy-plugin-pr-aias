@@ -289,6 +289,7 @@ Panel {
   readonly property var rawInbox: data && data.inbox
     ? data.inbox
     : { notifications: [], mentions: [], assigned: [], warning: "" }
+  readonly property var rawIssues: data && Array.isArray(data.issues) ? data.issues : []
   readonly property var rawRecent: data && Array.isArray(data.recent) ? data.recent : []
   readonly property var filterOptions: Model.filterOptions(data)
   readonly property string filterLabel: {
@@ -328,6 +329,10 @@ Panel {
     Model.filterInbox(Model.filterByOwner(rawInbox.assigned || [], filterKey), inboxFilterOptions),
     { hidden: hiddenRules, focusMode: focusMode, focusOwners: focusRules }
   )
+  readonly property var scopedIssues: Model.filterVisible(
+    Model.filterByOwner(rawIssues, filterKey),
+    { hidden: hiddenRules, focusMode: focusMode, focusOwners: focusRules }
+  )
   readonly property var scopedRecent: Model.filterVisible(
     Model.filterByOwner(rawRecent, filterKey),
     { hidden: hiddenRules, focusMode: focusMode, focusOwners: focusRules }
@@ -350,12 +355,14 @@ Panel {
   readonly property var filteredNotifications: Model.filterByQuery(scopedNotifications, searchQuery)
   readonly property var filteredMentions: Model.filterByQuery(scopedMentions, searchQuery)
   readonly property var filteredAssigned: Model.filterByQuery(scopedAssigned, searchQuery)
+  readonly property var filteredIssues: Model.filterByQuery(scopedIssues, searchQuery)
   readonly property var filteredRecent: Model.filterByQuery(scopedRecent, searchQuery)
   readonly property var authoredSorted: Model.sortPrs(filteredAuthored, sortMode)
   readonly property var reviewsSorted: Model.sortPrs(filteredReviews, sortMode)
   readonly property var notificationsSorted: Model.sortPrs(filteredNotifications, sortMode)
   readonly property var mentionsSorted: Model.sortPrs(filteredMentions, sortMode)
   readonly property var assignedSorted: Model.sortPrs(filteredAssigned, sortMode)
+  readonly property var issuesSorted: Model.sortPrs(filteredIssues, sortMode)
   readonly property var recentSorted: Model.filterRecent(filteredRecent, {
     now: Date.now(),
     windowHours: Model.RECENT_WINDOW_HOURS,
@@ -363,6 +370,7 @@ Panel {
   })
   readonly property var rowsData: Model.buildRows(authoredSorted, reviewsSorted, {
     groupBy: groupBy,
+    issues: issuesSorted,
     recent: recentSorted,
     inbox: {
       notifications: notificationsSorted,
