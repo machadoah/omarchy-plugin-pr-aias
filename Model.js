@@ -1489,11 +1489,12 @@ function groupedItems(list, groupBy) {
   return groups
 }
 
-function appendSectionRows(rows, sectionKey, titleKey, list, groupBy) {
+function appendSectionRows(rows, sectionKey, titleKey, list, groupBy, collapsedGroups) {
   var items = toArray(list)
   if (items.length === 0) return
   rows.push({ type: "section", key: sectionKey, titleKey: titleKey, count: items.length })
-  var normalizedGroup = groupBy === "owner" || groupBy === "repo" ? groupBy : "none"
+  var effectiveGroup = sectionKey === "issues" ? "owner" : groupBy
+  var normalizedGroup = effectiveGroup === "owner" || effectiveGroup === "repo" ? effectiveGroup : "none"
   if (normalizedGroup === "none") {
     for (var i = 0; i < items.length; i++) {
       rows.push({ type: "pr", key: items[i].id, section: sectionKey, pr: items[i] })
@@ -1501,15 +1502,23 @@ function appendSectionRows(rows, sectionKey, titleKey, list, groupBy) {
     return
   }
   var groups = groupedItems(items, normalizedGroup)
+  var collapsed = toArray(collapsedGroups)
   for (var g = 0; g < groups.length; g++) {
     var group = groups[g]
+    var groupKey = sectionKey + ":" + normalizedGroup + ":" + group.key
+    var collapsible = sectionKey === "issues"
+    var isCollapsed = collapsible && collapsed.indexOf(groupKey) >= 0
     rows.push({
       type: "group",
-      key: sectionKey + ":" + normalizedGroup + ":" + group.key,
+      key: groupKey,
       section: sectionKey,
+      group: group.key,
       label: group.key,
-      count: group.items.length
+      count: group.items.length,
+      collapsible: collapsible,
+      collapsed: isCollapsed
     })
+    if (isCollapsed) continue
     for (var j = 0; j < group.items.length; j++) {
       rows.push({
         type: "pr",
@@ -1658,9 +1667,10 @@ function buildRows(authored, reviews, options) {
   var groupBy = String(opts.groupBy || "none")
   var inbox = opts.inbox && typeof opts.inbox === "object" ? opts.inbox : {}
   var rows = []
+  var collapsedGroups = toArray(opts.collapsedGroups)
   appendSectionRows(rows, "review", "section.review", reviews, groupBy)
   appendSectionRows(rows, "mine", "section.mine", authored, groupBy)
-  appendSectionRows(rows, "issues", "section.issues", opts.issues, groupBy)
+  appendSectionRows(rows, "issues", "section.issues", opts.issues, "owner", collapsedGroups)
   appendSectionRows(rows, "recent", "section.recent", opts.recent, groupBy)
   appendSectionRows(rows, "notifications", "section.notifications", inbox.notifications, groupBy)
   appendSectionRows(rows, "mentions", "section.mentions", inbox.mentions, groupBy)
@@ -1675,7 +1685,9 @@ function navIds(rows) {
   var ids = []
   var list = toArray(rows)
   for (var i = 0; i < list.length; i++) {
-    if (list[i] && list[i].type === "pr") ids.push(list[i].key)
+    var row = list[i]
+    if (!row) continue
+    if (row.type === "pr" || (row.type === "group" && row.collapsible === true)) ids.push(row.key)
   }
   return ids
 }
@@ -1696,7 +1708,7 @@ function rowIndex(rows, key) {
   if (!key) return -1
   var list = toArray(rows)
   for (var i = 0; i < list.length; i++) {
-    if (list[i] && list[i].type === "pr" && list[i].key === key) return i
+    if (list[i] && list[i].key === key && (list[i].type === "pr" || list[i].type === "group")) return i
   }
   return -1
 }

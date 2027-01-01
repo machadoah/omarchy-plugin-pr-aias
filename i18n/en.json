@@ -456,5 +456,6 @@
   "threads.detail_comments_more": "+%1 more comments not loaded",
   "detail.unknown": "unknown",
   "section.issues": "Your issues",
-  "inbox.kind.authored": "authored"
+  "inbox.kind.authored": "authored",
+  "settings.show_authored_issues": "Show authored issues: %1"
 }

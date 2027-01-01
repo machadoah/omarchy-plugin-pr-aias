@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.machadoah.omarchy-plugin-pr-aias",
   "name": "PRaias",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "author": "machadoah",
   "license": "MIT",
   "homepage": "https://github.com/machadoah/omarchy-plugin-pr-aias",
@@ -64,7 +64,8 @@
       "authoredQuery": "",
       "reviewQuery": "",
       "pinPanel": false,
-      "demoScenario": "default"
+      "demoScenario": "default",
+      "showAuthoredIssues": true
     },
     "schema": [
       {
@@ -244,6 +245,13 @@
         "label": "Demo mode",
         "description": "Serve built-in fictional PRs and disable all actions (no GitHub calls), useful for previews, screenshots and trying the panel offline.",
         "defaultValue": false
+      },
+      {
+        "key": "showAuthoredIssues",
+        "type": "boolean",
+        "label": "Show authored issues",
+        "description": "Show open GitHub issues you authored in the Your issues section. Off hides the section from the panel.",
+        "defaultValue": true
       },
       {
         "key": "demoScenario",

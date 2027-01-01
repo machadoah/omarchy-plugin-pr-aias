@@ -157,6 +157,35 @@ ShellRoot {
         if (!expect(panel.selectedId !== "" && panel.rowsData.length > 1, "j should keep a row selected")) return
         keyItem.moveRequested(0, -1)
         if (!expect(panel.selectedId === first, "k should return to the first row")) return
+        var issueGroup = null
+        for (var gi = 0; gi < panel.rowsData.length; gi++) {
+          var gr = panel.rowsData[gi]
+          if (gr.type === "group" && gr.section === "issues") { issueGroup = gr; break }
+        }
+        if (!expect(issueGroup !== null && issueGroup.collapsible === true,
+          "issues should be grouped by org with a collapsible header")) return
+        panel.selectedId = issueGroup.key
+        keyItem.activateRequested(0)
+        if (!expect(panel.collapsedIssueGroups.indexOf(issueGroup.key) >= 0,
+          "Enter on an issue group should collapse it")) return
+        if (!expect(!panel.rowsData.some(function(row) {
+          return row.section === "issues" && row.type === "pr" && row.group === issueGroup.group
+        }), "collapsed issue group should hide its issue rows")) return
+        keyItem.activateRequested(0)
+        if (!expect(panel.collapsedIssueGroups.indexOf(issueGroup.key) < 0,
+          "Enter again on an issue group should expand it")) return
+        if (!expect(panel.rowsData.some(function(row) {
+          return row.section === "issues" && row.type === "pr" && row.group === issueGroup.group
+        }), "expanded issue group should show its issue rows again")) return
+        var authoredSettingIndex = panel.settingsItems().indexOf("showAuthoredIssues")
+        if (!expect(authoredSettingIndex >= 0, "settings should expose showAuthoredIssues")) return
+        panel.activateSettings(authoredSettingIndex)
+        if (!expect(panel.settings.showAuthoredIssues === false
+          && !panel.rowsData.some(function(row) { return row.section === "issues" }),
+          "turning off showAuthoredIssues should hide the issues section")) return
+        panel.activateSettings(authoredSettingIndex)
+        if (!expect(panel.settings.showAuthoredIssues === true, "showAuthoredIssues should toggle back on")) return
+        panel.selectedId = first
         phase = "layoutHeader"
       }
     } else if (phase === "layoutHeader") {

@@ -421,6 +421,17 @@ test("parseList normalizes inbox notifications, mentions and assigned issues", (
   assert.equal(parsed.data.issuesTruncated, false)
   const issueRows = M.buildRows([], [], { issues: parsed.data.issues, groupBy: "none" })
   assert.equal(issueRows[0].titleKey, "section.issues")
+  assert.equal(issueRows[1].type, "group")
+  assert.equal(issueRows[1].key, "issues:owner:acme")
+  assert.equal(issueRows[1].collapsible, true)
+  assert.equal(issueRows[1].collapsed, false)
+  assert.equal(issueRows[2].type, "pr")
+  const collapsedIssueRows = M.buildRows([], [], {
+    issues: parsed.data.issues, groupBy: "none", collapsedGroups: ["issues:owner:acme"]
+  })
+  assert.equal(collapsedIssueRows.length, 2)
+  assert.equal(collapsedIssueRows[1].collapsed, true)
+  assert.deepEqual(M.navIds(collapsedIssueRows), ["issues:owner:acme"])
   const inbox = parsed.data.inbox
   assert.equal(inbox.notifications.length, 2)
   assert.equal(inbox.notifications[0].id, "inbox:notification:9001")

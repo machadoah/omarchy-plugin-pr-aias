@@ -161,6 +161,7 @@ Panel {
   readonly property var focusRules: Model.parseRuleList(setting("focusOwners", []))
   readonly property bool focusMode: settingBool("focusMode", false)
   readonly property bool demoMode: settingBool("demoMode", false)
+  readonly property bool showAuthoredIssues: settingBool("showAuthoredIssues", true)
   readonly property string demoScenarioSetting: {
     var value = String(setting("demoScenario", "default") || "default")
     var options = ["default", "large-pr", "large-inbox", "enterprise", "stress"]
@@ -215,6 +216,7 @@ Panel {
   property bool settingsOpen: false
   property int settingsCursor: 0
   property string selectedId: ""
+  property var collapsedIssueGroups: []
   property bool detailOpen: false
   property bool threadDetailOpen: false
   property var threadDetail: null
@@ -289,7 +291,9 @@ Panel {
   readonly property var rawInbox: data && data.inbox
     ? data.inbox
     : { notifications: [], mentions: [], assigned: [], warning: "" }
-  readonly property var rawIssues: data && Array.isArray(data.issues) ? data.issues : []
+  readonly property var rawIssues: root.showAuthoredIssues && data && Array.isArray(data.issues)
+    ? data.issues
+    : []
   readonly property var rawRecent: data && Array.isArray(data.recent) ? data.recent : []
   readonly property var filterOptions: Model.filterOptions(data)
   readonly property string filterLabel: {
@@ -371,6 +375,7 @@ Panel {
   readonly property var rowsData: Model.buildRows(authoredSorted, reviewsSorted, {
     groupBy: groupBy,
     issues: issuesSorted,
+    collapsedGroups: collapsedIssueGroups,
     recent: recentSorted,
     inbox: {
       notifications: notificationsSorted,
@@ -763,6 +768,25 @@ Panel {
   }
 
   onRowsDataChanged: root.ensureSelection()
+
+  function selectedRow() {
+    if (root.selectedId === "") return null
+    for (var i = 0; i < root.rowsData.length; i++) {
+      if (root.rowsData[i].key === root.selectedId) return root.rowsData[i]
+    }
+    return null
+  }
+
+  function toggleIssueGroup(key) {
+    if (!key) return
+    var next = root.collapsedIssueGroups.slice()
+    var index = next.indexOf(key)
+    if (index >= 0) next.splice(index, 1)
+    else next.push(key)
+    root.collapsedIssueGroups = next
+    root.toast = ""
+    root.ensureSelection()
+  }
 
   // ---- Notifications ------------------------------------------------------
 
@@ -1950,6 +1974,7 @@ Panel {
       "notifyFailures",
       "notifyReady",
       "filter",
+      "showAuthoredIssues",
       "pin"
     ]
     if (root.demoMode) items.splice(2, 0, "demoScenario")
@@ -1986,6 +2011,7 @@ Panel {
     if (key === "notifyReviewRequests") return "notify_review"
     if (key === "notifyFailures") return "notify_failures"
     if (key === "notifyReady") return "notify_ready"
+    if (key === "showAuthoredIssues") return "show_authored_issues"
     return key
   }
 
@@ -1997,6 +2023,7 @@ Panel {
     if (key === "notifyFailures") return root.notifyFailures ? strings.t("settings.on") : strings.t("settings.off")
     if (key === "notifyReady") return root.notifyReady ? strings.t("settings.on") : strings.t("settings.off")
     if (key === "filter") return root.filterLabel
+    if (key === "showAuthoredIssues") return root.showAuthoredIssues ? strings.t("settings.on") : strings.t("settings.off")
     if (key === "pin") return root.pinned ? strings.t("settings.on") : strings.t("settings.off")
     if (key === "demoScenario") return strings.t("demo.scenario." + root.demoScenarioSetting)
     return ""
@@ -2043,6 +2070,8 @@ Panel {
       root.filterKey = options[(current + 1) % options.length].key
       root.filterCursor = (current + 1) % options.length
       root.persistFilter()
+    } else if (key === "showAuthoredIssues") {
+      root.persistSetting("showAuthoredIssues", !root.showAuthoredIssues)
     } else if (key === "pin") {
       root.togglePin()
     } else if (key === "demoScenario") {
@@ -3322,6 +3351,11 @@ Panel {
           return
         }
         if (root.detailOpen || root.issueOpen) return
+        var selected = root.selectedRow()
+        if (selected && selected.type === "group" && selected.collapsible === true) {
+          root.toggleIssueGroup(selected.key)
+          return
+        }
         root.openDetailFor(root.selectedPr)
       }
       onDeleteRequested: function() {
@@ -3333,6 +3367,8 @@ Panel {
           return
         }
         if (!root.detailOpen) {
+          var selectedForDelete = root.selectedRow()
+          if (selectedForDelete && selectedForDelete.type === "group") return
           if (root.confirmMode === "") root.startActionConfirm("action-cancel")
           return
         }
@@ -3903,6 +3939,7 @@ Panel {
                       textFormat: Text.PlainText
                       text: modelData.type === "section" ? strings.t(modelData.titleKey).toUpperCase() : ""
                       color: (modelData.key === "review" || modelData.key === "recent"
+                        || modelData.key === "issues"
                         || modelData.key === "notifications"
                         || modelData.key === "mentions" || modelData.key === "assigned"
                         || modelData.key === "actions" || modelData.key === "alerts")
@@ -3935,10 +3972,14 @@ Panel {
                   }
                 }
 
-                Item {
+                Rectangle {
                   visible: modelData.type === "group"
                   width: parent.width
                   height: parent.height
+                  radius: Style.cornerRadius
+                  color: modelData.key === root.selectedId
+                    ? Util.alpha(root.accentColor, 0.14)
+                    : "transparent"
 
                   Item {
                     anchors.left: parent.left
@@ -3953,7 +3994,11 @@ Panel {
                       textFormat: Text.PlainText
                       width: parent.width
                       elide: Text.ElideRight
-                      text: modelData.type === "group" ? modelData.label : ""
+                      text: modelData.type === "group"
+                        ? (modelData.collapsible
+                          ? (modelData.collapsed ? "▸ " : "▾ ") + modelData.label
+                          : modelData.label)
+                        : ""
                       color: root.contentForeground
                       font.family: root.contentFontFamily
                       font.pixelSize: Style.font.bodySmall
@@ -3979,6 +4024,17 @@ Panel {
                       color: root.dimForeground
                       font.family: root.contentFontFamily
                       font.pixelSize: Style.font.caption
+                    }
+                  }
+
+                  MouseArea {
+                    anchors.fill: parent
+                    enabled: modelData.type === "group" && modelData.collapsible === true
+                    hoverEnabled: enabled
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: {
+                      root.selectedId = modelData.key
+                      root.toggleIssueGroup(modelData.key)
                     }
                   }
                 }

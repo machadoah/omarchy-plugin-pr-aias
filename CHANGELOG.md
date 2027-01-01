@@ -3,6 +3,22 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.5.2] - 2026-01-01
+
+### Added
+
+- Settings toggle **Show authored issues** (`showAuthoredIssues`, default on)
+  to show/hide the **Your issues** section.
+- Authored issues are always grouped by organization and each org header is
+  collapsible: click the header or select it with `j/k` and press Enter; the
+  collapsed state is kept while the panel is open. Group headers show a
+  disclosure indicator and their issue count.
+
+### Tests
+
+- Model coverage for collapsible issue groups/navIds; QML flow verifies
+  collapsing/expanding an issue org group and toggling `showAuthoredIssues`.
+
 ## [0.5.1] - 2026-01-01
 
 ### Added

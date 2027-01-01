@@ -58,7 +58,7 @@ configured, read, stored or passed as an argument.
   `J/K` or `Shift+click` to post a multi-line comment (`start_line`/`line`).
   `Dismiss review` and `Approve with comment` are confirm-first/composer flows.
   Review details list each review author/state/body.
-- **Issues and inbox actions**: issues you authored, or that are assigned to or mention you, appear in the list (authored ones under **Your issues**) and open a detail view
+- **Issues and inbox actions**: issues you authored, or that are assigned to or mention you, appear in the list (authored ones under **Your issues**, always grouped by organization with collapsible org headers: click the header or press Enter; toggle the section with the `showAuthoredIssues` setting) and open a detail view
   (body, labels, assignees, state reason, recent comments and timeline) with
   confirm-first comment, close/reopen and label/assignee add/remove actions
   using available repo options. Notifications
@@ -315,6 +315,7 @@ Settings > Plugins:
 | `openLinks` | `browser` | `browser` (xdg-open) or `webapp` (omarchy-launch-webapp). |
 | `maxItems` | `50` | Max PRs fetched per section (10–300, paginated in batches of 100). |
 | `filterOwner` | `""` | Selected owner filter; empty means all. Updated by the panel. |
+| `showAuthoredIssues` | `true` | Show **Your issues** (open GitHub issues authored by you) in the panel. |
 | `host` | `github.com` | GitHub hostname (HTTPS, no scheme/path/port), e.g. `ghe.example.com`. Authenticate with `gh auth login --hostname <host>` first. |
 | `account` | `""` | Login to use on the selected host; empty uses the active `gh` account. Updated by the panel account/host selector. |
 | `sortBy` | `status` | `status`, `date`, `updated`, `age` or `clock` (oldest waiting first). Cycle with `s`. |
@@ -464,7 +465,7 @@ omarchy-shell shell reloadPlugins
 The suite has 86 unit/integration tests: helper contract tests against fake
 `gh` binaries on `PATH`, pure model tests in Node, and static
 source/i18n/manifest checks. It also runs an offscreen Quickshell QML flow test
-(`tests/qml`, 177 checks) that drives the real `PanelKeyCatcher` with demo data
+(`tests/qml`, 185 checks) that drives the real `PanelKeyCatcher` with demo data
 — no real API calls — covering list/filter/settings/pin, detail/review/cycle,
 file diff/inline/dismiss/approve composers, full review thread overlay, issue
 detail/actions, inbox filters/undo, actions/alerts/insights, docket and
