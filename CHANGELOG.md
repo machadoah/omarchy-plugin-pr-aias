@@ -3,6 +3,18 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.4.5] - 2026-01-01
+
+### Fixed
+
+- Clipboard copy (`Agent report` and `copy`/`copy-ref`) no longer hangs for 5s
+  and fails with `wl-copy timed out`: `wl-copy` forks a background selection
+  owner that kept captured stdout/stderr pipes open, so `subprocess.run(...,
+  capture_output=True)` waited until timeout. The helper now runs `wl-copy`
+  with stdin pipe and stdout/stderr connected to `/dev/null`, so copies return
+  immediately; a real timeout is reported as `action_failed` instead of a
+  misleading GitHub timeout error.
+
 ## [0.4.4] - 2026-01-01
 
 ### Changed
