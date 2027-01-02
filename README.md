@@ -462,7 +462,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-The suite has 86 unit/integration tests: helper contract tests against fake
+The suite has 87 unit/integration tests: helper contract tests against fake
 `gh` binaries on `PATH`, pure model tests in Node, and static
 source/i18n/manifest checks. It also runs an offscreen Quickshell QML flow test
 (`tests/qml`, 185 checks) that drives the real `PanelKeyCatcher` with demo data

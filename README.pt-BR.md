@@ -459,7 +459,7 @@ omarchy agent look plugin .
 omarchy-shell shell reloadPlugins
 ```
 
-A suíte tem 86 testes unitários/de integração: contrato do helper com
+A suíte tem 87 testes unitários/de integração: contrato do helper com
 `gh` falso no `PATH`, modelo puro em Node e checagens estáticas de
 fontes/i18n/manifest. Também roda um teste QML offscreen do Quickshell
 (`tests/qml`, 185 checks) que exercita a `PanelKeyCatcher` real com dados demo —

@@ -3,6 +3,23 @@
 All notable changes to `io.github.machadoah.omarchy-plugin-pr-aias` (repository
 `omarchy-plugin-pr-aias`).
 
+## [0.5.3] - 2026-01-02
+
+### Security
+
+- Bounded subprocess capture for `gh` and `git`: `run_bounded` streams stdout
+  and stderr through non-blocking pipes with hard byte caps (`8 MiB` stdout,
+  `256 KiB` stderr), kills the process as soon as a cap is exceeded and never
+  buffers the full response first. `run_gh`, `run_action` and `run_git` use it
+  (replacing unbounded `subprocess.run(capture_output=True)`); returns
+  `api_error` / `action_failed` with a "too large" message and preserves
+  timeouts and 304 handling.
+
+### Tests
+
+- Helper test fakes oversized GraphQL stdout (9 MiB) and stderr (300 KiB) and
+  verifies both are rejected quickly with bounded-capture errors.
+
 ## [0.5.2] - 2026-01-01
 
 ### Added

@@ -118,6 +118,14 @@ if args[:2] == ["api", "graphql"]:
         variables = payload.get("variables", {}) or {}
     except Exception:
         pass
+    if scenario.get("giant_graphql_stdout"):
+        sys.stdout.write("x" * int(scenario["giant_graphql_stdout"]))
+        sys.stdout.flush()
+        sys.exit(0)
+    if scenario.get("giant_graphql_stderr"):
+        sys.stderr.write("e" * int(scenario["giant_graphql_stderr"]))
+        sys.stderr.flush()
+        sys.exit(1)
     if query.lstrip().startswith("mutation"):
         if scenario.get("mutation_error"):
             print(json.dumps({"errors": [{"message": scenario["mutation_error"]}]}))
@@ -2512,6 +2520,19 @@ class HelperTest(unittest.TestCase):
         self.set_scenario({"detail": {"repository": None}})
         missing = self.run_helper("agent-report", "--repo", "acme/app", "--number", "12")
         self.assertFalse(missing["ok"])
+
+    def test_run_gh_bounds_large_stdout_and_stderr(self):
+        self.set_scenario({"giant_graphql_stdout": 9 * 1024 * 1024})
+        large = self.run_helper("detail", "--repo", "acme/app", "--number", "12")
+        self.assertFalse(large["ok"])
+        self.assertEqual(large["error"], "api_error")
+        self.assertIn("too large", large["message"].lower())
+
+        self.set_scenario({"giant_graphql_stderr": 300 * 1024})
+        noisy = self.run_helper("detail", "--repo", "acme/app", "--number", "12")
+        self.assertFalse(noisy["ok"])
+        self.assertEqual(noisy["error"], "api_error")
+        self.assertIn("error output was too large", noisy["message"].lower())
 
     def test_mcp_server_read_only_token_and_sanitized_tools(self):
         scenario = {

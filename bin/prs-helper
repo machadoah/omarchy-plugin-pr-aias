@@ -15,6 +15,7 @@ import json
 import math
 import os
 import re
+import selectors
 import subprocess
 import sys
 import time
@@ -24,6 +25,7 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import quote, urlsplit
 
 MAX_OUTPUT = 8 * 1024 * 1024
+MAX_ERROR_OUTPUT = 256 * 1024
 GH_TIMEOUT = 25
 ACTION_TIMEOUT = 45
 MAX_EVENTS = 5
@@ -529,22 +531,143 @@ def header_rate_limit(headers, status=None):
     return info
 
 
+class CommandOutputTooLarge(Exception):
+    def __init__(self, stream):
+        super().__init__(stream)
+        self.stream = stream
+
+
+def run_bounded(argv, payload=None, timeout=GH_TIMEOUT, env=None, cwd=None):
+    input_bytes = payload.encode("utf-8") if isinstance(payload, str) else payload
+    try:
+        proc = subprocess.Popen(
+            list(argv),
+            stdin=subprocess.PIPE if input_bytes is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            cwd=cwd,
+        )
+    except FileNotFoundError:
+        raise
+    selector = selectors.DefaultSelector()
+    stdout_fd = proc.stdout.fileno()
+    stderr_fd = proc.stderr.fileno()
+    os.set_blocking(stdout_fd, False)
+    os.set_blocking(stderr_fd, False)
+    buffers = {stdout_fd: bytearray(), stderr_fd: bytearray()}
+    limits = {stdout_fd: MAX_OUTPUT, stderr_fd: MAX_ERROR_OUTPUT}
+    names = {stdout_fd: "stdout", stderr_fd: "stderr"}
+    selector.register(proc.stdout, selectors.EVENT_READ)
+    selector.register(proc.stderr, selectors.EVENT_READ)
+    pending = input_bytes or b""
+    stdin_fd = None
+    if proc.stdin is not None:
+        stdin_fd = proc.stdin.fileno()
+        os.set_blocking(stdin_fd, False)
+        if pending:
+            selector.register(proc.stdin, selectors.EVENT_WRITE)
+        else:
+            proc.stdin.close()
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    timed_out = False
+    overflow = ""
+    try:
+        while selector.get_map() or proc.poll() is None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            events = selector.select(timeout=min(0.1, remaining))
+            for key, _mask in events:
+                fileobj = key.fileobj
+                if proc.stdin is not None and fileobj is proc.stdin:
+                    try:
+                        written = os.write(stdin_fd, pending)
+                        pending = pending[written:]
+                        if not pending:
+                            selector.unregister(fileobj)
+                            fileobj.close()
+                    except BlockingIOError:
+                        pass
+                    except (BrokenPipeError, OSError):
+                        selector.unregister(fileobj)
+                        fileobj.close()
+                    continue
+                fd = fileobj.fileno()
+                try:
+                    chunk = os.read(fd, 65536)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    selector.unregister(fileobj)
+                    fileobj.close()
+                    continue
+                buffers[fd].extend(chunk)
+                if len(buffers[fd]) > limits[fd]:
+                    overflow = names[fd]
+                    break
+            if overflow:
+                break
+        if overflow:
+            raise CommandOutputTooLarge(overflow)
+        if timed_out:
+            raise subprocess.TimeoutExpired(argv, timeout)
+        try:
+            returncode = proc.wait(timeout=max(0.1, min(1.0, deadline - time.monotonic())))
+        except subprocess.TimeoutExpired:
+            raise subprocess.TimeoutExpired(argv, timeout)
+        return subprocess.CompletedProcess(
+            argv,
+            returncode,
+            buffers[stdout_fd].decode("utf-8", "replace"),
+            buffers[stderr_fd].decode("utf-8", "replace"),
+        )
+    finally:
+        if overflow or timed_out:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=2)
+            except Exception:
+                pass
+        for key in list(selector.get_map().values()):
+            try:
+                selector.unregister(key.fileobj)
+            except Exception:
+                pass
+            try:
+                key.fileobj.close()
+            except Exception:
+                pass
+        selector.close()
+        if proc.stdin is not None and not proc.stdin.closed:
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
+
+
 def run_gh(args, payload=None, timeout=GH_TIMEOUT):
     try:
-        proc = subprocess.run(
+        proc = run_bounded(
             ["gh"] + list(args),
-            input=payload,
-            text=True,
-            capture_output=True,
+            payload=payload,
             timeout=timeout,
             env=gh_env(),
         )
     except FileNotFoundError:
         raise HelperError("gh_missing", "gh was not found on PATH")
+    except CommandOutputTooLarge as error:
+        if error.stream == "stderr":
+            raise HelperError("api_error", "GitHub error output was too large")
+        raise HelperError("api_error", "GitHub response was too large")
     except subprocess.TimeoutExpired:
         raise HelperError("timeout", "gh timed out")
-    if len(proc.stdout or "") > MAX_OUTPUT:
-        raise HelperError("api_error", "GitHub response was too large")
     body, headers = parse_http_response(proc.stdout or "")
     if proc.returncode != 0:
         first_line = (proc.stdout or "").splitlines()[0] if (proc.stdout or "") else ""
@@ -3516,16 +3639,16 @@ def run_git(args, cwd=None, timeout=ACTION_TIMEOUT):
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["NO_COLOR"] = "1"
     try:
-        proc = subprocess.run(
+        proc = run_bounded(
             ["git"] + list(args),
-            cwd=cwd,
-            text=True,
-            capture_output=True,
             timeout=timeout,
             env=env,
+            cwd=cwd,
         )
     except FileNotFoundError:
         raise HelperError("local_error", "git was not found on PATH")
+    except CommandOutputTooLarge:
+        raise HelperError("local_error", "git output was too large")
     except subprocess.TimeoutExpired:
         raise HelperError("timeout", "git timed out")
     if proc.returncode != 0:
@@ -4433,15 +4556,17 @@ def cmd_issue_edit(args):
 
 def run_action(args, timeout=ACTION_TIMEOUT):
     try:
-        proc = subprocess.run(
+        proc = run_bounded(
             ["gh"] + list(args),
-            text=True,
-            capture_output=True,
             timeout=timeout,
             env=gh_env(),
         )
     except FileNotFoundError:
         raise HelperError("gh_missing", "gh was not found on PATH")
+    except CommandOutputTooLarge as error:
+        if error.stream == "stderr":
+            raise HelperError("action_failed", "GitHub error output was too large")
+        raise HelperError("action_failed", "GitHub response was too large")
     except subprocess.TimeoutExpired:
         raise HelperError("timeout", "gh timed out")
     combined = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()
